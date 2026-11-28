@@ -45,6 +45,24 @@ The primary entry point's `resume=true` form is useful when the caller manages a
 checkpoint directory. Consult the [sampling reference](../reference/sampling.md)
 for the path layouts and options inherited from the saved state.
 
+## Reading draws from a checkpoint
+
+A payload stores positions in the sampler's coordinates.
+`WarmupHMC.back_transform(payload, lpdf, positions)` maps them to model
+coordinates with the reparametrization controls saved in the payload. Build
+`lpdf` as it was built for the run. `posterior_position` holds the draws the run
+still keeps and is empty after a restart. `dropped_posterior_position` holds the
+draws the most recent restart discarded.
+
+A restart discards its draws before it refits the centering. The discarded draws
+belong to the controls saved as `dropped_reparam_sources`, and `reparam_sources`
+holds the controls installed afterwards. `back_transform` applies the first to
+positions that are columns of `dropped_posterior_position` and the second to
+every other position. It raises when one call mixes the two under different
+controls. It also raises for the discarded draws of a payload from an earlier
+version, which does not record their controls, unless that payload's current
+point is still its last discarded draw.
+
 ## Re-scoring before continuation
 
 Ordinary resume restores cached values and gradients. To check and refresh an
@@ -69,7 +87,8 @@ on both success and failure.
 Random streams, sampler counters, the current window, metric and step size
 are preserved. Accumulated moments, dual averaging and candidate losses are
 also preserved: the full history needed to rebuild them is no longer retained.
-Dropped-epoch snapshots remain unchanged in their original coordinates.
+Dropped-epoch snapshots remain unchanged in their original coordinates, with
+the controls recorded for them.
 Consequently this provides tolerance-checked continuation, with no guarantee
 of the same trajectory across CPUs. Passing these checks also cannot establish
 that two arbitrary model definitions or datasets are identical.

@@ -131,6 +131,7 @@ function _replace_coop_chain!(run, chain, reason)
         chain.dropped_posterior_position = zeros(chain.dimension, 0)
         chain.dropped_posterior_gradient = zeros(chain.dimension, 0)
         chain.dropped_n_divergent_samples = 0
+        chain.dropped_reparam_sources = nothing
     else
         rng = Random.Xoshiro(rand(run.rng, UInt64))
         target = deepcopy(_coop_target(run.lpdf, chain_index))

@@ -5,6 +5,22 @@ Notable changes to WarmupHMC.jl. The public compatibility boundary is in
 Released entries describe the version that shipped; historical paths below
 refer to that version's tree.
 
+## 0.3.27
+
+- Checkpoints record the reparametrization controls of their dropped draws. A
+  restart drops its draws and then refits the centering, so
+  `dropped_posterior_position` was sampled under other controls than the
+  `reparam_sources` saved beside it. After any restart that changed the
+  centering, `WarmupHMC.back_transform(payload, lpdf, payload.dropped_posterior_position)`
+  therefore returned wrong model coordinates without an error, for adaptive and
+  cooperative checkpoints. Payloads now carry the additive key
+  `dropped_reparam_sources`. `back_transform` applies it to positions that are
+  columns of the payload's dropped draws and `reparam_sources` to every other
+  position. It raises for a call that mixes the two under different controls,
+  and for the dropped draws of a payload written by an earlier version, unless
+  that payload's current point is still its last dropped draw, which shows that
+  the restart kept the controls. Checkpoint schema versions are unchanged.
+
 ## 0.3.26
 
 - Bound retained Pathfinder initialization state independently of iteration count.

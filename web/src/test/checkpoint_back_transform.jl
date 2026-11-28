@@ -185,10 +185,11 @@
 
         # --- it is a payload contract, not an adaptive-sampler one ---------------
         @testset "cooperative payloads back-transform the same way" begin
-            # `back_transform` reads exactly two keys — `dimension` and
-            # `reparam_sources` — and all three samplers write both, so the entry
-            # point is not adaptive-only. Cooperative is the cheap end-to-end
-            # witness for that.
+            # `back_transform` needs two keys — `dimension` and `reparam_sources` —
+            # and every sampler writes both, so the entry point is not
+            # adaptive-only. (For dropped draws it also reads their own controls,
+            # `dropped_reparam_sources`; `test/checkpoint_dropped_frame.jl`.)
+            # Cooperative is the cheap end-to-end witness for that.
             dir = mktempdir()
             cooperative_warmup_mcmc(Xoshiro(1), probe_rp();
                 n_chains=2, n_cores=1, n_evaluations_budget=6000, nonlinear_adapt=false,

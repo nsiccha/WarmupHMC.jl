@@ -1269,6 +1269,13 @@ mutable struct AWMState{L,K,A,DA,P,R,RL,NR,SO,EO,VP,VG,TA,POS,PG,SS,MN}
     # `n_divergent_samples` as of that reset, so the dropped draws' divergence
     # rate is recoverable (the live counter is zeroed with them).
     dropped_n_divergent_samples::Int
+    # The reparametrization controls (`reparam_sources`) those draws were sampled
+    # under, copied when they were dropped. A restart refits the centering AFTER
+    # dropping, so from then on the live controls describe the new epoch and no
+    # longer these draws; `back_transform` maps them with this copy. `nothing`
+    # until the first drop, and for dropped draws restored from a checkpoint
+    # written before the key existed, whose controls are not recorded anywhere.
+    dropped_reparam_sources::Any
     # Explicit target re-scoring is separate from sampler evaluation counters.
     rescored::Vector{NamedTuple}
     # Leapfrog points of the whole run where the target answered +Inf or NaN, or
@@ -1528,6 +1535,9 @@ _drop_retained_draws!(state::AWMState) = begin
     state.dropped_posterior_position = Matrix{Float64}(recording_lpdf.posterior_position)
     state.dropped_posterior_gradient = Matrix{Float64}(recording_lpdf.posterior_gradient)
     state.dropped_n_divergent_samples = state.n_divergent_samples
+    # Their coordinates, read HERE: every caller drops before it refits the
+    # centering, and the checkpoint's `reparam_sources` is read after the refit.
+    state.dropped_reparam_sources = deepcopy(reparam_sources(state.lpdf))
     state.steps_per_draw = OnlineStatsBase.Mean()
     state.n_divergent_samples = 0
     state.retained_acceptance_sum = 0.0
@@ -1783,7 +1793,7 @@ init_state(
         total_transition_counter, ess, steps_per_draw, n_divergent, n_divergent_samples,
         restart, n_samples, 0, 0, stepsize_adaptation.δ, false, 0.0, Float64[],
         Matrix{Float64}(undef, dimension, 0), Matrix{Float64}(undef, dimension, 0), 0,
-        NamedTuple[], 0,
+        nothing, NamedTuple[], 0,
     )
     _initial_chain_progress!(progress, current_transition_counter, state)
     state
@@ -2107,7 +2117,15 @@ reparam_sources(lpdf) = reparam_controls(reparametrizer(lpdf))
 # fixed (metric and step size frozen once `stepsize_adaptation_limit` is passed),
 # which is precisely why the sampler recorded them.
 #
-# The three `dropped_*` keys are ADDITIVE — `checkpoint_schema_version` does NOT
+# They are NOT in the same working coordinates as everything else, though. A
+# restart drops the draws and THEN refits the centering, and this payload is
+# written after both: `reparam_sources` holds the controls the restart installed,
+# `dropped_reparam_sources` the ones the dropped draws were sampled under.
+# `back_transform` picks between the two per position, so the expression above
+# is still the whole recipe; a reader that applies `reparam_sources` to the
+# dropped draws by hand gets plausible, wrong model coordinates.
+#
+# The four `dropped_*` keys are ADDITIVE — `checkpoint_schema_version` does NOT
 # move for them, so existing readers are unaffected and new readers use
 # `get(payload, key, default)`.
 #
@@ -2192,7 +2210,7 @@ checkpoint_payload(state::AWMState) = (;
     state.stepsize_halvings, state.target_acceptance, state.acceptance_pending,
     state.retained_acceptance_sum, state.posterior_log_density,
     state.dropped_posterior_position, state.dropped_posterior_gradient,
-    state.dropped_n_divergent_samples,
+    state.dropped_n_divergent_samples, state.dropped_reparam_sources,
     state.rescored, state.n_nonfinite_leaves,
     reparam_sources=reparam_sources(state.lpdf),
     custom_candidate_scoring=_has_custom_candidate_scoring(state.lpdf),
@@ -2455,7 +2473,13 @@ _back_transform_reparametrizer(payload, lpdf, n_rows) = begin
         "checkpoint payload. Pass the NamedTuple deserialized from `cp_latest.jls` " *
         "or `cp_window_<n>.jls`, not the file path and not the sampler's result."
     ))
-    sources = payload.reparam_sources
+    _back_transform_reparametrizer(payload, lpdf, n_rows, payload.reparam_sources)
+end
+# With the controls to apply named: the payload's `reparam_sources`, or the
+# `dropped_reparam_sources` its dropped draws were sampled under. Both are
+# validated against `lpdf` the same way.
+_back_transform_reparametrizer(payload, lpdf, n_rows, controls) = begin
+    sources = controls
     ir = reparametrizer(lpdf)
     n_rows == payload.dimension || throw(DimensionMismatch(
         "checkpoint holds a $(payload.dimension)-dimensional problem but the supplied " *
@@ -2501,7 +2525,7 @@ _back_transform_reparametrizer(payload, lpdf, n_rows) = begin
     """))
     if !isempty(ir.chains)
         out = snapshot_reparametrization(ir)
-        restore_reparam_controls!(out, payload.reparam_sources)
+        restore_reparam_controls!(out, controls)
         return out
     end
     isempty(sources) && return nothing
@@ -2548,6 +2572,26 @@ raw = isempty(payload.posterior_position) ?
 draws = WarmupHMC.back_transform(payload, lpdf, raw)   # ready to constrain
 ```
 
+# Dropped draws
+
+A restart drops its draws and THEN refits the centering, so the payload's
+`dropped_posterior_position` was sampled under the controls it records as
+`dropped_reparam_sources`, not under `reparam_sources`, which holds what the
+restart installed. `back_transform` chooses between the two per position:
+positions that are, value for value, columns of the payload's
+`dropped_posterior_position` are mapped with `dropped_reparam_sources`, every
+other position with `reparam_sources`. So the call above is right for either
+matrix. Pass the payload's own values — the matrix, a view, or a selection of
+its columns. Positions that were rounded or averaged first are not recognized
+and are mapped with `reparam_sources`.
+
+It raises, rather than guess, when one call mixes dropped draws with positions
+sampled under other controls, and for the dropped draws of a checkpoint that
+does not record their controls (one written before `dropped_reparam_sources`
+existed). The exception to the second: when that checkpoint's current point is
+still its last dropped draw, the restart left the controls unchanged, and the
+dropped draws are mapped with `reparam_sources`.
+
 Works on both samplers' payloads. It is *not* the right call for draws a sampler
 already returned: `adaptive_warmup_mcmc` and `cooperative_warmup_mcmc`
 back-transform theirs at finalization, for either `nonlinear_adapt`, and
@@ -2558,11 +2602,86 @@ function back_transform(payload, lpdf, positions::AbstractMatrix)
     out = Matrix{eltype(positions)}(undef, size(positions))
     copyto!(out, positions)
     isnothing(ir) && return out
+    ir = _positions_reparametrizer(payload, lpdf, positions, ir)
     for col in eachcol(out)
         _, y = ir(col)
         col .= y
     end
     out
+end
+
+# A payload key an earlier writer may not have set.
+_payload_value(payload, key, default) =
+    hasproperty(payload, key) ? getproperty(payload, key) : default
+
+# How many columns of `positions` are, value for value, a column of `dropped`.
+# One pass over each matrix.
+function _columns_among(dropped::AbstractMatrix, positions::AbstractMatrix)
+    size(dropped, 1) == size(positions, 1) || return 0
+    columns = Dict{UInt,Vector{Int}}()
+    for j in axes(dropped, 2)
+        push!(get!(() -> Int[], columns, hash(view(dropped, :, j))), j)
+    end
+    count(axes(positions, 2)) do k
+        column = view(positions, :, k)
+        any(j -> isequal(view(dropped, :, j), column), get(columns, hash(column), ()))
+    end
+end
+
+# Whether the chain's current point is still, value for value, the last draw
+# that was dropped. A restart that refits the centering moves the current point
+# into the new coordinates, so an unmoved point means the restart (or step-size
+# halving) behind these dropped draws left the controls as they were. The only
+# evidence a payload without `dropped_reparam_sources` carries either way.
+function _current_point_is_last_dropped(payload, dropped)
+    point = _payload_value(payload, :position_and_gradient, nothing)
+    hasproperty(point, :q) || return false
+    q = point.q
+    q isa AbstractVector && length(q) == size(dropped, 1) &&
+        isequal(q, view(dropped, :, size(dropped, 2)))
+end
+
+# The reparametrizer `positions` were sampled under: `current`, built from the
+# payload's `reparam_sources`, unless they are columns of its dropped draws and
+# those were sampled under other controls (see `AWMState.dropped_reparam_sources`).
+# Never a guess: a set of positions that no one mapping fits, and dropped draws
+# whose controls are not recorded, are refused.
+function _positions_reparametrizer(payload, lpdf, positions, current)
+    dropped = _payload_value(payload, :dropped_posterior_position, nothing)
+    dropped isa AbstractMatrix && !isempty(dropped) || return current
+    recorded = _payload_value(payload, :dropped_reparam_sources, nothing)
+    if isnothing(recorded)
+        _current_point_is_last_dropped(payload, dropped) && return current
+    elseif recorded == payload.reparam_sources
+        return current
+    end
+    n, n_dropped = size(positions, 2), _columns_among(dropped, positions)
+    n_dropped == 0 && return current
+    isnothing(recorded) && throw(ArgumentError("""
+    $n_dropped of the $n supplied positions are columns of this checkpoint's
+    `dropped_posterior_position`, and the checkpoint does not record the
+    reparametrization controls they were sampled under: it has no
+    `dropped_reparam_sources`, because it, or the checkpoint its dropped draws
+    were resumed from, was written before WarmupHMC recorded them.
+
+    A restart that refits the centering leaves the dropped draws in the
+    coordinates used BEFORE it, while `reparam_sources` holds the controls it
+    installed, and nothing in this checkpoint shows the two to be the same.
+    Mapped with `reparam_sources` these positions could come back as model
+    coordinates that look plausible and are wrong, so they are refused.
+
+    With `centering_schedule=:window` (the default) their controls are the
+    `reparam_sources` of the checkpoint written at the window boundary before
+    the restart that dropped them: `back_transform` with that payload maps them.
+    """))
+    n_dropped == n || throw(ArgumentError("""
+    $n_dropped of the $n supplied positions are columns of this checkpoint's
+    `dropped_posterior_position` and the rest are not. The dropped draws were
+    sampled under other reparametrization controls (`dropped_reparam_sources`)
+    than the checkpoint's current ones (`reparam_sources`), so no single mapping
+    fits all of them. Map the two groups in separate calls.
+    """))
+    _back_transform_reparametrizer(payload, lpdf, size(positions, 1), recorded)
 end
 
 # The single-position case — `position_and_gradient.q`, or one column pulled out
@@ -2797,6 +2916,9 @@ restore_state(p, lpdf, progress;
         get(p, :dropped_posterior_position, Matrix{Float64}(undef, p.dimension, 0)),
         get(p, :dropped_posterior_gradient, Matrix{Float64}(undef, p.dimension, 0)),
         get(p, :dropped_n_divergent_samples, 0),
+        # Absent before the key existed: the controls of those dropped draws
+        # stay unrecorded (`_positions_reparametrizer`).
+        get(p, :dropped_reparam_sources, nothing),
         get(p, :rescored, NamedTuple[]),
         get(p, :n_nonfinite_leaves, 0),
     )

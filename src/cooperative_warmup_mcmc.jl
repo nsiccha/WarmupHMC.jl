@@ -239,6 +239,9 @@ mutable struct CoopChain{R,L,RL,N}
     dropped_posterior_position::Matrix{Float64}
     dropped_posterior_gradient::Matrix{Float64}
     dropped_n_divergent_samples::Int
+    # The reparametrization controls the dropped draws were sampled under
+    # (`AWMState.dropped_reparam_sources`); `nothing` while there are none.
+    dropped_reparam_sources::Any
     freeze::CoopFreeze
     generation::Int
     abandoned::Vector{NamedTuple}
@@ -311,7 +314,7 @@ _coop_chain(index, rng, lpdf, init, cfg; progress, adapt_centering=false, waitin
         Float64[], Float64[], 0, CoopMoments(dimension), waiting ? :waiting : :warming,
         0, 0, 0, 0, 0, 0, 0, OnlineStatsBase.Mean(), zeros(dimension), Float64[], 0,
         NamedTuple[], Matrix{Float64}(undef, dimension, 0), Matrix{Float64}(undef, dimension, 0), 0,
-        CoopFreeze(get(cfg, :stepsize_adaptation_limit, 50)),
+        nothing, CoopFreeze(get(cfg, :stepsize_adaptation_limit, 50)),
         1, NamedTuple[], nothing, 0,
     )
     _initial_chain_progress!(progress, nothing, chain)
@@ -433,9 +436,14 @@ _principal_scales(L::Diagonal) = L.diag
 _principal_scales(L::ScaleThenReflect) = L.m2.diag
 
 # Install the selected factor and re-base κ to the carried-over step size.
-_restart!(chain::CoopChain, new_scales::AbstractVector, cc, cfg) =
-    _restart!(chain, _complete_diagonal(new_scales, chain.scale), cc, cfg)
-_restart!(chain::CoopChain, scale::AbstractMatrix, cc, cfg) = begin
+# `sampled_under` is the reparametrization controls the chain's retained draws
+# were sampled under. It is the chain's own unless a shared refit has already
+# replaced them at this barrier (`_batch_end!`), which then passes the earlier
+# ones: the draws dropped here keep their coordinates.
+_restart!(chain::CoopChain, new_scales::AbstractVector, cc, cfg; kwargs...) =
+    _restart!(chain, _complete_diagonal(new_scales, chain.scale), cc, cfg; kwargs...)
+_restart!(chain::CoopChain, scale::AbstractMatrix, cc, cfg;
+          sampled_under=deepcopy(reparam_sources(chain.lpdf))) = begin
     old = chain.scale
     # Several chains may select the same factor. Each published chain state
     # owns its mutable reflection vectors and diagonal.
@@ -453,6 +461,7 @@ _restart!(chain::CoopChain, scale::AbstractMatrix, cc, cfg) = begin
     chain.dropped_posterior_position = Matrix{Float64}(recording_lpdf.posterior_position)
     chain.dropped_posterior_gradient = Matrix{Float64}(recording_lpdf.posterior_gradient)
     chain.dropped_n_divergent_samples = chain.n_divergent_samples
+    chain.dropped_reparam_sources = sampled_under
     reset!(recording_lpdf)
     chain.status = :warming
     chain.current_transition_counter = 0
@@ -741,9 +750,12 @@ _batch_end!(run::CoopRun) = begin
     # anyway, so no kept draw is ever left in a stale frame. After a change the
     # chains re-cluster in the new frame and take their metrics from their
     # transported halos, as `adaptive_warmup_mcmc` does after its refit.
-    if !isnothing(run.reparam_lpdf) && !isempty(running) && all(d -> d.restart, running) &&
-            all(c -> !_running(c) || _coop_geometry_current(c), run.chains) &&
-            !isnothing(_refit_reparametrization!(run))
+    # The draws those restarts drop stay in the coordinates they were sampled in,
+    # so each chain's controls are read before the refit can replace them.
+    refit = !isnothing(run.reparam_lpdf) && !isempty(running) && all(d -> d.restart, running) &&
+        all(c -> !_running(c) || _coop_geometry_current(c), run.chains)
+    sampled_under = refit ? Dict(d.chain.chain_index => deepcopy(reparam_sources(d.chain.lpdf)) for d in running) : nothing
+    if refit && !isnothing(_refit_reparametrization!(run))
         run.clusters = CoopClusters()
         _update_clusters!(run.clusters, run.chains, cfg)
         transported = _cluster_geometry(run.clusters, run.chains, cfg; within_target=cfg.family)
@@ -769,7 +781,11 @@ _batch_end!(run::CoopRun) = begin
         if d.action.kind === :replace
             _replace_coop_chain!(run, chain, d.action.reason)
         elseif d.restart
-            _restart!(chain, d.new_scales, d.cc, cfg)
+            if isnothing(sampled_under)
+                _restart!(chain, d.new_scales, d.cc, cfg)
+            else
+                _restart!(chain, d.new_scales, d.cc, cfg; sampled_under=sampled_under[chain.chain_index])
+            end
             if d.action.kind === :rescue
                 chain.rescue_prior = chain.kappa_prior = chain.log_kappa = d.donor.log_kappa
                 chain.stepsize = _kappa_stepsize(chain.log_kappa, cfg.target_acceptance_rate)
@@ -1147,7 +1163,7 @@ _coop_payload(chain::CoopChain, run::CoopRun) = (;
     recorder=chain.recording_lpdf.recorder,
     chain.nonlinear_recorder, chain.geometry_current,
     chain.dropped_posterior_position, chain.dropped_posterior_gradient,
-    chain.dropped_n_divergent_samples, chain.n_nonfinite_leaves,
+    chain.dropped_n_divergent_samples, chain.dropped_reparam_sources, chain.n_nonfinite_leaves,
     reparam_sources=reparam_sources(chain.lpdf),
     custom_candidate_scoring=_has_custom_candidate_scoring(chain.lpdf),
     run_elapsed=_elapsed(run),
@@ -1252,7 +1268,8 @@ _restore_coop_chain(p, lpdf, cfg; progress, adapt_centering, geometry_current) =
         p.current_transition_counter, p.total_transition_counter, p.total_evaluation_counter, 0,
         p.n_divergent, legacy_pilot ? 0 : p.n_divergent_samples, legacy_pilot ? 0 : p.n_samples, p.steps_per_draw, p.ess,
         p.scale_changes, p.n_restarts, p.batches, p.dropped_posterior_position,
-        p.dropped_posterior_gradient, p.dropped_n_divergent_samples, freeze,
+        p.dropped_posterior_gradient, p.dropped_n_divergent_samples,
+        get(p, :dropped_reparam_sources, nothing), freeze,
         get(p, :generation, 1), get(p, :abandoned, NamedTuple[]), get(p, :rescue_prior, nothing),
         get(p, :n_nonfinite_leaves, 0),
     )

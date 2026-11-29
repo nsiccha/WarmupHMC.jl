@@ -7,21 +7,26 @@ refer to that version's tree.
 
 ## 0.3.29
 
-- Continuous warm-up no longer lets a metric scale run away on a target with a
-  custom scoring plan. Since 0.3.25 the direct scalar centering map takes its
-  position and gradient means and its diagonal inverse mass from discounted
-  moments in the installed frame, while every effect of a `CandidateScoringPlan`
-  target kept the four-parameter fit. That fit clamps the centering control to
-  `[0, 1]` but applies the offsets and log inverse mass of the unclamped step,
-  so for an effect whose fit wants a control outside the interval they drift
-  tree after tree. On a 935-coordinate hierarchical model one scale grew past
-  `1e7`, the step size fell below `1e-8` and adaptive warm-up did not end. A
-  plan that reports the source position and gradient for an effect at its
-  installed control now gets the 0.3.25 update for that effect, checked at the
-  current point after each tree. An effect for which a plan supplies another
-  proxy keeps the four-parameter fit. Affects `centering_schedule=:continuous`
-  on such targets from 0.3.24, including BayesianRegressionModels'
-  `adaptive_centering_problem`.
+- Continuous warm-up no longer lets a metric scale run away. Its per-effect fit
+  takes one damped Gauss–Newton step on the centering control, two offsets and
+  the log inverse mass, and keeps the control in `[0, 1]`. When that bound cut
+  the control's step, the offsets and log inverse mass still took the uncut
+  step, so for an effect whose fit wanted a control outside the interval they
+  drifted tree after tree. On a 935-coordinate hierarchical model one scale
+  grew past `1e7`, the step size fell below `1e-8` and adaptive warm-up did not
+  end. Two changes:
+  - When the bound cuts the control's step, the other three parameters take
+    the step that belongs to the control change actually made.
+  - Since 0.3.25 the direct scalar centering map takes its position and
+    gradient means and its diagonal inverse mass from discounted moments in the
+    installed frame. A `CandidateScoringPlan` that reports the source position
+    and gradient for an effect at its installed control now gets that update
+    for the effect, checked at the current point after each tree. An effect
+    for which a plan supplies another proxy keeps the four-parameter fit.
+
+  This affects `centering_schedule=:continuous` from 0.3.24 on targets with a
+  custom scoring plan, including BayesianRegressionModels'
+  `adaptive_centering_problem`. The direct map was covered by 0.3.25.
 
 ## 0.3.28
 

@@ -177,21 +177,53 @@
         # The direct scorer sees the actual source position and score at the
         # installed control. A single-start chain must fit the offsets and
         # inverse mass to that evidence, even when both children share a parent.
-        direct = ReparametrizedProblem(make_rules(), JointFunnel(Ref(0), Ref(false)), AutoEnzyme())
-        directdir = joinpath(root, "direct")
-        adaptive_warmup_mcmc(Xoshiro(31), direct; cfg..., centering_schedule=:continuous,
-            checkpoint_dir=directdir, stop_requested=stop_after(10))
-        saved = latest(directdir)
-        live = saved.continuous_centering
-        @test live.trees > 0 && live.supplied == 0 && !isempty(live.installations)
-        for (j, (idx, _)) in enumerate(make_rules().pairs)
-            m = live.moments
-            prior = live.initial_scale[idx]^2
-            mass = sqrt((m.position_m2[idx] + prior) / (m.gradient_m2[idx] + inv(prior)))
-            @test live.parameters[2:3,j] ≈ [m.position_mean[idx], m.gradient_mean[idx]]
-            @test exp(live.parameters[4,j]) ≈ mass
-            @test saved.scale_options.diagonal.diag[idx]^2 ≈ mass
+        function fits_installed_moments(target, name)
+            dir = joinpath(root, name)
+            adaptive_warmup_mcmc(Xoshiro(31), target; cfg..., centering_schedule=:continuous,
+                checkpoint_dir=dir, stop_requested=stop_after(10))
+            saved = latest(dir)
+            live = saved.continuous_centering
+            @test live.trees > 0 && live.supplied == 0 && !isempty(live.installations)
+            for (j, (idx, _)) in enumerate(make_rules().pairs)
+                m = live.moments
+                prior = live.initial_scale[idx]^2
+                mass = sqrt((m.position_m2[idx] + prior) / (m.gradient_m2[idx] + inv(prior)))
+                @test live.parameters[2:3,j] ≈ [m.position_mean[idx], m.gradient_mean[idx]]
+                @test exp(live.parameters[4,j]) ≈ mass
+                @test saved.scale_options.diagonal.diag[idx]^2 ≈ mass
+            end
         end
+        direct = ReparametrizedProblem(make_rules(), JointFunnel(Ref(0), Ref(false)), AutoEnzyme())
+        fits_installed_moments(direct, "direct")
+        # A custom scorer that reports the chart's own coordinate and gradient at
+        # the installed control is the same evidence, so it gets the same fit.
+        # Its four-parameter log mass grew without bound on a 935-coordinate
+        # hierarchical model and took the step size with it.
+        passthrough = CandidateScoringPlan((ir,q,g) -> nothing, (f,j,i,r,c) -> nothing)
+        fits_installed_moments(ReparametrizedProblem(make_rules(), JointFunnel(Ref(0), Ref(false)), AutoEnzyme();
+            scoring_plan=passthrough), "passthrough")
+        # A scorer that supplies another proxy for a cell keeps the
+        # four-parameter fit for that cell, and the generic map for the others.
+        proxy = problem()
+        at = (; q=cfg.init.position, ∇ℓq=last(LDP.logdensity_and_gradient(proxy, cfg.init.position)))
+        scorer = W.candidate_scoring_plan(proxy)
+        @test W._installed_frame_cells(scorer, proxy, at, trues(2)) == [true, false]
+        @test W._installed_frame_cells(scorer, proxy, at, [false, true]) == [false, false]
+        @test W._installed_frame_cells(W.candidate_scoring_plan(direct), direct, at, trues(2)) == trues(2)
+        # The control's bound cuts its step. The offsets and log mass then take
+        # the step that belongs to the control change actually made: they
+        # minimize the same quadratic model with the control held at the bound.
+        H = [4.0 1.5 -0.5 2.0; 1.5 3.0 0.2 0.4; -0.5 0.2 2.0 0.3; 2.0 0.4 0.3 5.0]
+        θ, slope = [0.1, 0.3, -0.2, 0.5], [3.0, 0.5, -0.4, 1.0]
+        model(d) = dot(slope, d) + dot(d, H*d)/2
+        uncut = -(H \ slope)
+        @test isposdef(H) && uncut[1] < -θ[1] && abs(uncut[4]) < 1
+        step = W._joint_step(θ, H, slope) .- θ
+        @test step[1] == -θ[1]
+        @test step[2:4] ≈ -(H[2:4,2:4] \ (slope[2:4] .+ H[2:4,1] .* step[1]))
+        # The rule before 0.3.29 kept the uncut step's offsets and log mass.
+        @test model(step) < model(vcat(step[1], uncut[2:4]))
+        @test W._joint_step([0.5, 0.3, -0.2, 0.5], H, 0.1 .* slope) ≈ [0.5, 0.3, -0.2, 0.5] .- H \ (0.1 .* slope)
     end
 end
 

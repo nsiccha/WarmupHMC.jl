@@ -324,6 +324,47 @@ function _transport_joint_history!(s, next, information, lpdf, old, previous_sco
     true
 end
 
+# The cells whose scorer reports, at the installed control, the chart's own
+# coordinate and its gradient at the current point. The direct map always does.
+# A custom scorer may instead supply another proxy for a cell, whose offsets
+# and balance only the four-parameter fit knows.
+_same_installed_value(x, y) = isapprox(x, y; rtol=1e-8, atol=1e-9)
+_installed_frame_cells(::DirectCandidateScoring, lpdf, point, cells) = cells
+function _installed_frame_cells(plan::CandidateScoringPlan, lpdf, point, cells)
+    installed = falses(length(cells))
+    any(cells) || return installed
+    ir = reparametrizer(lpdf)
+    q, g = point.q, point.∇ℓq
+    frame = _joint_frame(plan, ir, q, g)
+    model = Ref{Union{Nothing,Vector{Float64}}}(nothing)
+    for (j, (idx, rule)) in enumerate(ir.pairs)
+        cells[j] || continue
+        _, x, score = _joint_observation(plan, frame, j, idx, rule, rule.source.c, q, g, ir, model)
+        installed[j] = _same_installed_value(x, q[idx]) && _same_installed_value(score, g[idx])
+    end
+    installed
+end
+
+# One damped Gauss–Newton step on a cell's control, position offset, score
+# offset and log inverse mass. The control stays in [0, 1]. When that bound cuts
+# its step, the other three take the step that belongs to the control change
+# actually made: the minimizer of the same quadratic model with the control held
+# there. Keeping the uncut step's offsets and log mass instead moved them tree
+# after tree for an effect whose fit wanted a control outside the interval.
+function _joint_step(parameters, fitted, grad, chol=cholesky(Symmetric(fitted); check=false))
+    delta = chol \ grad
+    proposal = parameters .- delta ./ max(1.0, abs(delta[4]))
+    control = clamp(proposal[1], 0.0, 1.0)
+    control == proposal[1] && return proposal
+    free = 2:4
+    held = cholesky(Symmetric(fitted[free,free]); check=false)
+    issuccess(held) || return fill(NaN, 4)
+    rest = held \ (grad[free] .+ fitted[free,1] .* (control - parameters[1]))
+    proposal[free] .= parameters[free] .- rest ./ max(1.0, abs(rest[3]))
+    proposal[1] = control
+    proposal
+end
+
 # The live diagonal is the sampler's factor L; inverse mass = L * L'.
 # The current point and all chart-dependent optimizer parameters publish as
 # one transaction. On rejection only ordinary evidence in the old frame advances.
@@ -360,9 +401,8 @@ function _joint_fit!(s, tree, lpdf, point, scale; batch=nothing)
         all(isfinite, fitted) || continue
         chol = cholesky(Symmetric(fitted); check=false)
         issuccess(chol) || continue
-        delta = chol \ grad
-        proposal = (@view s.parameters[:,j]) .- delta ./ max(1.0, abs(delta[4]))
-        proposal[1] = oftype(rule.source.c, clamp(proposal[1], 0.0, 1.0))
+        proposal = _joint_step(view(s.parameters,:,j), fitted, grad, chol)
+        proposal[1] = oftype(rule.source.c, proposal[1])
         factor = exp(proposal[4]/2)
         all(isfinite, proposal) && isfinite(factor) && factor > 0 || continue
         next[:,j] .= proposal
@@ -398,14 +438,16 @@ function _joint_fit!(s, tree, lpdf, point, scale; batch=nothing)
         end
     end
     moved && _continuous_scales!(next_scale, s.moments, s.initial_scale, prior_weight, scale)
-    direct_profile = isnothing(batch) && candidate_scoring_plan(lpdf) isa DirectCandidateScoring
+    installed = isnothing(batch) ? _installed_frame_cells(candidate_scoring_plan(lpdf), lpdf, point, balance) :
+                                   falses(length(balance))
     for (j, (idx, _)) in enumerate(ir.pairs)
         balance[j] || continue
-        # At the installed control the direct score is the source gradient.
+        # At the installed control the direct score is the source gradient, and
+        # so is a custom scorer's that reports the chart's own coordinate.
         # Its conditional offsets and regularized diagonal are available from
         # the transported moments, including evidence from earlier trees.
         x, g = s.moments.position_mean[idx], s.moments.gradient_mean[idx]
-        if direct_profile && isfinite(x) && isfinite(g)
+        if installed[j] && isfinite(x) && isfinite(g)
             next[2,j], next[3,j], next[4,j] = x, g, 2log(next_scale[idx])
         else
             next_scale[idx] = exp(next[4,j]/2)

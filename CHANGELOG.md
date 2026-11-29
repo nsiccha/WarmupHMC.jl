@@ -5,6 +5,29 @@ Notable changes to WarmupHMC.jl. The public compatibility boundary is in
 Released entries describe the version that shipped; historical paths below
 refer to that version's tree.
 
+## 0.3.29
+
+- Continuous warm-up no longer lets a metric scale run away. Its per-effect fit
+  takes one damped Gauss–Newton step on the centering control, two offsets and
+  the log inverse mass, and keeps the control in `[0, 1]`. When that bound cut
+  the control's step, the offsets and log inverse mass still took the uncut
+  step, so for an effect whose fit wanted a control outside the interval they
+  drifted tree after tree. On a 935-coordinate hierarchical model one scale
+  grew past `1e7`, the step size fell below `1e-8` and adaptive warm-up did not
+  end. Two changes:
+  - When the bound cuts the control's step, the other three parameters take
+    the step that belongs to the control change actually made.
+  - Since 0.3.25 the direct scalar centering map takes its position and
+    gradient means and its diagonal inverse mass from discounted moments in the
+    installed frame. A `CandidateScoringPlan` that reports the source position
+    and gradient for an effect at its installed control now gets that update
+    for the effect, checked at the current point after each tree. An effect
+    for which a plan supplies another proxy keeps the four-parameter fit.
+
+  This affects `centering_schedule=:continuous` from 0.3.24 on targets with a
+  custom scoring plan, including BayesianRegressionModels'
+  `adaptive_centering_problem`. The direct map was covered by 0.3.25.
+
 ## 0.3.28
 
 - `completion_warmup_mcmc` can leave out a chain whose log-mass error cannot be

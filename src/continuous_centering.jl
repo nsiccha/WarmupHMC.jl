@@ -324,6 +324,27 @@ function _transport_joint_history!(s, next, information, lpdf, old, previous_sco
     true
 end
 
+# The cells whose scorer reports, at the installed control, the chart's own
+# coordinate and its gradient at the current point. The direct map always does.
+# A custom scorer may instead supply another proxy for a cell, whose offsets
+# and balance only the four-parameter fit knows.
+_same_installed_value(x, y) = isapprox(x, y; rtol=1e-8, atol=1e-9)
+_installed_frame_cells(::DirectCandidateScoring, lpdf, point, cells) = cells
+function _installed_frame_cells(plan::CandidateScoringPlan, lpdf, point, cells)
+    installed = falses(length(cells))
+    any(cells) || return installed
+    ir = reparametrizer(lpdf)
+    q, g = point.q, point.∇ℓq
+    frame = _joint_frame(plan, ir, q, g)
+    model = Ref{Union{Nothing,Vector{Float64}}}(nothing)
+    for (j, (idx, rule)) in enumerate(ir.pairs)
+        cells[j] || continue
+        _, x, score = _joint_observation(plan, frame, j, idx, rule, rule.source.c, q, g, ir, model)
+        installed[j] = _same_installed_value(x, q[idx]) && _same_installed_value(score, g[idx])
+    end
+    installed
+end
+
 # The live diagonal is the sampler's factor L; inverse mass = L * L'.
 # The current point and all chart-dependent optimizer parameters publish as
 # one transaction. On rejection only ordinary evidence in the old frame advances.
@@ -398,14 +419,16 @@ function _joint_fit!(s, tree, lpdf, point, scale; batch=nothing)
         end
     end
     moved && _continuous_scales!(next_scale, s.moments, s.initial_scale, prior_weight, scale)
-    direct_profile = isnothing(batch) && candidate_scoring_plan(lpdf) isa DirectCandidateScoring
+    installed = isnothing(batch) ? _installed_frame_cells(candidate_scoring_plan(lpdf), lpdf, point, balance) :
+                                   falses(length(balance))
     for (j, (idx, _)) in enumerate(ir.pairs)
         balance[j] || continue
-        # At the installed control the direct score is the source gradient.
+        # At the installed control the direct score is the source gradient, and
+        # so is a custom scorer's that reports the chart's own coordinate.
         # Its conditional offsets and regularized diagonal are available from
         # the transported moments, including evidence from earlier trees.
         x, g = s.moments.position_mean[idx], s.moments.gradient_mean[idx]
-        if direct_profile && isfinite(x) && isfinite(g)
+        if installed[j] && isfinite(x) && isfinite(g)
             next[2,j], next[3,j], next[4,j] = x, g, 2log(next_scale[idx])
         else
             next_scale[idx] = exp(next[4,j]/2)

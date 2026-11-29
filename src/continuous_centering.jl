@@ -345,15 +345,34 @@ function _installed_frame_cells(plan::CandidateScoringPlan, lpdf, point, cells)
     installed
 end
 
+# A tree carries no evidence on a cell's control when the control's information
+# in that tree is at rounding level next to what the cell already holds, an
+# exact zero included. A scorer that cannot tell the candidates apart reports
+# such a remainder: BayesianRegressionModels scores an HSGP weight whose
+# spectral scale is at or below exp(-110) in the non-centred frame for every
+# candidate. The cell's earlier information would otherwise carry the tree's
+# offset and log-mass residuals into the control through their coupling.
+const _CONTROL_INFORMATION_RTOL = sqrt(eps(Float64))
+_uninformative_control(h, H) = !(h[1,1] > _CONTROL_INFORMATION_RTOL * H[1,1])
+
 # One damped Gauss–Newton step on a cell's control, position offset, score
 # offset and log inverse mass. The control stays in [0, 1]. When that bound cuts
 # its step, the other three take the step that belongs to the control change
 # actually made: the minimizer of the same quadratic model with the control held
 # there. Keeping the uncut step's offsets and log mass instead moved them tree
 # after tree for an effect whose fit wanted a control outside the interval.
-function _joint_step(parameters, fitted, grad, chol=cholesky(Symmetric(fitted); check=false))
+#
+# The step is shortened along its own direction until it changes the log inverse
+# mass by at most 1 and the chart by at most a factor e. `chart_rate` is |ℓ|, the
+# absolute log scale of the effect's own rule at the current point: moving the
+# control by Δc rescales the source coordinate by exp(Δc·ℓ). The quadratic model
+# is linear in that rescaling only for |Δc·ℓ| ≪ 1, and the moments that set the
+# metric are transported through it by an affine map. On a floored HSGP weight
+# (ℓ = −122) an unbounded step moved the control by 0.8, a rescaling of e^−98,
+# which left the metric 16 orders of magnitude off and the step size near 1e-16.
+function _joint_step(parameters, fitted, grad, chol=cholesky(Symmetric(fitted); check=false); chart_rate=0.0)
     delta = chol \ grad
-    proposal = parameters .- delta ./ max(1.0, abs(delta[4]))
+    proposal = parameters .- delta ./ max(1.0, abs(delta[4]), abs(delta[1]) * chart_rate)
     control = clamp(proposal[1], 0.0, 1.0)
     control == proposal[1] && return proposal
     free = 2:4
@@ -382,6 +401,7 @@ function _joint_fit!(s, tree, lpdf, point, scale; batch=nothing)
     information = copy(s.information)
     balance = falses(size(next,2))
     moved = false
+    model = Ref{Union{Nothing,Vector{Float64}}}(nothing)
     for (j, (idx, rule)) in enumerate(ir.pairs)
         H = @view information[:,:,j]
         h = @view tree.information[:,:,j]
@@ -396,12 +416,14 @@ function _joint_fit!(s, tree, lpdf, point, scale; batch=nothing)
         end
         # A cell whose score is independent of centeredness uses the
         # ordinary diagonal estimator, also used when controls are fixed.
-        iszero(h[1,1]) && continue
+        _uninformative_control(h, H) && continue
         fitted = H + h
         all(isfinite, fitted) || continue
         chol = cholesky(Symmetric(fitted); check=false)
         issuccess(chol) || continue
-        proposal = _joint_step(view(s.parameters,:,j), fitted, grad, chol)
+        chart_rate = abs(Float64(last(_direct_joint_args(ir, model, rule, idx, point.q, point.∇ℓq))))
+        isfinite(chart_rate) || continue
+        proposal = _joint_step(view(s.parameters,:,j), fitted, grad, chol; chart_rate)
         proposal[1] = oftype(rule.source.c, proposal[1])
         factor = exp(proposal[4]/2)
         all(isfinite, proposal) && isfinite(factor) && factor > 0 || continue

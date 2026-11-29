@@ -227,6 +227,49 @@
     end
 end
 
+@testitem "A continuous control moves only on evidence about it, by at most a unit chart change" begin
+    using WarmupHMC, LinearAlgebra
+    const W = WarmupHMC
+    # Recorded on a 935-coordinate hierarchical model (BayesianRegressionModels,
+    # three HSGP terms): one high-frequency HSGP weight at tree 4 of a chain.
+    # Its log scale is ℓ = −122.18, at or below the scorer's floor, so the scorer
+    # scores every candidate in the non-centred frame. Trees 1 and 2, at a
+    # shorter length scale, left information that couples the control to the
+    # position offset. This tree's information on the control is 7e-20.
+    θ = [0.0, -0.16862013256192016, 0.1686201325619186, -4.464054451868629]
+    H = [171.59172111000044 -592.5821166501187 -0.0005464856281937407 1.1224110985806013;
+         -592.5821166501187 3148.708778213103 0.0 -257.8008643991172;
+         -0.0005464856281937407 0.0 1.0026698858481276 -0.00021810627309361833;
+         1.1224110985806013 -257.8008643991172 -0.00021810627309361833 60.45594952689142]
+    h = [7.041086270368066e-20 -5.226270500207542e-22 -6.934853296174165e-26 2.941810190145612e-22;
+         -5.226270500207542e-22 86.83888036681357 0.0 28.822753235488666;
+         -6.934853296174165e-26 0.0 0.01151557914814122 0.0038221438916369956;
+         2.941810190145612e-22 28.822753235488666 0.0038221438916369956 9.567848701808161]
+    grad = [-5.882059166473781e-22, -57.64550647097733, 0.007644287783273991, -19.130622961856876]
+    ℓ = -122.17775996561852
+    fitted = H + h
+    # Before 0.3.30 the fit took this step: the coupling moved the control by
+    # 0.80, a rescaling of the chart by e^−98, and the chain's step size fell
+    # to 1e-16 within 16 transitions.
+    unbounded = W._joint_step(θ, fitted, grad) .- θ
+    @test unbounded[1] ≈ 0.80 atol=1e-3
+    # The tree carries no evidence on the control, so the cell is left as it is.
+    @test W._uninformative_control(h, H)
+    @test W._uninformative_control(zero(h), H)
+    @test !W._uninformative_control(1e-6 .* H, H)
+    @test !W._uninformative_control(h, zero(H))
+    # A step on evidence rescales the chart by at most a factor e, along the
+    # same direction, and its log-mass change stays within the unit bound.
+    bounded = W._joint_step(θ, fitted, grad; chart_rate=abs(ℓ)) .- θ
+    @test abs(bounded[1] * ℓ) ≈ 1
+    @test bounded ≈ unbounded .* (bounded[1] / unbounded[1])
+    @test abs(bounded[4]) < 1
+    # A step inside both bounds is unchanged.
+    small = 1e-3 .* grad
+    @test abs((W._joint_step(θ, fitted, small) .- θ)[1] * ℓ) < 1
+    @test W._joint_step(θ, fitted, small; chart_rate=abs(ℓ)) == W._joint_step(θ, fitted, small)
+end
+
 @testitem "A cached direct batch evaluates each candidate in the original source frame" begin
     using WarmupHMC, Random
     const W = WarmupHMC

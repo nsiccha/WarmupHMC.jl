@@ -58,8 +58,11 @@ Gauss–Newton step fits the control, both means and the log inverse mass
 candidate position and score equal the source position and gradient. The
 sampler updates both means from their accumulated moments in that frame and
 sets the inverse mass to the ratio of their standard deviations, regularized
-by the starting scale. A custom scoring plan keeps the joint fit to its own
-candidate observations. Dual averaging carries its count and acceptance history
+by the starting scale. A custom scoring plan gets the same update for every
+effect whose candidate position and score it reports as the source position
+and gradient at the installed control, checked at the current point after
+each tree. For an effect where the plan supplies another proxy, the sampler
+keeps the joint fit to those observations. Dual averaging carries its count and acceptance history
 across updates. Its log step size and running average shift with the geometric
 mean change in the diagonal scale factor.
 

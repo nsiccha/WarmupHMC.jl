@@ -5,6 +5,32 @@ Notable changes to WarmupHMC.jl. The public compatibility boundary is in
 Released entries describe the version that shipped; historical paths below
 refer to that version's tree.
 
+## 0.3.30
+
+- Continuous warm-up no longer moves an effect's centering control on a tree
+  that has no evidence about it, and no longer lets one step rescale an
+  effect's chart by more than a factor `e`. On a 935-coordinate hierarchical
+  model with three HSGP terms, one tree moved a high-frequency HSGP weight's
+  control from 0 to 0.80. The weight's log scale was −122, so the chart
+  rescaled its coordinate by `e^−98`, its metric scale stayed 16 orders of
+  magnitude off, and the chain's step size fell to `1e-16` within 16
+  transitions. The scorer could not tell the weight's candidates apart (its
+  spectral scale was below the scorer's floor): the control moved only
+  because earlier trees, at a shorter length scale, had left information
+  coupling it to the position offset. Two changes:
+  - A tree whose information on a control is at rounding level
+    (`sqrt(eps())`) next to the information the effect has accumulated now
+    counts like an exact zero: the effect's control and joint parameters stay,
+    and its diagonal comes from the ordinary estimator for that tree.
+  - Each Gauss–Newton step is shortened along its own direction until it
+    changes the log inverse mass by at most 1 and `|Δc·ℓ|` by at most 1, where
+    `ℓ` is the log scale of the effect's own rule at the current point. An
+    effect with `|ℓ| ≤ 1` is unaffected.
+
+  This affects `centering_schedule=:continuous` with any scoring plan. Effects
+  whose scale lies far below their prior's typical value, such as HSGP weights
+  at long length scales, move their controls more slowly than before.
+
 ## 0.3.29
 
 - Continuous warm-up no longer lets a metric scale run away. Its per-effect fit

@@ -62,7 +62,14 @@ by the starting scale. A custom scoring plan gets the same update for every
 effect whose candidate position and score it reports as the source position
 and gradient at the installed control, checked at the current point after
 each tree. For an effect where the plan supplies another proxy, the sampler
-keeps the joint fit to those observations. Dual averaging carries its count and acceptance history
+keeps the joint fit to those observations. Each step is shortened along its
+own direction until it changes `r` by at most 1 and rescales the effect's chart
+by at most a factor `e`: with `ℓ` the log scale of the effect's rule at the
+current point, a control change `Δc` rescales its source coordinate by
+`exp(Δc*ℓ)`, so `|Δc*ℓ| ≤ 1`. A tree whose information on the control is at
+rounding level next to the effect's accumulated information, as when the plan
+cannot tell the candidates apart, leaves the effect's control and joint fit
+unchanged for that tree. Dual averaging carries its count and acceptance history
 across updates. Its log step size and running average shift with the geometric
 mean change in the diagonal scale factor.
 

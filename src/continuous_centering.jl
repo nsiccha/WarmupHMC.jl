@@ -345,6 +345,26 @@ function _installed_frame_cells(plan::CandidateScoringPlan, lpdf, point, cells)
     installed
 end
 
+# One damped Gauss–Newton step on a cell's control, position offset, score
+# offset and log inverse mass. The control stays in [0, 1]. When that bound cuts
+# its step, the other three take the step that belongs to the control change
+# actually made: the minimizer of the same quadratic model with the control held
+# there. Keeping the uncut step's offsets and log mass instead moved them tree
+# after tree for an effect whose fit wanted a control outside the interval.
+function _joint_step(parameters, fitted, grad, chol=cholesky(Symmetric(fitted); check=false))
+    delta = chol \ grad
+    proposal = parameters .- delta ./ max(1.0, abs(delta[4]))
+    control = clamp(proposal[1], 0.0, 1.0)
+    control == proposal[1] && return proposal
+    free = 2:4
+    held = cholesky(Symmetric(fitted[free,free]); check=false)
+    issuccess(held) || return fill(NaN, 4)
+    rest = held \ (grad[free] .+ fitted[free,1] .* (control - parameters[1]))
+    proposal[free] .= parameters[free] .- rest ./ max(1.0, abs(rest[3]))
+    proposal[1] = control
+    proposal
+end
+
 # The live diagonal is the sampler's factor L; inverse mass = L * L'.
 # The current point and all chart-dependent optimizer parameters publish as
 # one transaction. On rejection only ordinary evidence in the old frame advances.
@@ -381,9 +401,8 @@ function _joint_fit!(s, tree, lpdf, point, scale; batch=nothing)
         all(isfinite, fitted) || continue
         chol = cholesky(Symmetric(fitted); check=false)
         issuccess(chol) || continue
-        delta = chol \ grad
-        proposal = (@view s.parameters[:,j]) .- delta ./ max(1.0, abs(delta[4]))
-        proposal[1] = oftype(rule.source.c, clamp(proposal[1], 0.0, 1.0))
+        proposal = _joint_step(view(s.parameters,:,j), fitted, grad, chol)
+        proposal[1] = oftype(rule.source.c, proposal[1])
         factor = exp(proposal[4]/2)
         all(isfinite, proposal) && isfinite(factor) && factor > 0 || continue
         next[:,j] .= proposal

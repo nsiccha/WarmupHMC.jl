@@ -210,6 +210,20 @@
         @test W._installed_frame_cells(scorer, proxy, at, trues(2)) == [true, false]
         @test W._installed_frame_cells(scorer, proxy, at, [false, true]) == [false, false]
         @test W._installed_frame_cells(W.candidate_scoring_plan(direct), direct, at, trues(2)) == trues(2)
+        # The control's bound cuts its step. The offsets and log mass then take
+        # the step that belongs to the control change actually made: they
+        # minimize the same quadratic model with the control held at the bound.
+        H = [4.0 1.5 -0.5 2.0; 1.5 3.0 0.2 0.4; -0.5 0.2 2.0 0.3; 2.0 0.4 0.3 5.0]
+        θ, slope = [0.1, 0.3, -0.2, 0.5], [3.0, 0.5, -0.4, 1.0]
+        model(d) = dot(slope, d) + dot(d, H*d)/2
+        uncut = -(H \ slope)
+        @test isposdef(H) && uncut[1] < -θ[1] && abs(uncut[4]) < 1
+        step = W._joint_step(θ, H, slope) .- θ
+        @test step[1] == -θ[1]
+        @test step[2:4] ≈ -(H[2:4,2:4] \ (slope[2:4] .+ H[2:4,1] .* step[1]))
+        # The rule before 0.3.29 kept the uncut step's offsets and log mass.
+        @test model(step) < model(vcat(step[1], uncut[2:4]))
+        @test W._joint_step([0.5, 0.3, -0.2, 0.5], H, 0.1 .* slope) ≈ [0.5, 0.3, -0.2, 0.5] .- H \ (0.1 .* slope)
     end
 end
 

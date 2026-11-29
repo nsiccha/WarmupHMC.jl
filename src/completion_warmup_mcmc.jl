@@ -67,8 +67,9 @@ struct _CompletionAdmission
     # `1.0` switches the check off.
     max_admitted_divergent_fraction::Float64
     # Left out when its estimated log posterior mass (`_log_mass_estimate`) is
-    # more than this many nats below the best sibling's, and more than
-    # `_LOG_MASS_GAP_STANDARD_ERRORS` standard errors below it. `Inf` switches
+    # more than this many nats below the reference, and more than
+    # `_LOG_MASS_GAP_STANDARD_ERRORS` standard errors below it; without an
+    # error of its own, when even its ceiling is (`_low_mass`). `Inf` switches
     # the check off.
     max_admitted_log_mass_gap::Float64
 end
@@ -105,7 +106,7 @@ const _DEFAULT_MAX_ADMITTED_LOG_MASS_GAP = 25.0
 # first boundary and recovered at its second, which is why two boundaries count.
 const _WARMUP_STEPSIZE_MARGIN = 10.0
 const _LOG_MASS_GAP_STANDARD_ERRORS = 4.0
-const _COMPLETION_RESULT_SCHEMA = 6  # per-slot and whole-run cost accounting
+const _COMPLETION_RESULT_SCHEMA = 7  # score ceilings; a chain without a block error is judged by its own
 # A chain's mass is estimated only from more than this many draws, the floor
 # the per-coordinate ESS monitor uses too.
 const _MIN_LOG_MASS_DRAWS = 10
@@ -194,6 +195,15 @@ end
 
 # Mean model-frame log density plus the log marginal volume. Use a joint
 # block error because coordinates and density can fluctuate together.
+#
+# `ceiling` is the highest score any weighting of these draws can reach: no
+# weighted mean of the log densities exceeds their maximum, and no weighted
+# standard deviation of a coordinate exceeds half its range. The last term is
+# the score's own n - 1 variance denominator, so `ceiling >= log_mass` always.
+# It stands in for the block error of a chain that has none (`_low_mass`): a
+# chain whose log density drifts or barely mixes cannot supply eight
+# independent blocks, and a chain in a minor mode is often such a chain (snag
+# completion-quoru-307af450).
 function _log_mass_estimate(ir, positions, log_density)
     d, n = size(positions)
     length(log_density) == n || throw(DimensionMismatch(
@@ -206,6 +216,7 @@ function _log_mass_estimate(ir, positions, log_density)
     end
     lp = Vector{Float64}(undef, n)
     mu, m2 = zeros(d), zeros(d)
+    low, high = fill(Inf, d), fill(-Inf, d)
     for j in 1:n
         ljac, y = draw(j)
         lp[j] = log_density[j] - ljac
@@ -213,12 +224,15 @@ function _log_mass_estimate(ir, positions, log_density)
             delta = y[k] - mu[k]
             mu[k] += delta / j
             m2[k] += delta * (y[k] - mu[k])
+            low[k] = min(low[k], y[k])
+            high[k] = max(high[k], y[k])
         end
     end
     all(>(0), m2) || return nothing
     log_mass = mean(lp) + sum(v -> log(v / (n - 1)) / 2, m2)
     isfinite(log_mass) || return nothing
-    (; log_mass, se=_mass_jackknife(draw, lp, mu, m2))
+    ceiling = maximum(lp) + sum(k -> log((high[k] - low[k]) / 2), 1:d) + d * log(n / (n - 1)) / 2
+    (; log_mass, se=_mass_jackknife(draw, lp, mu, m2), ceiling)
 end
 
 # Finished results have already been transformed into the common model frame.
@@ -237,7 +251,7 @@ _adapted_stepsize(x) = ldexp(Float64(x.stepsize),
 
 # The admission record of a slot that never reached `n_draws`.
 const _UNJUDGED = (; stuck_reason=nothing, stepsize=nothing, reference_stepsize=nothing,
-    divergent_fraction=nothing, log_mass=nothing, log_mass_se=nothing,
+    divergent_fraction=nothing, log_mass=nothing, log_mass_se=nothing, log_mass_ceiling=nothing,
     reference_log_mass=nothing, reference_log_mass_se=nothing)
 
 mutable struct _CompletionState{C}
@@ -348,6 +362,7 @@ function _admit!(s::_CompletionState, i, own)
         divergent_fraction=r.n_divergent_samples / size(r.posterior_position, 2),
         log_mass=isnothing(own) ? nothing : own.log_mass,
         log_mass_se=isnothing(own) ? nothing : own.se,
+        log_mass_ceiling=isnothing(own) ? nothing : own.ceiling,
         reference_log_mass=nothing, reference_log_mass_se=nothing)
     if s.admissions[i].divergent_fraction > s.admission.max_admitted_divergent_fraction
         _leave_out!(s, i, :divergence)
@@ -381,8 +396,13 @@ function _judge_masses!(s)
         (s.statuses[i] === :completed || s.admissions[i].stuck_reason === :low_mass) &&
         !isnothing(s.admissions[i].log_mass)]
     length(scored) >= 2 || return
-    # argmax breaks ties by the first slot, independently of arrival order.
-    best = s.admissions[argmax(i -> s.admissions[i].log_mass, scored)]
+    # The reference is the highest score whose error is known: a chain without
+    # a block error cannot justify leaving a sibling out, and must not switch
+    # the comparison off for every other chain either. With no such chain the
+    # highest score is recorded and nothing is left out. argmax breaks ties by
+    # the first slot, independently of arrival order.
+    measured = [i for i in scored if !isnothing(s.admissions[i].log_mass_se)]
+    best = s.admissions[argmax(i -> s.admissions[i].log_mass, isempty(measured) ? scored : measured)]
     for i in scored
         a = s.admissions[i]
         a = merge(a, (; reference_log_mass=best.log_mass, reference_log_mass_se=best.log_mass_se))
@@ -393,13 +413,25 @@ function _judge_masses!(s)
     nothing
 end
 
-# Both bounds must be exceeded: the gap in nats, and the gap in combined
-# standard errors, which keeps a noisy estimate such as a funnel's.
+# With both errors known, both bounds must be exceeded: the gap in nats, and
+# the gap in combined standard errors, which keeps a noisy estimate such as a
+# funnel's.
+#
+# A chain without a block error is read at its ceiling instead, the most
+# favourable weighting of its own draws, against the reference four of its
+# standard errors low. It is left out only when even that gap exceeds the
+# cutoff. Without this, the chains that mix worst could never be left out: a
+# chain 8,055 nats below its siblings, whose log density drifted over all of
+# its draws, was kept (snag completion-quoru-307af450). The ceiling lies above
+# the score by about one nat per coordinate plus the chain's own spread in log
+# density, so a chain that explored only part of its mode stays.
 _low_mass(a, admission) = begin
+    isnothing(a.reference_log_mass_se) && return false
+    cutoff = admission.max_admitted_log_mass_gap
+    isnothing(a.log_mass_se) && return a.reference_log_mass -
+        _LOG_MASS_GAP_STANDARD_ERRORS * a.reference_log_mass_se - a.log_mass_ceiling > cutoff
     gap = a.reference_log_mass - a.log_mass
-    !isnothing(a.log_mass_se) && !isnothing(a.reference_log_mass_se) &&
-        gap > admission.max_admitted_log_mass_gap &&
-        gap > _LOG_MASS_GAP_STANDARD_ERRORS * hypot(a.log_mass_se, a.reference_log_mass_se)
+    gap > cutoff && gap > _LOG_MASS_GAP_STANDARD_ERRORS * hypot(a.log_mass_se, a.reference_log_mass_se)
 end
 
 function _leave_out!(s::_CompletionState, i, reason)
@@ -728,6 +760,10 @@ function _write_completion_summary(dir, completion)
             push!(fields, name => getproperty.(completion.chains, key))
         end
     end
+    # A terminal record from before schema 7 has no ceilings.
+    if all(c -> haskey(c, :log_mass_ceiling), completion.chains)
+        push!(fields, "chain_log_mass_ceilings" => getproperty.(completion.chains, :log_mass_ceiling))
+    end
     _write_json(joinpath(dir, "run_summary.json"), fields)
 end
 
@@ -756,13 +792,19 @@ only if
   size of its siblings that are keeping draws at that point. Both are the step
   sizes adaptation chose, before any opt-in halving (`divergence_tolerance`): a
   halving answers divergences, which the first check judges; and
-- its estimated log posterior mass passes a comparison with the highest score
-  among full chains that pass the first two checks. A chain is left out if its
-  gap exceeds both `max_admitted_log_mass_gap` nats and four combined standard
-  errors. The score adds the mean model-frame log density to the sum of the log
-  marginal standard deviations. Its error comes from deleting contiguous blocks
-  of draws and recomputing both terms together. A comparison requires a finite
-  score and an estimable error for both chains.
+- its estimated log posterior mass passes a comparison with the reference: the
+  highest score among full chains that pass the first two checks and whose
+  error is known. A chain is left out if its gap exceeds both
+  `max_admitted_log_mass_gap` nats and four combined standard errors. The score
+  adds the mean model-frame log density to the sum of the log marginal standard
+  deviations. Its error comes from deleting contiguous blocks of draws and
+  recomputing both terms together. A chain whose log density drifts or barely
+  mixes cannot supply the eight blocks that needs, and has no error. It is read
+  at its ceiling instead: its highest log density plus the log volume of the
+  box its draws span, the highest score any weighting of its draws can reach.
+  It is left out when the reference, four of its standard errors low, still
+  lies more than `max_admitted_log_mass_gap` nats above that ceiling. No chain
+  is left out relative to a sibling whose own error is unknown.
 
 A chain failing a check is marked `:stuck` and omitted. A chain can wait for
 a sampling sibling's step size. The mass check revisits earlier finishers
@@ -853,12 +895,13 @@ historical count is `nothing`, including in any sum that depends on it. Each
 adapted `stepsize` (before any halving; the result's own `stepsize` is the one
 it sampled with), `divergent_fraction`, the `reference_stepsize` it was compared with
 (`nothing` when it was not compared: no sibling ever kept draws, the step-size
-check is off, or the divergence check already left it out), its `log_mass` and
-`log_mass_se`, and the common `reference_log_mass` and
+check is off, or the divergence check already left it out), its `log_mass`,
+`log_mass_se` and `log_mass_ceiling`, and the common `reference_log_mass` and
 `reference_log_mass_se`. A missing score or error is `nothing`. A reference
 is recorded for scored eligible finishers when at least two have scores
 and the check is enabled. The record includes the reference chain itself.
-Completion result schema 5 identifies this shared reference and joint error.
+Completion result schema 5 identifies this shared reference and joint error;
+schema 7 the ceiling, and that a chain without an error is judged by it.
 A stuck chain records `stuck_reason` (`:divergence`, `:stepsize` or `:low_mass`). A chain left out while it warmed up records only
 `stuck_reason = :stepsize`, `stepsize` and `reference_stepsize`. A failed chain's `n_samples` is `nothing` because it
 has no finalized result; its `n_retained_samples` is zero. Failed and stuck

@@ -563,14 +563,146 @@ end
     short = WarmupHMC._result_log_mass(_mass_fixture(10.; n=20))
     @test isfinite(short.log_mass) && isnothing(short.se)
     @test isnothing(WarmupHMC._log_mass_estimate(nothing, zeros(2,100), zeros(100)))
-    # Fits with an unusable error cannot exclude a chain on mass. A larger
-    # error at a new reference can even clear a prior low-mass verdict.
+    # A chain without an error cannot justify leaving a sibling out, and the
+    # reference is the best score whose error is known. A larger error at a
+    # new reference can even clear a prior low-mass verdict.
     s = WarmupHMC._CompletionState(4; clock=()->0., min_completed=4, admission=_MASS_CHECK)
     for (i, (score, se)) in enumerate(((0., 1.), (30., 1.), (35., 10.), (60., nothing)))
         s.results[i] = _mass_fixture(score)
-        WarmupHMC._admit!(s, i, (; log_mass=score, se))
+        WarmupHMC._admit!(s, i, (; log_mass=score, se, ceiling=score + 1))
         lock(() -> WarmupHMC._settle_admissions!(s, 0.), s.changed)
         @test s.statuses[1] === (i == 2 ? :stuck : :completed)
+    end
+    @test all(==(:completed), s.statuses)
+    @test all(a -> a.reference_log_mass == 35. && a.reference_log_mass_se == 10., s.admissions)
+end
+
+# Snag completion-quoru-307af450: a chain 8,055 nats below its siblings was
+# kept. Its log density drifted over all of its draws, so it could not supply
+# eight independent blocks and had no error, and a missing error precluded
+# exclusion. Such a chain is read at its ceiling instead.
+@testset "the ceiling bounds the score of every part of a chain" begin
+    rng = Xoshiro(307)
+    d, n = 22, 250
+    x = randn(rng, d, n)
+    lp = -vec(sum(abs2, x; dims=1)) / 2
+    estimate = WarmupHMC._log_mass_estimate(nothing, x, lp)
+    expected = maximum(lp) + sum(k -> log((maximum(x[k, :]) - minimum(x[k, :])) / 2), 1:d) +
+        d * log(n / (n - 1)) / 2
+    @test estimate.ceiling ≈ expected
+    @test estimate.ceiling >= estimate.log_mass
+    # Every contiguous stretch, however short, scores at most the ceiling.
+    stretch(cols) = mean(lp[cols]) + sum(k -> log(std(x[k, cols]; corrected=false)), 1:d)
+    @test all(stretch(a:a + w - 1) <= estimate.ceiling for w in (2, 16, 125, n) for a in 1:17:n - w + 1)
+    # It follows the model frame, as the score does.
+    funnel(y) = LogDensityProblems.logdensity(_MassFunnel(), y)
+    rp = ReparametrizedProblem(IndexedReparametrization([
+            2 => Reparametrization(PartiallyCentered(1.0), PartiallyCentered(0.0), 0.0, x -> x[1])]),
+        _MassFunnel(), AutoEnzyme())
+    source = randn(rng, 2, 500)
+    source_lp = [LogDensityProblems.logdensity(rp, c) for c in eachcol(source)]
+    y = vcat(source[1:1, :], (source[2, :] .* exp.(source[1, :]))')
+    model = WarmupHMC._log_mass_estimate(nothing, y, [funnel(c) for c in eachcol(y)])
+    @test WarmupHMC._log_mass_estimate(WarmupHMC.reparametrizer(rp), source, source_lp).ceiling ≈ model.ceiling
+end
+
+# A mixing chain at `shift` in its first coordinate, or one whose log density
+# drifts by `drift` nats over its draws, at an ordinary step size and without
+# divergences. `offset` moves the whole log density.
+function _mass_chain(rng; d=22, n=250, offset=0., drift=0., shift=0.)
+    x = randn(rng, d, n)
+    lp = -vec(sum(abs2, x; dims=1)) / 2 .+ offset .+ drift .* range(-0.5, 0.5, n)
+    x[1, :] .+= shift
+    (; posterior_position=x, posterior_log_density=lp, n_divergent_samples=0, stepsize=0.4)
+end
+
+@testset "a chain without a block error is left out when even its ceiling is far below" begin
+    rng = Xoshiro(8055)
+    healthy = [_mass_chain(rng) for _ in 1:2]
+    drifting = _mass_chain(rng; offset=-8055., drift=40., shift=-19.)
+    estimate = WarmupHMC._result_log_mass(drifting)
+    @test isnothing(estimate.se)
+    @test all(r -> !isnothing(WarmupHMC._result_log_mass(r).se), healthy)
+    # The reported run: three finishers meet a quorum of three while the fourth
+    # chain is still in a window. The drifting chain no longer counts, so the
+    # fourth chain is not stopped and goes on to `n_draws`.
+    fourth_continued = Ref(false)
+    out = WarmupHMC._completion_batch(4; min_completed=3, admission=_MASS_CHECK) do i, stop
+        i <= 2 && return healthy[i], true
+        i == 3 && return drifting, true
+        judged() = lock(() -> stop.state.statuses[3] === :stuck, stop.state.changed)
+        timedwait(judged, 30) === :ok || error("chain 3 was not left out")
+        fourth_continued[] = !stop()
+        _mass_chain(Xoshiro(4)), true
+    end
+    c = out.completion
+    @test fourth_continued[]
+    @test c.completed_chain_indices == [1, 2, 4]
+    @test c.stuck_chain_indices == [3]
+    @test c.chains[3].stuck_reason === :low_mass
+    @test isnothing(c.chains[3].log_mass_se)
+    @test c.chains[3].reference_log_mass - c.chains[3].log_mass_ceiling > 7900
+    @test c.chains[3].log_mass_ceiling - c.chains[3].log_mass < 120
+    @test all(ch -> ch.log_mass_ceiling >= ch.log_mass, c.chains)
+    # The record replays the verdict.
+    replay(ch) = isnothing(ch.log_mass_se) ?
+        ch.reference_log_mass - 4 * ch.reference_log_mass_se - ch.log_mass_ceiling > 25 :
+        (ch.reference_log_mass - ch.log_mass > 25 &&
+         ch.reference_log_mass - ch.log_mass > 4 * hypot(ch.log_mass_se, ch.reference_log_mass_se))
+    @test replay.(c.chains) == [false, false, true, false]
+    # The mass check switched off admits it, as every check does.
+    off = WarmupHMC._completion_batch(3; min_completed=3,
+            admission=WarmupHMC._CompletionAdmission(Inf, 0.1, Inf)) do i, stop
+        (i <= 2 ? healthy[i] : drifting), true
+    end
+    @test off.completion.completed_chain_indices == 1:3
+end
+
+@testset "a chain without a block error stays when its ceiling is within reach" begin
+    rng = Xoshiro(22)
+    healthy = [_mass_chain(rng) for _ in 1:2]
+    reference = maximum(r -> WarmupHMC._result_log_mass(r).log_mass, healthy)
+    # A chain that drifts through part of its mode sits tens of nats below, more
+    # than the cutoff, but not below what its own draws could support.
+    for (offset, drift) in ((-40., 60.), (-60., 200.), (0., 400.))
+        slow = _mass_chain(rng; offset, drift)
+        estimate = WarmupHMC._result_log_mass(slow)
+        @test isnothing(estimate.se)
+        out = WarmupHMC._completion_batch(3; min_completed=3, admission=_MASS_CHECK) do i, stop
+            (i <= 2 ? healthy[i] : slow), true
+        end
+        @test out.completion.completed_chain_indices == 1:3
+        @test isnothing(out.completion.chains[3].stuck_reason)
+        offset < 0 && @test reference - estimate.log_mass > 25
+    end
+    # Short chains have no errors at all, and none is left out.
+    short = [_mass_chain(rng; n=40), _mass_chain(rng; n=40), _mass_chain(rng; n=40, offset=-8055.)]
+    @test all(r -> isnothing(WarmupHMC._result_log_mass(r).se), short)
+    out = WarmupHMC._completion_batch((i, stop) -> (short[i], true), 3; min_completed=3, admission=_MASS_CHECK)
+    @test out.completion.completed_chain_indices == 1:3
+    @test all(ch -> isnothing(ch.reference_log_mass_se), out.completion.chains)
+end
+
+@testset "a chain without a block error does not switch the comparison off" begin
+    rng = Xoshiro(9)
+    # The best-scoring chain drifts and has no error. The reference is the best
+    # chain whose error is known, so a chain far below that one is still left
+    # out, while the mixing chains are never judged against the drifting one.
+    top = _mass_chain(rng; offset=500., drift=40.)
+    healthy = [_mass_chain(rng) for _ in 1:2]
+    minor = _mass_chain(rng; offset=-60.)
+    chains = [top, healthy..., minor]
+    @test isnothing(WarmupHMC._result_log_mass(top).se)
+    for order in ((1, 2, 3, 4), (4, 3, 2, 1), (2, 4, 1, 3))
+        s = WarmupHMC._CompletionState(4; clock=()->0., min_completed=4, admission=_MASS_CHECK)
+        for i in order
+            WarmupHMC._completion_worker!((_, _) -> (chains[i], true), s, i)
+        end
+        @test s.statuses == [:completed, :completed, :completed, :stuck]
+        @test s.admissions[4].stuck_reason === :low_mass
+        best = argmax(i -> s.admissions[i].log_mass, 2:3)
+        @test all(a -> a.reference_log_mass == s.admissions[best].log_mass, s.admissions)
+        @test all(a -> a.reference_log_mass_se == s.admissions[best].log_mass_se, s.admissions)
     end
 end
 
@@ -925,15 +1057,19 @@ end
             "run_manifest.json"))["selection_warning"] == caveat
         @test _run_json(joinpath(out.completion.attempt_directory,
             "run_summary.json"))["selection_warning"] == caveat
-        @test out.completion.schema_version == 6
-        @test _run_json(joinpath(out.completion.attempt_directory, "run_manifest.json"))["schema_version"] == 6
-        @test _run_json(joinpath(out.completion.attempt_directory, "run_summary.json"))["schema_version"] == 6
+        @test out.completion.schema_version == 7
+        @test _run_json(joinpath(out.completion.attempt_directory, "run_manifest.json"))["schema_version"] == 7
+        @test _run_json(joinpath(out.completion.attempt_directory, "run_summary.json"))["schema_version"] == 7
         @test out.completion.max_admitted_log_mass_gap == Inf
         # The judged chain's own estimate is recorded even with the check off.
         @test isfinite(out.completion.chains[2].log_mass)
+        @test out.completion.chains[2].log_mass_ceiling >= out.completion.chains[2].log_mass
+        @test isnothing(out.completion.chains[1].log_mass_ceiling)
         @test isnothing(out.completion.chains[2].reference_log_mass)
         @test occursin("\"chain_log_masses\":[null,",
             read(joinpath(out.completion.attempt_directory, "run_summary.json"), String))
+        @test _run_json(joinpath(out.completion.attempt_directory, "run_summary.json"))["chain_log_mass_ceilings"] ==
+            [nothing, out.completion.chains[2].log_mass_ceiling]
         @test out.completion.stop_policy === :finish_current_round
         cp1 = read(joinpath(dir, "chain_1", "cp_latest.jls"))
         @test isfile(joinpath(dir, "completion_terminal.jls"))
@@ -982,7 +1118,7 @@ end
         # A schema-4 success reopens with its density-only error, even with
         # just 40 draws (too few for the new joint error at these settings).
         without_cost(nt) = (; (k => v for (k, v) in pairs(nt)
-            if k ∉ WarmupHMC._COMPLETION_COST_FIELDS)...)
+            if k ∉ WarmupHMC._COMPLETION_COST_FIELDS && k !== :log_mass_ceiling)...)
         old_chains = Any[without_cost(ch) for ch in out.completion.chains]
         old_chains[2] = merge(old_chains[2], (; log_mass_se=3.0))
         old = (; out.results, completion=merge(without_cost(out.completion), (; schema_version=4, chains=old_chains)))
@@ -994,6 +1130,8 @@ end
             checkpoint_dir=dir, resume=true, unchecked...))
         @test reopened_old.completion == old.completion
         @test !haskey(_run_json(summary), "chain_gradient_calls")
+        @test !haskey(_run_json(summary), "chain_log_mass_ceilings")
+        @test haskey(_run_json(summary), "chain_log_masses")
         # A run recorded before the mass check has no mass threshold: it reopens
         # as recorded whatever `max_admitted_log_mass_gap` is passed.
         pre_mass = (; out.results, completion=(; (k => v for (k, v) in pairs(out.completion)

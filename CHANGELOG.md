@@ -5,6 +5,25 @@ Notable changes to WarmupHMC.jl. The public compatibility boundary is in
 Released entries describe the version that shipped; historical paths below
 refer to that version's tree.
 
+## 0.3.28
+
+- `completion_warmup_mcmc` can leave out a chain whose log-mass error cannot be
+  estimated. The error comes from deleting blocks of draws, and a chain whose
+  log density drifts or barely mixes cannot supply the eight blocks that needs.
+  A missing error precluded exclusion, so such a chain was kept however far
+  below its siblings it sat (8,055 nats in the report). It is now read at its
+  ceiling, the highest score any weighting of its own draws can reach: its
+  highest log density plus the log volume of the box its draws span. It is left
+  out when the reference, four of its standard errors low, still lies more than
+  `max_admitted_log_mass_gap` nats above that ceiling.
+- The mass reference is the highest score whose error is known, so a chain
+  without an error no longer switches the comparison off for its siblings. No
+  chain is left out relative to a sibling whose own error is unknown, and
+  verdicts between chains with known errors are unchanged.
+- `completion.chains[i]` records `log_mass_ceiling`, and `run_summary.json`
+  `chain_log_mass_ceilings`. Completion result schema 7 identifies the rule;
+  older terminal checkpoints reopen as recorded.
+
 ## 0.3.27
 
 - Checkpoints record the reparametrization controls of their dropped draws. A

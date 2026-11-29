@@ -96,21 +96,32 @@ another start if it is needed.
 
 ### Calibrating a log-mass cutoff
 
-Eligible finishers share the highest final score. If a late finisher breaks
-quorum, unfinished chains continue from their round boundaries. Deleting
-contiguous blocks of draws estimates uncertainty in mean log density and
-marginal volume jointly. To replay admission, take these four fields from
-`outcome.completion.chains`. A missing value (`nothing`) precludes exclusion.
+Eligible finishers share the highest final score with a known error. If a
+late finisher breaks quorum, unfinished chains continue from their round
+boundaries. Deleting contiguous blocks of draws estimates uncertainty in mean
+log density and marginal volume jointly. To replay admission, take these
+fields from `outcome.completion.chains`. A chain without an error is read at
+`log_mass_ceiling`.
 
 ```@example admission
-chain = (log_mass=-120.0, reference_log_mass=-100.0,
-         log_mass_se=1.2, reference_log_mass_se=1.6)
-gap = chain.reference_log_mass - chain.log_mass
-four_se = 4 * hypot(chain.log_mass_se, chain.reference_log_mass_se)
-for cutoff in (25, 15)
-    low_mass = gap > cutoff && gap > four_se
-    println("cutoff = $cutoff nats, low_mass = $low_mass")
+function low_mass(chain, cutoff)
+    # No chain is left out relative to a reference without an error.
+    isnothing(chain.reference_log_mass_se) && return false
+    reference, four_se = chain.reference_log_mass, 4 * chain.reference_log_mass_se
+    # A drifting or barely mixing chain cannot supply eight blocks. Its ceiling
+    # is the highest score any weighting of its own draws can reach.
+    isnothing(chain.log_mass_se) && return reference - four_se - chain.log_mass_ceiling > cutoff
+    gap = reference - chain.log_mass
+    gap > cutoff && gap > 4 * hypot(chain.log_mass_se, chain.reference_log_mass_se)
 end
+chain = (log_mass=-120.0, log_mass_se=1.2, log_mass_ceiling=-95.0,
+         reference_log_mass=-100.0, reference_log_mass_se=1.6)
+for cutoff in (25, 15)
+    println("cutoff = $cutoff nats, low_mass = $(low_mass(chain, cutoff))")
+end
+drifting = (log_mass=-8155.0, log_mass_se=nothing, log_mass_ceiling=-8100.0,
+            reference_log_mass=-100.0, reference_log_mass_se=1.6)
+println("no error, ceiling 8000 nats below: low_mass = $(low_mass(drifting, 25))")
 ```
 
 This chain passes at 25 nats and fails at 15. Calibrate on modes with known

@@ -106,7 +106,7 @@ const _DEFAULT_MAX_ADMITTED_LOG_MASS_GAP = 25.0
 # first boundary and recovered at its second, which is why two boundaries count.
 const _WARMUP_STEPSIZE_MARGIN = 10.0
 const _LOG_MASS_GAP_STANDARD_ERRORS = 4.0
-const _COMPLETION_RESULT_SCHEMA = 7  # score ceilings; a chain without a block error is judged by its own
+const _COMPLETION_RESULT_SCHEMA = 8  # scores corrected for slow mixing (todo 1sqgqfj)
 # A chain's mass is estimated only from more than this many draws, the floor
 # the per-coordinate ESS monitor uses too.
 const _MIN_LOG_MASS_DRAWS = 10
@@ -193,13 +193,56 @@ function _mass_jackknife(draw, lp, mu, m2)
     isfinite(se) ? se : nothing
 end
 
-# Mean model-frame log density plus the log marginal volume. Use a joint
-# block error because coordinates and density can fluctuate together.
+# How far autocorrelation biases the log marginal volume low (todo 1sqgqfj).
+# `m2` holds each coordinate's sum of squared deviations over all `n` draws,
+# `m2_first` and `m2_last` over the first and the last `m = n ÷ 2` draws.
+#
+# Over draws with integrated autocorrelation time τ, the sample variance is low
+# by a factor of about (n - τ) / (n - 1), and its log lower still (Jensen). Both
+# biases have the same sign in every coordinate, so they add up with the
+# dimension, and deleting blocks of draws does not see them: at 8 effective
+# draws per coordinate they put same-mode chains a median 86 nats below an
+# independent chain at 1,000 coordinates, more than four combined errors (snag
+# completion-quoru-307af450). Both fall as 1 / n, so each half of the draws is
+# low by about twice as much as all of them, and the log variance over all
+# draws less its mean over the halves estimates the bias itself (Richardson
+# extrapolation; the jackknife's bias estimate with two blocks). That needs no
+# estimate of τ: a correction computed from per-coordinate effective sample
+# sizes was as noisy as those, and convex in them, and put same-mode chains a
+# median 12 nats above an independent chain in the case above.
+#
+# Per coordinate the growth is capped at log 2, a random walk's growth from half
+# the draws to all of them; more is a trend or a jump between modes, not mixing.
+# Where it errs, it leaves a chain low, not high: a chain scored too high could
+# become the reference and push healthy siblings out. On stationary AR(1)
+# chains at 1,000 coordinates it left a median 9 of those 86 nats, and 2 of 42
+# at 16 effective draws. An independent chain gets about 1 / (2n) per
+# coordinate, the same for every such chain.
+function _volume_bias(m2, m2_first, m2_last, n, m)
+    growth(k) = log(m2[k] / (n - 1)) - (log(m2_first[k] / (m - 1)) + log(m2_last[k] / (m - 1))) / 2
+    sum(k -> min(growth(k), log(2)), eachindex(m2)) / 2
+end
+
+# Welford update of a running mean and sum of squared deviations by the `j`-th value.
+_welford!(mu, m2, k, j, y) = begin
+    delta = y - mu[k]
+    mu[k] += delta / j
+    m2[k] += delta * (y - mu[k])
+    nothing
+end
+
+# Mean model-frame log density plus the log marginal volume, corrected for
+# autocorrelation (`_volume_bias`). Use a joint block error because coordinates
+# and density can fluctuate together.
 #
 # `ceiling` is the highest score any weighting of these draws can reach: no
 # weighted mean of the log densities exceeds their maximum, and no weighted
 # standard deviation of a coordinate exceeds half its range. The last term is
-# the score's own n - 1 variance denominator, so `ceiling >= log_mass` always.
+# the score's own n - 1 variance denominator. The autocorrelation correction is
+# not added to it: half the range already allows about a nat per coordinate
+# for volume a chain has not explored, several times what the correction adds
+# for a chain without a block error. The ceiling is raised to the corrected
+# score where that is higher, so `ceiling >= log_mass` always.
 # It stands in for the block error of a chain that has none (`_low_mass`): a
 # chain whose log density drifts or barely mixes cannot supply eight
 # independent blocks, and a chain in a minor mode is often such a chain (snag
@@ -216,22 +259,26 @@ function _log_mass_estimate(ir, positions, log_density)
     end
     lp = Vector{Float64}(undef, n)
     mu, m2 = zeros(d), zeros(d)
+    # The same moments over the first and the last half of the draws.
+    m = n ÷ 2
+    mu_first, m2_first, mu_last, m2_last = zeros(d), zeros(d), zeros(d), zeros(d)
     low, high = fill(Inf, d), fill(-Inf, d)
     for j in 1:n
         ljac, y = draw(j)
         lp[j] = log_density[j] - ljac
         for k in 1:d
-            delta = y[k] - mu[k]
-            mu[k] += delta / j
-            m2[k] += delta * (y[k] - mu[k])
+            _welford!(mu, m2, k, j, y[k])
+            j <= m && _welford!(mu_first, m2_first, k, j, y[k])
+            j > n - m && _welford!(mu_last, m2_last, k, j - (n - m), y[k])
             low[k] = min(low[k], y[k])
             high[k] = max(high[k], y[k])
         end
     end
     all(>(0), m2) || return nothing
-    log_mass = mean(lp) + sum(v -> log(v / (n - 1)) / 2, m2)
+    log_mass = mean(lp) + sum(v -> log(v / (n - 1)) / 2, m2) + _volume_bias(m2, m2_first, m2_last, n, m)
     isfinite(log_mass) || return nothing
-    ceiling = maximum(lp) + sum(k -> log((high[k] - low[k]) / 2), 1:d) + d * log(n / (n - 1)) / 2
+    ceiling = max(log_mass,
+        maximum(lp) + sum(k -> log((high[k] - low[k]) / 2), 1:d) + d * log(n / (n - 1)) / 2)
     (; log_mass, se=_mass_jackknife(draw, lp, mu, m2), ceiling)
 end
 
@@ -797,11 +844,18 @@ only if
   error is known. A chain is left out if its gap exceeds both
   `max_admitted_log_mass_gap` nats and four combined standard errors. The score
   adds the mean model-frame log density to the sum of the log marginal standard
-  deviations. Its error comes from deleting contiguous blocks of draws and
-  recomputing both terms together. A chain whose log density drifts or barely
+  deviations. A chain that mixes slowly has covered only part of its mode, so
+  its standard deviations come out low, by an amount that adds up over the
+  coordinates. The score corrects for this per coordinate: it adds how much the
+  log standard deviation over all draws exceeds its mean over the two halves of
+  the draws, at most that of a random walk. The correction removes most of that
+  shortfall and errs low rather than high. The score's error comes from
+  deleting contiguous blocks of draws and recomputing both terms together. It
+  does not include the correction. A chain whose log density drifts or barely
   mixes cannot supply the eight blocks that needs, and has no error. It is read
   at its ceiling instead: its highest log density plus the log volume of the
-  box its draws span, the highest score any weighting of its draws can reach.
+  box its draws span, the highest score any weighting of its draws can reach,
+  or its corrected score where that is higher.
   It is left out when the reference, four of its standard errors low, still
   lies more than `max_admitted_log_mass_gap` nats above that ceiling. No chain
   is left out relative to a sibling whose own error is unknown.
@@ -901,7 +955,8 @@ check is off, or the divergence check already left it out), its `log_mass`,
 is recorded for scored eligible finishers when at least two have scores
 and the check is enabled. The record includes the reference chain itself.
 Completion result schema 5 identifies this shared reference and joint error;
-schema 7 the ceiling, and that a chain without an error is judged by it.
+schema 7 the ceiling, and that a chain without an error is judged by it;
+schema 8 scores corrected for slow mixing.
 A stuck chain records `stuck_reason` (`:divergence`, `:stepsize` or `:low_mass`). A chain left out while it warmed up records only
 `stuck_reason = :stepsize`, `stepsize` and `reference_stepsize`. A failed chain's `n_samples` is `nothing` because it
 has no finalized result; its `n_retained_samples` is zero. Failed and stuck

@@ -1,11 +1,14 @@
 [deps]
 DifferentiationInterface = "a0c0ee7d-e4b9-4e03-894e-1c5f64a51d63"
 Distributions = "31c24e10-a181-5473-b8eb-7969acd0382f"
+DynamicHMC = "bbc10e6e-7c05-544b-b16e-64fede858acb"
 Enzyme = "7da242da-08ed-463a-9acd-ee780be4f1d9"
 JSON = "682c06a0-de6a-54ab-a142-c8b1cf79cde6"
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
 LogDensityProblems = "6fdf6af0-433a-55f7-b3ed-c6c6e0b8df7c"
+Logging = "56ddb016-857b-54e1-b83d-db4d58db5568"
 MCMCDiagnosticTools = "be115224-59cd-429b-ad48-344e309966f0"
+Pathfinder = "b1d3bc72-d0e7-4279-b92f-7fa5d6d2d454"
 Pkg = "44cfe95a-1eb2-52ea-b672-e2afdf69b78f"
 Profile = "9abbd945-dff8-562f-b5e8-e1ebf5ef1b79"
 Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
@@ -15,13 +18,25 @@ Statistics = "10745b16-79ce-11e8-11f9-7d13ad32a3b2"
 TOML = "fa267f1f-6049-4f14-aa54-33bafae1ed76"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 TestItemRunner = "f8b46487-2199-4994-9208-9a1283c18c0a"
+Treebars = "e1e568c4-3a56-40a4-95fa-9b9c6c16fccb"
 WarmupHMC = "60658175-6863-4866-a322-ab51a11c0cfe"
 
 [compat]
 DifferentiationInterface = "0.6, 0.7"
 Distributions = "0.25"
+DynamicHMC = "3.6"
 Enzyme = "0.13"
 JSON = "1"
 MCMCDiagnosticTools = "0.3"
+Pathfinder = "0.9, 0.10.7"
 ReparametrizableDistributions = "0.3"
 TestItemRunner = "1"
+Treebars = "0.1"
+
+# The test environment's own copy of the package's [sources.Pathfinder] (see the
+# root Project.toml): a developed package's [sources] does not reach the
+# environment that develops it, and the tests check that the fork is loaded
+# (test/README.md). Move both entries, and the CI checkout, together.
+[sources.Pathfinder]
+url = "https://github.com/nsiccha/Pathfinder.jl"
+rev = "b084d1588ddcce03f71e8639cb7aa3480be102d1"

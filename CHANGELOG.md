@@ -5,6 +5,31 @@ Notable changes to WarmupHMC.jl. The public compatibility boundary is in
 Released entries describe the version that shipped; historical paths below
 refer to that version's tree.
 
+## 0.3.31
+
+- `adaptive_warmup_mcmc` no longer returns a chain as finished while its log
+  density is still rising. A chain that has not reached the bulk of the
+  posterior when its retained draws reach `n_draws` used to be returned with
+  them: in one reported quorum fit, a chain's log density rose 7,318 nats over
+  its 250 retained draws and ended 4,388 nats below its siblings, at no
+  divergence and an ordinary step size. Now, at the window that reaches
+  `n_draws`, when the mean log density of the second half of the retained draws
+  exceeds that of the first half by more than `max_log_density_rise` times
+  `sqrt(d/2)` (default `50`), warm-up restarts where the chain is, as the
+  divergence gate does. At most twice per run; then the draws are returned with
+  a warning. The default fired on none of the healthy chains it was calibrated
+  on (near-Gaussian, Student-t and Neal's funnel targets up to 400 coordinates,
+  100 to 1,000 draws), whose log density varies by more than `sqrt(d/2)` on
+  heavy-tailed and funnel-shaped targets; the reported chain's rise was more
+  than twenty times the default. The check reads only the log densities already
+  recorded, so a run it does not fire on is unchanged draw for draw. `max_log_density_rise=Inf` switches it off. Every
+  chain `completion_warmup_mcmc` runs goes through it; there, a restarting chain
+  that its siblings outpace is left out by the quorum. A stopgap until
+  initialization gets such chains to the bulk.
+- Checkpoints carry the gate's restart count as `rising_gate_restarts`, so a
+  resumed run keeps the bound. The key is additive: an older checkpoint resumes
+  with the count at zero.
+
 ## 0.3.30
 
 - Continuous warm-up no longer moves an effect's centering control on a tree

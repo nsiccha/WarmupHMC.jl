@@ -172,6 +172,7 @@ const PUBLIC_ADAPTIVE_KWARGS = [
     # NUTS / step-size adaptation
     :stepsize_adaptation_limit, :target_acceptance_rate, :max_tree_depth,
     :variance_cond_target, :max_divergent_fraction, :divergence_tolerance,
+    :max_log_density_rise,
     # linear adaptation
     :linear_restart_source, :linear_trajectory_weighting, :linear_metric_fallback,
     :max_reflections,

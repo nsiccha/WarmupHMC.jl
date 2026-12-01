@@ -1167,6 +1167,7 @@ mutable struct AWMState{L,K,A,DA,P,R,RL,NR,SO,EO,VP,VG,TA,POS,PG,SS,MN}
     variance_cond_target::Float64
     max_divergent_fraction::Float64
     divergence_tolerance::Float64
+    max_log_density_rise::Float64
     linear_restart_source::Symbol
     linear_trajectory_weighting::Symbol
     linear_metric_fallback::Bool
@@ -1233,6 +1234,10 @@ mutable struct AWMState{L,K,A,DA,P,R,RL,NR,SO,EO,VP,VG,TA,POS,PG,SS,MN}
     # bounded by `_MAX_DIVERGENCE_GATE_RESTARTS`. Checkpointed, so a resume keeps
     # the bound.
     divergence_gate_restarts::Int
+    # Restarts the rising-log-density gate has requested in this run
+    # (`_rising_gate!`), bounded by `_MAX_RISING_GATE_RESTARTS`. Checkpointed, so a
+    # resume keeps the bound.
+    rising_gate_restarts::Int
     # Opt-in step-size halvings so far (`_halve_stepsize!`), bounded by
     # `_MAX_STEPSIZE_HALVINGS`. Checkpointed, so a resume keeps the bound.
     stepsize_halvings::Int
@@ -1423,6 +1428,69 @@ _divergence_gate!(state::AWMState) = begin
         return false
     end
     state.divergence_gate_restarts += 1
+    state.restart = true
+    true
+end
+
+const _DEFAULT_MAX_LOG_DENSITY_RISE = 50.0
+const _MAX_RISING_GATE_RESTARTS = 2
+
+_validate_max_log_density_rise(r) = begin
+    r isa Real && r > 0 || throw(ArgumentError(
+        "max_log_density_rise must be a positive number, in units of sqrt(d/2) " *
+        "(Inf switches the rising-log-density gate off); got $(repr(r))",
+    ))
+    Float64(r)
+end
+
+# How far the retained draws' log density is still rising: the mean of their
+# second half minus the mean of their first half, in units of sqrt(d/2). That
+# unit is the posterior standard deviation of the log density of a
+# d-dimensional Gaussian. Heavier-tailed and funnel-shaped targets fluctuate by
+# more, which the default threshold allows for. The chain's own spread cannot set
+# the scale: a trend makes the series look almost perfectly autocorrelated and
+# inflates its spread along with its rise. Positive when rising, negative when
+# falling (a chain started at the mode settling into the typical set).
+_log_density_rise(ℓ, d) = begin
+    h = length(ℓ) ÷ 2
+    (mean(view(ℓ, h+1:length(ℓ))) - mean(view(ℓ, 1:h))) / sqrt(d / 2)
+end
+
+# The rising-log-density gate, a stopgap (todo 0nqig9w, user decision
+# WarmupHMC/decisions/2026-12-01T13-11-56-744-12wz3r0). The window that reaches
+# `n_draws` ends the run, which is intentional (`n-draws-ends-run`). But a chain
+# that has not reached the bulk of the posterior yet was returned as finished
+# while its log density was still climbing (snag completion-quoru-307af450: a
+# chain rose 7,318 nats over its 250 retained draws, at no divergence and an
+# ordinary step size, with 26 leapfrog steps per draw against its siblings' 11).
+# Nothing bounds how long the way to the bulk takes: where the geometry on the way
+# differs from what the adapted step size and metric suit, a chain climbs for
+# hundreds of draws. When the retained draws rise by
+# more than `max_log_density_rise` (`_log_density_rise`), restart warm-up where
+# the chain is: the usual restart, which re-adapts the step size and metric for
+# where the chain now is. It reads only the log densities already recorded, so it
+# costs no evaluation and no random number, and a run it does not fire on is
+# unchanged. At most `_MAX_RISING_GATE_RESTARTS` per run, after which the draws
+# are returned with a warning: a chain that keeps climbing needs more draws or a
+# better start, which is the caller's call. Returns whether it fired.
+_rising_gate!(state::AWMState) = begin
+    ℓ = state.posterior_log_density
+    length(ℓ) >= 4 || return false
+    rise = _log_density_rise(ℓ, state.dimension)
+    rise > state.max_log_density_rise || return false
+    if state.rising_gate_restarts >= _MAX_RISING_GATE_RESTARTS
+        h = length(ℓ) ÷ 2
+        nats = mean(view(ℓ, h+1:length(ℓ))) - mean(view(ℓ, 1:h))
+        @warn "adaptive_warmup_mcmc: the log density of the returned draws is still " *
+              "rising, by $(round(nats; sigdigits=4)) nats from the mean of their first " *
+              "half to the mean of their second ($(round(rise; sigdigits=4)) times " *
+              "sqrt(d/2), more than max_log_density_rise = $(state.max_log_density_rise)), " *
+              "after $(state.rising_gate_restarts) rising-gate restarts. The chain has not " *
+              "reached the bulk of the posterior: rerun with a larger n_draws or from a " *
+              "better start."
+        return false
+    end
+    state.rising_gate_restarts += 1
     state.restart = true
     true
 end
@@ -1671,11 +1739,13 @@ init_state(
     centering_terminal_buffer=nothing, centering_initial_ensemble=nothing,
     max_divergent_fraction=_DEFAULT_MAX_DIVERGENT_FRACTION,
     divergence_tolerance=_DEFAULT_DIVERGENCE_TOLERANCE,
+    max_log_density_rise=_DEFAULT_MAX_LOG_DENSITY_RISE,
     linear_restart_source=:halo, linear_trajectory_weighting=:unit,
     linear_metric_fallback=true, max_reflections=_DEFAULT_MAX_REFLECTIONS, kwargs...
 ) = begin
     max_divergent_fraction = _validate_max_divergent_fraction(max_divergent_fraction)
     divergence_tolerance = _validate_divergence_tolerance(divergence_tolerance)
+    max_log_density_rise = _validate_max_log_density_rise(max_log_density_rise)
     _validate_linear_trajectory_weighting(linear_trajectory_weighting)
     _validate_linear_restart_source(linear_restart_source, linear_trajectory_weighting)
     start_time = time_ns()
@@ -1774,7 +1844,7 @@ init_state(
     stepsize_state = DynamicHMC.initial_adaptation_state(stepsize_adaptation, stepsize)
     state = AWMState(
         _callback_target(lpdf), n_draws, stepsize_adaptation_limit, variance_cond_target,
-        max_divergent_fraction, divergence_tolerance,
+        max_divergent_fraction, divergence_tolerance, max_log_density_rise,
         linear_restart_source, linear_trajectory_weighting,
         linear_metric_fallback, nonlinear_adapt,
         # `max_reflections` reaches `update_loss!` through these, and never the
@@ -1791,7 +1861,7 @@ init_state(
         false, 0,
         current_transition_counter,
         total_transition_counter, ess, steps_per_draw, n_divergent, n_divergent_samples,
-        restart, n_samples, 0, 0, stepsize_adaptation.δ, false, 0.0, Float64[],
+        restart, n_samples, 0, 0, 0, stepsize_adaptation.δ, false, 0.0, Float64[],
         Matrix{Float64}(undef, dimension, 0), Matrix{Float64}(undef, dimension, 0), 0,
         nothing, NamedTuple[], 0,
     )
@@ -1963,8 +2033,9 @@ _finish_outer_iteration!(state::AWMState) = begin
     end
     _measure_target_acceptance!(state)
     # A window that reached `n_draws` returns its draws, unless the divergence gate
-    # restarts warm-up or the opt-in step-size halving resamples them.
-    if state.n_samples >= state.n_draws && !_divergence_gate!(state)
+    # or the rising-log-density gate restarts warm-up, or the opt-in step-size
+    # halving resamples them.
+    if state.n_samples >= state.n_draws && !_divergence_gate!(state) && !_rising_gate!(state)
         _halve_stepsize!(state) || return state
         _reset_chain_progress!(progress, state, "step size halved")
         return _grow_window!(state)
@@ -2084,8 +2155,8 @@ reparam_sources(lpdf) = reparam_controls(reparametrizer(lpdf))
 #   * `energy_options`/`kinetic_energy` — pure functions of `scale_options`
 #     (which they alias), rebuilt on resume;
 #   * **CONFIG** — `n_draws`, `stepsize_adaptation_limit`, `variance_cond_target`,
-#     `max_divergent_fraction`, `divergence_tolerance`, `linear_restart_source`,
-#     `linear_trajectory_weighting`,
+#     `max_divergent_fraction`, `divergence_tolerance`, `max_log_density_rise`,
+#     `linear_restart_source`, `linear_trajectory_weighting`,
 #     `linear_metric_fallback`, `nonlinear_adapt`,
 #     `monitor_ess`, `recording_target`, `kwargs`, `algorithm` and
 #     `stepsize_adaptation` all used to live here. They are caller-owned
@@ -2156,7 +2227,8 @@ reparam_sources(lpdf) = reparam_controls(reparametrizer(lpdf))
 #
 # `divergence_gate_restarts` counts the restarts `_divergence_gate!` requested,
 # so a resumed run keeps its bound. ADDITIVE as well: a checkpoint written before
-# the key existed resumes with the count at zero.
+# the key existed resumes with the count at zero. `rising_gate_restarts` does the
+# same for `_rising_gate!`, and is additive in the same way.
 #
 # `stepsize_halvings` counts the opt-in halvings (`_halve_stepsize!`), and
 # `target_acceptance`, `acceptance_pending` and `retained_acceptance_sum` carry
@@ -2207,7 +2279,7 @@ checkpoint_payload(state::AWMState) = (;
     state.window_in_progress, state.current_evaluation_counter,
     state.ess, state.steps_per_draw, state.n_divergent, state.n_divergent_samples,
     state.restart, state.n_samples, state.divergence_gate_restarts,
-    state.stepsize_halvings, state.target_acceptance, state.acceptance_pending,
+    state.rising_gate_restarts, state.stepsize_halvings, state.target_acceptance, state.acceptance_pending,
     state.retained_acceptance_sum, state.posterior_log_density,
     state.dropped_posterior_position, state.dropped_posterior_gradient,
     state.dropped_n_divergent_samples, state.dropped_reparam_sources,
@@ -2809,6 +2881,7 @@ restore_state(p, lpdf, progress;
     n_draws=1000, stepsize_adaptation_limit=50, variance_cond_target=2.,
     max_divergent_fraction=_DEFAULT_MAX_DIVERGENT_FRACTION,
     divergence_tolerance=_DEFAULT_DIVERGENCE_TOLERANCE,
+    max_log_density_rise=_DEFAULT_MAX_LOG_DENSITY_RISE,
     linear_restart_source=nothing, linear_trajectory_weighting=nothing,
     linear_metric_fallback=true,
     nonlinear_adapt=nothing, monitor_ess=!isnothing(progress),
@@ -2888,6 +2961,7 @@ restore_state(p, lpdf, progress;
         _callback_target(lpdf), n_draws, stepsize_adaptation_limit, variance_cond_target,
         _validate_max_divergent_fraction(max_divergent_fraction),
         _validate_divergence_tolerance(divergence_tolerance),
+        _validate_max_log_density_rise(max_log_density_rise),
         restored_linear_source, restored_linear_weighting,
         linear_metric_fallback, nonlinear_adapt,
         monitor_ess, p.recorder.target, (; kwargs...),
@@ -2907,6 +2981,7 @@ restore_state(p, lpdf, progress;
         p.current_transition_counter,
         p.total_transition_counter, p.ess, p.steps_per_draw, p.n_divergent, p.n_divergent_samples,
         p.restart, p.n_samples, get(p, :divergence_gate_restarts, 0),
+        get(p, :rising_gate_restarts, 0),
         halvings, Float64(target_acceptance), get(p, :acceptance_pending, false),
         get(p, :retained_acceptance_sum, 0.0),
         _restored_log_density(p, lpdf),
@@ -2994,6 +3069,17 @@ and [nutpie](https://github.com/pymc-devs/nutpie)'s warm-up procedures, but diff
   run. Past that bound the draws are returned with a warning: re-adapting in
   place cannot rescue a chain whose position is the problem, and rerunning is
   the caller's job.
+* Also restarts warm-up there, instead of returning, when the chain's log
+  density is still rising: when the mean log density of the second half of the
+  retained draws exceeds that of the first half by more than
+  `max_log_density_rise` times `sqrt(d/2)` (`d` the dimension; the posterior
+  standard deviation of the log density of a `d`-dimensional Gaussian). Such a
+  chain has not reached the bulk of the posterior yet, for example because it
+  started far out along a direction the adapted step size and metric do not
+  suit. The check reads only the log densities already recorded, so a run
+  it does not fire on is unchanged. At most twice per run; past that bound the
+  draws are returned with a warning, and a larger `n_draws` or a better start is
+  the caller's call. A stopgap until initialization gets such chains there.
 * Evaluates the chain's current point once more at the end of every window,
   before deciding anything from it, and raises an `ErrorException` when the
   target no longer answers a finite log density and gradient there. The chain
@@ -3250,6 +3336,13 @@ independent adaptation, or `fill(lpdf, n)` to deliberately share one object.
   `n_draws`: when more than this fraction of the retained draws diverged, warm-up
   restarts instead of returning them (at most twice per run, see above). `1.0`
   switches it off; `0` restarts on any divergent draw.
+* `max_log_density_rise=50.0` — the rising-log-density gate on the same window:
+  when the retained draws' mean log density rose by more than this many times
+  `sqrt(d/2)` from their first half to their second, warm-up restarts instead of
+  returning them (at most twice per run, see above). `Inf` switches it off. The
+  log density of a chain that has arrived varies by more than `sqrt(d/2)` on
+  heavy-tailed and funnel-shaped targets, and slowly; the default leaves room
+  for that, so lower it only for a near-Gaussian posterior.
 * `divergence_tolerance=1.0` — opt-in step-size halving on the same window: when
   more than this fraction of the retained draws diverged, the step size is halved
   and the draws are resampled (at most three times per run, see above). `1.0`
@@ -3405,6 +3498,9 @@ _adaptive_warmup_mcmc(
     # Opt-in step-size halving on that window; see `_halve_stepsize!`. `1.0`
     # (default) is off. Config, not state: a resume takes it from the call.
     divergence_tolerance=_DEFAULT_DIVERGENCE_TOLERANCE,
+    # Rising-log-density gate on that window; see `_rising_gate!`. `Inf` is off.
+    # Config, not state: a resume takes it from the call.
+    max_log_density_rise=_DEFAULT_MAX_LOG_DENSITY_RISE,
     linear_restart_source=nothing,
     linear_trajectory_weighting=nothing,
     linear_metric_fallback=true,
@@ -3450,7 +3546,7 @@ _adaptive_warmup_mcmc(
             fresh || return restore_state(
                 resumed, lpdf, progress;
                 n_draws, stepsize_adaptation_limit, variance_cond_target,
-                max_divergent_fraction, divergence_tolerance,
+                max_divergent_fraction, divergence_tolerance, max_log_density_rise,
                 linear_restart_source, linear_trajectory_weighting,
                 linear_metric_fallback,
                 centering_schedule, centering_persistence, centering_max_updates, centering_terminal_buffer,
@@ -3475,6 +3571,7 @@ _adaptive_warmup_mcmc(
                     nonlinear_good_leaf_threshold, log(1e-2),
                 ),
                 variance_cond_target, max_divergent_fraction, divergence_tolerance,
+                max_log_density_rise,
                 linear_restart_source=something(linear_restart_source, :halo),
                 linear_trajectory_weighting=something(linear_trajectory_weighting, :unit),
                 linear_metric_fallback, max_reflections,

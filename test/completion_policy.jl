@@ -334,9 +334,13 @@ end
 # minor mode far below its siblings, at an ordinary step size and without
 # diverging. A fixture's estimate is `log_mass` with a standard error at
 # rounding level: its log density is constant and its one coordinate
-# alternates ±1.
+# alternates ±1. Its log volume is half the log sample variance over all draws,
+# n / (n - 1), plus half its growth from the halves, whose variance is
+# m / (m - 1) for an even half length m (`_volume_bias`).
 function _mass_fixture(log_mass; n=128, n_divergent=0, stepsize=0.17)
-    log_volume = log(n / (n - 1)) / 2
+    m = n ÷ 2
+    iseven(m) || throw(ArgumentError("the fixture needs an even half length"))
+    log_volume = log(n / (n - 1)) - log(m / (m - 1)) / 2
     (; posterior_position=reshape(repeat([-1.0, 1.0], n ÷ 2), 1, n),
        posterior_log_density=fill(log_mass - log_volume, n), n_divergent_samples=n_divergent, stepsize)
 end
@@ -555,7 +559,12 @@ end
     end
     expected = sqrt(sum(weights .* (pseudo .- sum(weights .* pseudo)).^2) / (groups-1))
     estimate = WarmupHMC._log_mass_estimate(nothing, x, lp)
-    @test estimate.log_mass ≈ full
+    # The score adds half of each coordinate's log-variance growth from the
+    # two halves to all draws (todo 1sqgqfj); the block error is the
+    # uncorrected score's.
+    halves = (1:n ÷ 2, n - n ÷ 2 + 1:n)
+    growth(k) = log(var(x[k, :])) - sum(h -> log(var(x[k, h])), halves) / 2
+    @test estimate.log_mass ≈ full + sum(k -> min(growth(k), log(2)), 1:5) / 2
     @test estimate.se ≈ expected
     # A persistently drifting density cannot supply eight independent blocks.
     drift = WarmupHMC._log_mass_estimate(nothing, x, collect(1.:n))
@@ -604,6 +613,43 @@ end
     y = vcat(source[1:1, :], (source[2, :] .* exp.(source[1, :]))')
     model = WarmupHMC._log_mass_estimate(nothing, y, [funnel(c) for c in eachcol(y)])
     @test WarmupHMC._log_mass_estimate(WarmupHMC.reparametrizer(rp), source, source_lp).ceiling ≈ model.ceiling
+end
+
+# Todo 1sqgqfj (found on snag completion-quoru-307af450): a chain that mixes
+# slowly has covered only part of its mode, so every coordinate's sample
+# variance is low. The bias adds up with the dimension, and the block error
+# does not see it: same-mode chains with 8 effective draws per coordinate sat a
+# median 86 nats below an independent chain at 1,000 coordinates, and those
+# with an error were left out.
+@testset "a slowly mixing chain in the same mode scores with an independent one" begin
+    d, n = 1000, 250
+    rng = Xoshiro(1000)
+    # Stationary AR(1) chains in a standard normal: `ess` independent draws'
+    # worth per coordinate.
+    estimate(ess) = begin
+        rho = (n - ess) / (n + ess)
+        x = Matrix{Float64}(undef, d, n)
+        x[:, 1] .= randn(rng, d)
+        for j in 2:n
+            @views x[:, j] .= rho .* x[:, j-1] .+ sqrt(1 - rho^2) .* randn(rng, d)
+        end
+        WarmupHMC._log_mass_estimate(nothing, x, -vec(sum(abs2, x; dims=1)) / 2)
+    end
+    gaps = map(1:8) do _
+        independent, slow = estimate(n), estimate(8.)
+        a = (; log_mass=slow.log_mass, log_mass_se=slow.se, log_mass_ceiling=slow.ceiling,
+            reference_log_mass=independent.log_mass, reference_log_mass_se=independent.se)
+        @test !WarmupHMC._low_mass(a, _MASS_CHECK)
+        independent.log_mass - slow.log_mass
+    end
+    # Most of the bias is removed, and the slow chain is not scored above the
+    # independent one: there it could become the reference and push healthy
+    # siblings out.
+    @test 0 < median(gaps) < 20
+    # Each coordinate's growth is capped at a random walk's, log 2: more is a
+    # jump between modes or a stuck half, not mixing.
+    @test WarmupHMC._volume_bias([100.], [1.], [1.], 101, 50) ≈ log(2) / 2
+    @test WarmupHMC._volume_bias([1.], [0.], [0.5], 11, 5) ≈ log(2) / 2
 end
 
 # A mixing chain at `shift` in its first coordinate, or one whose log density
@@ -1057,9 +1103,9 @@ end
             "run_manifest.json"))["selection_warning"] == caveat
         @test _run_json(joinpath(out.completion.attempt_directory,
             "run_summary.json"))["selection_warning"] == caveat
-        @test out.completion.schema_version == 7
-        @test _run_json(joinpath(out.completion.attempt_directory, "run_manifest.json"))["schema_version"] == 7
-        @test _run_json(joinpath(out.completion.attempt_directory, "run_summary.json"))["schema_version"] == 7
+        @test out.completion.schema_version == 8
+        @test _run_json(joinpath(out.completion.attempt_directory, "run_manifest.json"))["schema_version"] == 8
+        @test _run_json(joinpath(out.completion.attempt_directory, "run_summary.json"))["schema_version"] == 8
         @test out.completion.max_admitted_log_mass_gap == Inf
         # The judged chain's own estimate is recorded even with the check off.
         @test isfinite(out.completion.chains[2].log_mass)

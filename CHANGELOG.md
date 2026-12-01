@@ -5,6 +5,32 @@ Notable changes to WarmupHMC.jl. The public compatibility boundary is in
 Released entries describe the version that shipped; historical paths below
 refer to that version's tree.
 
+## 0.3.32
+
+- `completion_warmup_mcmc` no longer leaves out a chain for mixing slowly in
+  high dimension. Its mass score adds the log of each coordinate's sample
+  standard deviation. A chain with few effective draws has covered only part
+  of its mode, so each of those comes out low, by the same sign in every
+  coordinate: at 8 effective draws per coordinate and 1,000 coordinates,
+  same-mode chains scored a median 86 nats below an independent chain. The
+  score's block error does not see this, and 12% of such chains were left
+  out as `:low_mass`. The score now adds, per coordinate, half of how much the
+  log sample variance over all draws exceeds its mean over the two halves of
+  the draws, at most `log 2` (a random walk's growth). In the same case the
+  median gap fell to 9 nats and no chain was left out. The correction errs
+  low: it never scored a slowly mixing chain above an independent one by more
+  than noise, so such a chain cannot become the reference and push healthy
+  siblings out. A correction computed from per-coordinate effective sample
+  sizes did, by a median 12 nats in that case. On the calibration targets of
+  the mass check (Gaussians, AR(1) to 400 coordinates, Student-t, centred
+  funnels, eight schools, a sinusoid with side lobes; 100 to 1,000 draws), no
+  chain changed verdict, and every side-lobe chain left out before still is.
+- The ceiling of a chain without a block error is unchanged, except that it is
+  raised to the corrected score where that is higher. It already allows about
+  a nat per coordinate for volume a chain has not explored.
+- Completion result schema 8 identifies the corrected score. Scores and
+  ceilings recorded under schema 7 are not comparable with schema 8 ones.
+
 ## 0.3.31
 
 - `adaptive_warmup_mcmc` no longer returns a chain as finished while its log

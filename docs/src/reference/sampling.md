@@ -7,6 +7,43 @@ Arguments, return fields, initialization, and checkpoint controls for the
 adaptive entry points. For a worked call, see
 [Gaussian calibration](../examples/gaussian.md).
 
+## Calibrate step size with a fixed metric
+
+From 0.3.33, `adaptation=:stepsize` keeps the initial linear factor and
+nonlinear reparametrization controls fixed while calibrating step size.
+Supply `init=(; position=q, scale=L)` to start at `q` with an externally
+estimated factor. `L*L'` is the inverse mass matrix (the covariance the
+metric approximates); the sampler applies `L` and solves with its transpose
+without constructing that covariance. A scale vector, `Diagonal`, triangular
+factor, or WarmupHMC matrix expression is accepted and copied into chain-owned
+state. Both `q` and `L` must be expressed in the target's sampling coordinates.
+For example, `scale=Diagonal([0.5, 2.0])` gives inverse mass diagonal
+`[0.25, 4.0]`. This initializer skips Pathfinder.
+
+The same mode works with the existing `squared_scale` and Pathfinder
+initializers: it freezes their initial factor. A plain `init=q` still runs
+Pathfinder. If an initializer contains both `scale` and `squared_scale`, the
+covariance retains its historical precedence. Under the default
+`adaptation=:all`, a supplied factor may subsequently be adapted; its initial
+active candidate wraps the factor with an identity diagonal correction, and
+the other candidates start at identity.
+
+Use the mode with `completion_warmup_mcmc` to retain the usual quorum and
+step-size, divergence, and log-mass admission checks. A vector of
+`(; position, scale)` initializers supplies one factor per RNG slot.
+`nonlinear_adapt=true`, online or continuous centering, and
+`scale_centering=true` conflict with step-size-only warm-up and raise before
+checkpoint writes. Omit those options or use `nonlinear_adapt=false`.
+
+Ordinary evaluation windows still bound callbacks and checkpoints, but cannot
+refit the metric. Health gates can discard an epoch and recalibrate step size
+with the same geometry, within their existing restart bounds. Opt-in step-size
+halving also preserves the factor. Draws returned from the retained epoch use
+its finalized step size. Matching `stepsize_adaptation_limit` and target
+acceptance across factors gives the same calibration policy, not the same
+numeric step size or total work: recovery may add epochs. Completion reports
+setup, adaptation, retained sampling, and discarded-work costs.
+
 ## Independent chains
 
 ```@docs

@@ -733,7 +733,7 @@ function _completion_batch(run_chain, n; min_completed, admission=_ADMIT_EVERY_F
     (; results, completion)
 end
 
-function _completion_directory(dir, n, resume, overwrite)
+function _completion_directory(dir, n, resume, overwrite; adaptation=:all)
     resume && overwrite && throw(ArgumentError("`resume` and `overwrite` are mutually exclusive."))
     if isnothing(dir)
         (resume || overwrite) && throw(ArgumentError("`resume`/`overwrite` require `checkpoint_dir`."))
@@ -744,7 +744,7 @@ function _completion_directory(dir, n, resume, overwrite)
         isfile(manifest_path) || throw(ArgumentError(
             "No completion-policy manifest in $(repr(dir)); cannot infer original chain identities."))
         manifest = deserialize(manifest_path)
-        manifest.schema_version in (1, 2) && manifest.sampler === :completion ||
+        manifest.schema_version in (1, 2, 3) && manifest.sampler === :completion ||
             throw(ArgumentError("Unsupported completion-policy manifest."))
         manifest.n_requested == n || throw(ArgumentError(
             "Resume requires the original $(manifest.n_requested) RNG slots, in their original order."))
@@ -756,7 +756,8 @@ function _completion_directory(dir, n, resume, overwrite)
             "Completion run already exists in $(repr(dir)); pass `resume=true` or `overwrite=true`."))
         guard_run_dir!(dir, false, overwrite, :completion)
         overwrite && foreach(f -> rm(joinpath(dir, f); recursive=true), existing)
-        _atomic_serialize_manifest(manifest_path, (; schema_version=2, sampler=:completion, n_requested=n))
+        _atomic_serialize_manifest(manifest_path, (;
+            schema_version=adaptation === :stepsize ? 3 : 2, sampler=:completion, n_requested=n, adaptation))
     end
     # Each invocation has its own write-once manifest and terminal summary, so
     # a previous invocation's summary never signals completion of a resume.
@@ -1013,7 +1014,7 @@ completion_warmup_mcmc(rngs::AbstractVector, lpdfs::AbstractVector;
         stuck_stepsize_ratio=_DEFAULT_STUCK_STEPSIZE_RATIO,
         max_admitted_divergent_fraction=_DEFAULT_MAX_ADMITTED_DIVERGENT_FRACTION,
         max_admitted_log_mass_gap=_DEFAULT_MAX_ADMITTED_LOG_MASS_GAP,
-        init=missing, checkpoint_dir=nothing, resume=false, overwrite=false,
+        init=missing, adaptation=nothing, checkpoint_dir=nothing, resume=false, overwrite=false,
         callback=nothing, progress=nothing, description="MCMC",
         monitor_ess=!isnothing(progress), blas_threads=_DEFAULT_BLAS_THREADS,
         scale_centering::Bool=false, kwargs...) = _with_blas_threads(blas_threads) do
@@ -1032,17 +1033,25 @@ completion_warmup_mcmc(rngs::AbstractVector, lpdfs::AbstractVector;
         "`grace_seconds` was removed. Quorum now requests a stop after each running chain's " *
         "current round, and every full result is retained. Omit this keyword, including on resume."))
     _check_kwargs(:completion_warmup_mcmc, kwargs)
+    # Check the whole run before any attempt directory or checkpoint is written.
+    # The manifest also covers slots that stopped before their first checkpoint.
+    manifest_path = isnothing(checkpoint_dir) ? nothing : joinpath(checkpoint_dir, "completion_manifest.jls")
+    saved_policy = resume && !isnothing(manifest_path) && isfile(manifest_path) ? deserialize(manifest_path) : nothing
+    adaptation, nonlinear_adapt = _resolve_adaptation(adaptation,
+        get(kwargs, :nonlinear_adapt, nothing), get(kwargs, :centering_schedule, nothing);
+        saved=saved_policy, scale_centering)
     # The caller's own stop predicate is combined with the warm-up check's.
     caller_stop_requested = get(kwargs, :stop_requested, nothing)
     isnothing(caller_stop_requested) || applicable(caller_stop_requested) ||
         throw(ArgumentError("stop_requested must be a callable with no arguments"))
-    chain_kwargs = Base.structdiff(values(kwargs), NamedTuple{(:stop_requested,)})
+    chain_kwargs = merge(Base.structdiff(values(kwargs), NamedTuple{(:stop_requested,)}),
+        (; adaptation), adaptation === :stepsize ? (; nonlinear_adapt=false) : (;))
     inits = ensurevector(init, n)
     if !resume && any(k -> haskey(kwargs, k), (:centering_schedule, :centering_persistence, :centering_max_updates, :centering_terminal_buffer, :centering_initial_ensemble))
         for lpdf in lpdfs
             _check_fresh_centering(lpdf, get(kwargs, :centering_schedule, nothing),
                 get(kwargs, :centering_persistence, nothing), get(kwargs, :centering_max_updates, nothing),
-                get(kwargs, :centering_terminal_buffer, nothing), get(kwargs, :nonlinear_adapt, true),
+                get(kwargs, :centering_terminal_buffer, nothing), something(nonlinear_adapt, true),
                 get(kwargs, :nonlinear_evidence, nothing), get(kwargs, :centering_initial_ensemble, nothing))
         end
     end
@@ -1059,8 +1068,9 @@ completion_warmup_mcmc(rngs::AbstractVector, lpdfs::AbstractVector;
     terminal_path = isnothing(checkpoint_dir) ? nothing : joinpath(checkpoint_dir, "completion_terminal.jls")
     if resume && !isnothing(terminal_path) && isfile(terminal_path)
         saved = deserialize(terminal_path)
-        saved.schema_version in (1, 2) || throw(ArgumentError("Unsupported terminal completion schema."))
+        saved.schema_version in (1, 2, 3) || throw(ArgumentError("Unsupported terminal completion schema."))
         c = saved.outcome.completion
+        _resolve_adaptation(adaptation, nonlinear_adapt, get(kwargs, :centering_schedule, nothing); saved=c, scale_centering)
         # A run recorded before admission checks existed carries no thresholds;
         # its selection is reopened as recorded, whatever thresholds are passed.
         # Likewise the mass threshold for a run recorded before the mass check.
@@ -1084,11 +1094,12 @@ completion_warmup_mcmc(rngs::AbstractVector, lpdfs::AbstractVector;
     _refuse_unsafe_concurrent_gradients(:completion_warmup_mcmc, lpdfs, _concurrent_chains(n, n))
     # Copies are made serially, before any worker can mutate its density.
     densities = map(deepcopy, lpdfs)
-    attempt_directory = _completion_directory(checkpoint_dir, n, resume, overwrite)
+    attempt_directory = _completion_directory(checkpoint_dir, n, resume, overwrite; adaptation)
     if !isnothing(attempt_directory)
         _write_json(joinpath(attempt_directory, "run_manifest.json"), Pair{String,Any}[
             "schema_version" => _COMPLETION_RESULT_SCHEMA, "sampler" => "completion", "n_requested" => n,
             "min_completed" => min_completed, "stop_policy" => "finish_current_round",
+            "adaptation" => string(adaptation),
             # A switched-off step-size or mass check (`Inf`) is written as `null`.
             "stuck_stepsize_ratio" => admission.stuck_stepsize_ratio,
             "max_admitted_divergent_fraction" => admission.max_admitted_divergent_fraction,
@@ -1167,12 +1178,12 @@ completion_warmup_mcmc(rngs::AbstractVector, lpdfs::AbstractVector;
         out = _completion_batch(run_chain, n; min_completed=Int(min_completed), admission,
             initial_results, initial_stepsizes, initial_warming_stepsizes, costs, start,
             progress=cprogress)
-        out = (; out.results, completion=merge(out.completion, (; n_draws, attempt_directory)))
+        out = (; out.results, completion=merge(out.completion, (; n_draws, attempt_directory, adaptation)))
         _finish_completion_progress!(cprogress, out.completion)
         out
     end
     if outcome.completion.quorum_met && !isnothing(terminal_path)
-        _atomic_serialize(terminal_path, (; schema_version=2, n_draws, outcome))
+        _atomic_serialize(terminal_path, (; schema_version=adaptation === :stepsize ? 3 : 2, n_draws, outcome))
     end
     _write_completion_summary(attempt_directory, outcome.completion)
     # Only now is it known whether the retained chains are a runtime selection.

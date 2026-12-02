@@ -58,7 +58,7 @@ const _SAMPLER_KWARGS = Dict{Symbol,Tuple{Vararg{Symbol}}}(
         # single-chain method
         :n_draws, :n_evaluations, :recording_target, :stepsize_adaptation_limit,
         :target_acceptance_rate, :max_tree_depth, :init, :progress, :description,
-        :monitor_ess, :nonlinear_adapt, :nonlinear_evidence,
+        :monitor_ess, :adaptation, :nonlinear_adapt, :nonlinear_evidence,
         :centering_schedule, :centering_persistence, :centering_max_updates, :centering_terminal_buffer, :centering_initial_ensemble,
         :nonlinear_trajectory_weighting, :nonlinear_good_leaf_threshold,
         :variance_cond_target, :max_divergent_fraction, :divergence_tolerance,
@@ -76,7 +76,7 @@ const _SAMPLER_KWARGS = Dict{Symbol,Tuple{Vararg{Symbol}}}(
     # carry config — see `checkpoint_payload`.
     :resume_warmup_mcmc => (
         :progress, :description, :callback, :checkpoint_dir, :checkpoint_interval, :stop_requested,
-        :checkpoint_name, :parallel, :n_draws, :stepsize_adaptation_limit,
+        :checkpoint_name, :parallel, :n_draws, :stepsize_adaptation_limit, :adaptation,
         :centering_schedule, :centering_persistence, :centering_max_updates, :centering_terminal_buffer, :centering_initial_ensemble,
         :nonlinear_evidence, :nonlinear_trajectory_weighting,
         :nonlinear_good_leaf_threshold,

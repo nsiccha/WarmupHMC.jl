@@ -244,9 +244,8 @@ initialize_mcmc(lpdf, init::PathfinderResult; rng=init.rng, progress=nothing, ma
     initialize_mcmc(lpdf, (;position, position_and_gradient, scale, squared_scale))
 end
 initialize_mcmc(lpdf, init::NamedTuple; kwargs...) = begin
-    required = (:position, :squared_scale)
-    all(k -> hasproperty(init, k), required) || throw(ArgumentError(
-        "init NamedTuple must contain `position` and `squared_scale`; got keys $(keys(init))"
+    haskey(init, :position) && (haskey(init, :squared_scale) || haskey(init, :scale)) || throw(ArgumentError(
+        "init NamedTuple must contain `position` and `squared_scale` or `scale`; got keys $(keys(init))"
     ))
 
     dimension = LogDensityProblems.dimension(lpdf)
@@ -258,6 +257,12 @@ initialize_mcmc(lpdf, init::NamedTuple; kwargs...) = begin
         "init.position must have length $dimension; got length $(length(position))"
     ))
 
+    # Existing initializers can contain both fields; their covariance remains
+    # authoritative. A scale-only initializer never constructs its covariance.
+    if !haskey(init, :squared_scale)
+        scale = _initial_supplied_scale(init.scale, dimension)
+        return merge(init, (; position=copy(position), scale))
+    end
     squared_scale = init.squared_scale
     if squared_scale isa AbstractVector
         length(squared_scale) == dimension || throw(ArgumentError(
@@ -289,6 +294,37 @@ initialize_mcmc(lpdf, init::NamedTuple; kwargs...) = begin
     end
 
     merge(init, (;position, squared_scale))
+end
+
+function _initial_supplied_scale(scale, dimension)
+    L = scale isa AbstractVector ? Diagonal(collect(Float64, scale)) : deepcopy(scale)
+    L isa Union{Diagonal,LinearAlgebra.AbstractTriangular,AbstractMatrixExpression} ||
+        throw(ArgumentError("init.scale must be a scale vector, Diagonal, triangular factor, or WarmupHMC matrix expression"))
+    size(L) == (dimension, dimension) || throw(DimensionMismatch(
+        "init.scale must have size ($dimension, $dimension); got $(size(L))"))
+    logdet, sign = logabsdet(L)
+    isfinite(logdet) && !iszero(sign) || throw(ArgumentError(
+        "init.scale must be finite and nonsingular"))
+    L
+end
+
+# The policy is part of the checkpoint's kernel contract. Old checkpoints
+# predate this choice and retain their adaptive interpretation.
+function _resolve_adaptation(adaptation, nonlinear_adapt, centering_schedule;
+                             saved=nothing, scale_centering=false)
+    mode = something(adaptation, isnothing(saved) ? :all : get(saved, :adaptation, :all))
+    mode in (:all, :stepsize) || throw(ArgumentError("adaptation must be :all or :stepsize"))
+    if !isnothing(saved) && mode !== get(saved, :adaptation, :all)
+        throw(ArgumentError("adaptation cannot change on resume; omit it to inherit the checkpoint's policy"))
+    end
+    if mode === :stepsize
+        nonlinear_adapt === true && throw(ArgumentError("adaptation=:stepsize requires nonlinear_adapt=false (or omitted)"))
+        something(centering_schedule, :window) === :window || throw(ArgumentError(
+            "adaptation=:stepsize requires centering_schedule=:window (or omitted)"))
+        scale_centering && throw(ArgumentError("adaptation=:stepsize cannot be combined with scale_centering=true"))
+        nonlinear_adapt = false
+    end
+    mode, nonlinear_adapt
 end
 # ── The optimizer's objective: O(d), never a d × d Hessian buffer ───────────
 #
@@ -1171,6 +1207,7 @@ mutable struct AWMState{L,K,A,DA,P,R,RL,NR,SO,EO,VP,VG,TA,POS,PG,SS,MN}
     linear_restart_source::Symbol
     linear_trajectory_weighting::Symbol
     linear_metric_fallback::Bool
+    adaptation::Symbol
     nonlinear_adapt::Bool
     monitor_ess::Bool
     recording_target::Int
@@ -1741,7 +1778,7 @@ init_state(
     divergence_tolerance=_DEFAULT_DIVERGENCE_TOLERANCE,
     max_log_density_rise=_DEFAULT_MAX_LOG_DENSITY_RISE,
     linear_restart_source=:halo, linear_trajectory_weighting=:unit,
-    linear_metric_fallback=true, max_reflections=_DEFAULT_MAX_REFLECTIONS, kwargs...
+    linear_metric_fallback=true, max_reflections=_DEFAULT_MAX_REFLECTIONS, adaptation=:all, kwargs...
 ) = begin
     max_divergent_fraction = _validate_max_divergent_fraction(max_divergent_fraction)
     divergence_tolerance = _validate_divergence_tolerance(divergence_tolerance)
@@ -1777,13 +1814,16 @@ init_state(
                                centering_persistence, centering_max_updates, nonlinear_adapt; terminal_buffer=centering_terminal_buffer)
     recording_lpdf = RecordingPosterior2(lpdf; recorder, rng, leaves)
     # Use Stan's initialization procedure if no initial position is given
-    (;position, squared_scale) = initialize_mcmc(lpdf, init; rng, progress, kwargs...)
+    initialized = initialize_mcmc(lpdf, init; rng, progress, kwargs...)
+    position = copy(initialized.position)
+    covariance_init = haskey(initialized, :squared_scale)
     # We currently learn three linear transformation options
     scale_options = (;
         # Corresponds to a standard diagonal mass matrix
-        diagonal=_initial_diagonal_scale(squared_scale),
+        diagonal=covariance_init ? _initial_diagonal_scale(initialized.squared_scale) : Diagonal(ones(dimension)),
         # Corresponds to Pathfinder's linear transformation with an added diagonal scaling term that can be updated
-        pathfinder=_initial_pathfinder_scale(squared_scale, dimension),
+        pathfinder=covariance_init ? deepcopy(_initial_pathfinder_scale(initialized.squared_scale, dimension)) :
+            MatrixFactorization(initialized.scale, Diagonal(ones(eltype(initialized.scale), dimension))),
         # Something new. Corresponds to a sequence of Householder reflections, followed by a diagonal scaling term.
         # Both the reflections and the diagonal scaling term will be updated.
         adaptive=MatrixFactorization(SuccessiveReflections(dimension), Diagonal(ones(dimension)))
@@ -1846,7 +1886,7 @@ init_state(
         _callback_target(lpdf), n_draws, stepsize_adaptation_limit, variance_cond_target,
         max_divergent_fraction, divergence_tolerance, max_log_density_rise,
         linear_restart_source, linear_trajectory_weighting,
-        linear_metric_fallback, nonlinear_adapt,
+        linear_metric_fallback, adaptation, nonlinear_adapt,
         # `max_reflections` reaches `update_loss!` through these, and never the
         # initializer: Pathfinder forwards unknown keywords into the optimizer.
         monitor_ess, recording_target, (; kwargs..., max_reflections), algorithm, stepsize_adaptation, dimension,
@@ -1949,7 +1989,7 @@ run_outer_iteration!(state::AWMState, control=nothing) = begin
         OnlineStatsBase.fit!(state.steps_per_draw, stats.steps)
         is_divergent = DynamicHMC.is_divergent(stats.termination)
         is_divergent && (state.n_divergent += 1)
-        if _uses_running_linear_restart(state.linear_restart_source)
+        if state.adaptation === :all && _uses_running_linear_restart(state.linear_restart_source)
             _fit_transformed_trajectory!(
                 state.transformed_adaptation,
                 state.transformed_position_memory, state.variance_memory,
@@ -1984,7 +2024,8 @@ run_outer_iteration!(state::AWMState, control=nothing) = begin
             state.sampling_evaluation_counter += stats.steps
             _charge_draw!(cost, trajectory_calls)
         end
-        if state.current_evaluation_counter >= state.n_evaluations && _continuous_schedule(recording_lpdf.leaves)
+        if state.current_evaluation_counter >= state.n_evaluations &&
+                (state.adaptation === :stepsize || _continuous_schedule(recording_lpdf.leaves))
             # Evaluation windows still bound callbacks, quorum checks and checkpoints.
             # A continuous diagonal fit spans them until the tuning horizon.
             state.restart = false
@@ -2056,6 +2097,11 @@ _finish_outer_iteration!(state::AWMState) = begin
     state.current_transition_counter = 0
     _reset_chain_progress!(progress, state, "warm-up restarted")
     state.n_divergent = 0
+    if state.adaptation === :stepsize
+        # Health gates restart calibration, with the same factor and frame.
+        reset!(recording_lpdf)
+        return state
+    end
     if _continuous_schedule(recording_lpdf.leaves)
         recording_lpdf.leaves.schedule.frozen_after = nothing
         reset!(recording_lpdf)
@@ -2122,6 +2168,7 @@ finalize_warmup!(state::AWMState) = begin
         ess=_returned_ess(state.ess, recording_lpdf.posterior_position, state.monitor_ess),
         scale_options=state.scale_options,
         active_transformation=state.active_transformation,
+        adaptation=state.adaptation,
         linear_restart_source=state.linear_restart_source,
         linear_trajectory_weighting=state.linear_trajectory_weighting,
         linear_metric_fallback=state.linear_metric_fallback,
@@ -2250,11 +2297,13 @@ reparam_sources(lpdf) = reparam_controls(reparametrizer(lpdf))
 checkpoint_payload(state::AWMState) = (;
     # Old readers may ignore additive keys at a completed boundary, but must
     # NEVER mistake an unfinished window for the beginning of the next one.
-    schema_version=_continuous_schedule(state.recording_lpdf.leaves) ? 5 :
+    schema_version=state.adaptation === :stepsize ? 6 :
+                   _continuous_schedule(state.recording_lpdf.leaves) ? 5 :
                    !_window_centering(state.recording_lpdf.leaves) ? 4 :
                    state.window_in_progress ? 3 : checkpoint_schema_version(),
     _centering_checkpoint(state.recording_lpdf.leaves)...,
     sampler=:adaptive,
+    state.adaptation,
     state.dimension,
     halo_position=state.recording_lpdf.halo_position,
     halo_gradient=state.recording_lpdf.halo_gradient,
@@ -2873,7 +2922,7 @@ restore_state(p, lpdf, progress;
     divergence_tolerance=_DEFAULT_DIVERGENCE_TOLERANCE,
     max_log_density_rise=_DEFAULT_MAX_LOG_DENSITY_RISE,
     linear_restart_source=nothing, linear_trajectory_weighting=nothing,
-    linear_metric_fallback=true,
+    linear_metric_fallback=true, adaptation=nothing,
     nonlinear_adapt=nothing, monitor_ess=!isnothing(progress),
     centering_schedule=nothing, centering_persistence=nothing, centering_max_updates=nothing,
     centering_terminal_buffer=nothing,
@@ -2884,6 +2933,7 @@ restore_state(p, lpdf, progress;
 ) = begin
     check_checkpoint_compatible(p, :adaptive, (:adaptive,))
     _check_schema_version(p)
+    adaptation, nonlinear_adapt = _resolve_adaptation(adaptation, nonlinear_adapt, centering_schedule; saved=p)
     _check_candidate_scoring_compatible(p, lpdf)
     saved_continuous = get(p, :continuous_centering, nothing)
     nonlinear_adapt = something(nonlinear_adapt, isnothing(saved_continuous) ? true : saved_continuous.adapt_controls)
@@ -2953,7 +3003,7 @@ restore_state(p, lpdf, progress;
         _validate_divergence_tolerance(divergence_tolerance),
         _validate_max_log_density_rise(max_log_density_rise),
         restored_linear_source, restored_linear_weighting,
-        linear_metric_fallback, nonlinear_adapt,
+        linear_metric_fallback, adaptation, nonlinear_adapt,
         monitor_ess, p.recorder.target, (; kwargs...),
         DynamicHMC.NUTS(; max_depth=max_tree_depth),
         DynamicHMC.DualAveraging(δ=target_acceptance), p.dimension,
@@ -3200,6 +3250,13 @@ Requirements and limits:
   vector of target dimension, and `squared_scale`, either a same-length vector
   of diagonal variances or a full target-dimension × target-dimension matrix.
   A `Diagonal` matrix is accepted. Optional extra keys are preserved.
+  Alternatively, `(; position=q, scale=L)` supplies a covariance factor:
+  `L*L'` is the inverse mass matrix. `L` can be a vector of scales, a
+  `Diagonal`, a triangular factor or a WarmupHMC matrix expression. The
+  factor is copied without forming its covariance. If both keys are present,
+  `squared_scale` keeps its historical precedence. With a factor-only start,
+  the initial active `:pathfinder` candidate wraps `L` with an identity
+  diagonal correction; the other candidates start at identity.
 
 A start that runs Pathfinder is where its optimizer begins, not where the chain
 is kept: the chain starts from a draw of the best Gaussian fit along the L-BFGS
@@ -3276,7 +3333,17 @@ independent adaptation, or `fill(lpdf, n)` to deliberately share one object.
   O(d · max_reflections). Raise it for a target with many strongly correlated
   blocks of parameters (one reflection decorrelates roughly one direction);
   `typemax(Int)` removes the bound.
-* `nonlinear_adapt=true` — whether to activate the reparametrization
+* `adaptation=:all` — the fresh-run default. `:stepsize` calibrates only step
+  size, keeping the initial linear factor and nonlinear controls fixed.
+  Metric-mismatch windows cannot restart or refit it. Divergence and rising
+  log-density gates keep their existing bounded restarts, discarding draws
+  and recalibrating step size in the same frame. Opt-in step-size halving
+  keeps that frame too. The retained epoch has a finalized step size.
+  Explicit `nonlinear_adapt=true`, online/continuous centering, and
+  `scale_centering=true` conflict with `:stepsize` and are rejected before
+  checkpoint writes. Omitted `adaptation` on resume inherits the saved policy;
+  changing it is rejected. Older checkpoints mean `:all`.
+* `nonlinear_adapt=true` (`false` with `adaptation=:stepsize`) — whether to activate the reparametrization
   hooks (no-op when `lpdf` carries no reparametrization).
 * `scale_centering=false` — opt-in two-pass warm-up that can select a
   centering following each pair's sampled scale; see "Scale-dependent
@@ -3447,9 +3514,12 @@ appended to the returned `posterior_position` (past
 `stepsize_adaptation_limit`, in the retained epoch): the exact gradient-cost
 denominator for min-ESS-per-evaluation over the draws the run keeps.
 """
-adaptive_warmup_mcmc(rng, lpdf; scale_centering::Bool=false, kwargs...) =
+function adaptive_warmup_mcmc(rng, lpdf; scale_centering::Bool=false, kwargs...)
+    _resolve_adaptation(get(kwargs, :adaptation, nothing), get(kwargs, :nonlinear_adapt, nothing),
+        get(kwargs, :centering_schedule, nothing); scale_centering)
     scale_centering ? _scale_centered_warmup_mcmc(rng, lpdf; kwargs...) :
                       _adaptive_warmup_mcmc(rng, lpdf; kwargs...)
+end
 
 # The single-chain sampler. `adaptive_warmup_mcmc` above is its public name; the
 # opt-in `scale_centering` path runs it twice (`_scale_centered_warmup_mcmc`).
@@ -3471,6 +3541,7 @@ _adaptive_warmup_mcmc(
     progress=nothing,
     description="MCMC",
     monitor_ess=!isnothing(progress),
+    adaptation=nothing,
     nonlinear_adapt=nothing,
     centering_schedule=nothing, centering_persistence=nothing, centering_max_updates=nothing,
     centering_terminal_buffer=nothing, centering_initial_ensemble=nothing,
@@ -3523,6 +3594,9 @@ _adaptive_warmup_mcmc(
     # For monitoring purposes: Displays the progress and additional info
 ) = _with_blas_threads(blas_threads) do
     _check_kwargs(:adaptive_warmup_mcmc, kwargs)
+    # Validate explicit conflicts before an overwrite can remove checkpoints.
+    checked_mode, nonlinear_adapt = _resolve_adaptation(adaptation, nonlinear_adapt, centering_schedule)
+    resume || (adaptation = checked_mode)
     control = _adaptive_checkpoint_control(stop_requested, checkpoint_interval, checkpoint_dir)
     resume || _check_fresh_centering(lpdf, centering_schedule, centering_persistence, centering_max_updates,
                                      centering_terminal_buffer, something(nonlinear_adapt, true), nonlinear_evidence, centering_initial_ensemble)
@@ -3540,7 +3614,7 @@ _adaptive_warmup_mcmc(
                 n_draws, stepsize_adaptation_limit, variance_cond_target,
                 max_divergent_fraction, divergence_tolerance, max_log_density_rise,
                 linear_restart_source, linear_trajectory_weighting,
-                linear_metric_fallback,
+                linear_metric_fallback, adaptation,
                 centering_schedule, centering_persistence, centering_max_updates, centering_terminal_buffer,
                 nonlinear_adapt, monitor_ess, target_acceptance_rate,
                 max_tree_depth, recording_target, nonlinear_evidence,
@@ -3552,7 +3626,7 @@ _adaptive_warmup_mcmc(
                 n_draws, n_evaluations, recording_target=something(recording_target, 1000),
                 stepsize_adaptation_limit,
                 target_acceptance_rate, max_tree_depth, init, monitor_ess,
-                nonlinear_adapt=something(nonlinear_adapt,true),
+                adaptation, nonlinear_adapt=something(nonlinear_adapt,true),
                 centering_schedule=something(centering_schedule, :window),
                 centering_persistence, centering_max_updates, centering_terminal_buffer, centering_initial_ensemble,
                 nonlinear_evidence=something(nonlinear_evidence, centering_schedule in (:online, :continuous) ? :nuts_weighted : :linear_pool),

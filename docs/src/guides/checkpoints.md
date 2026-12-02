@@ -40,6 +40,16 @@ selection plan when the original run used one; adding or removing a plan on
 restore is rejected. Omit `recording_target` to inherit the saved recorder
 capacity. Supplying a different capacity is rejected.
 
+`adaptation` is also saved. Omit it on resume to inherit `:all` or `:stepsize`;
+an explicit different mode is rejected before new checkpoint or attempt writes.
+With `:stepsize`, the saved factor and nonlinear controls stay fixed even if a
+health gate restarts calibration. Older checkpoints without this field mean
+`:all`. Fixed-policy adaptive checkpoints use schema 6 so earlier readers
+refuse them. Completion stores the policy in its run manifest (including for
+slots with no checkpoint yet) and its terminal outcome; both unfinished and
+finished resumes enforce it. Fixed-policy completion manifests and terminal
+outcomes use schema 3.
+
 Use `resume_warmup_mcmc` when a specific checkpoint path is already available.
 The primary entry point's `resume=true` form is useful when the caller manages a
 checkpoint directory. Consult the [sampling reference](../reference/sampling.md)

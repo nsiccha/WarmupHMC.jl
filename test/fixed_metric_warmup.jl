@@ -157,13 +157,17 @@
     end
 
     @testset "all completion admission checks still apply" begin
-        for gate in (:stepsize, :divergence, :mass)
+        @testset "$gate" for gate in (:stepsize, :divergence, :mass)
             inits = [initial, (; position=[0.5, -0.2], scale=L)]
+            # Mass admission requires a reference with at least eight blocks
+            # long enough to account for autocorrelation. Sixty draws cannot
+            # supply eight sqrt(n)-sized blocks even if they are independent.
+            gate_config = merge(config, (; n_draws=gate === :mass ? 1024 : config.n_draws))
             # Inject a finished-chain diagnostic at its observational boundary
             # to exercise admission deterministically, without an expensive
             # rare collapse. The other chain remains the healthy reference.
             callback = (s, stage) -> begin
-                if stage === :window && s.n_samples >= config.n_draws && s.position[1] == 0.5
+                if stage === :window && s.n_samples >= gate_config.n_draws && s.position[1] == 0.5
                     gate === :stepsize && (s.stepsize *= 1e-10)
                     gate === :divergence && (s.n_divergent_samples = s.n_samples)
                     gate === :mass && (s.posterior_log_density .-= 10_000)
@@ -171,14 +175,17 @@
                 false
             end
             err = try
-                completion_warmup_mcmc([Xoshiro(123), Xoshiro(124)], Banana(); config...,
+                completion_warmup_mcmc([Xoshiro(123), Xoshiro(124)], Banana(); gate_config...,
                     adaptation=:stepsize, init=inits, callback)
             catch e
                 e
             end
             @test err isa WH.CompletionQuorumError
-            @test !err.outcome.completion.quorum_met
-            @test 2 in err.outcome.completion.stuck_chain_indices
+            if err isa WH.CompletionQuorumError
+                @test !err.outcome.completion.quorum_met
+                @test 2 in err.outcome.completion.stuck_chain_indices
+                gate === :mass && @test !isnothing(err.outcome.completion.chains[1].log_mass_se)
+            end
         end
     end
 

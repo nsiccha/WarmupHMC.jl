@@ -9,6 +9,13 @@ project_file === nothing && error("Run with --project=<environment>")
 const original_project = read(project_file, String)
 const project = TOML.parse(original_project)
 const sources = TOML.parsefile(joinpath(root, "Project.toml"))["sources"]
+for (name, source) in get(project, "sources", Dict())
+    haskey(source, "url") || continue
+    if haskey(sources, name) && sources[name] != source
+        error("$name source differs from the root Project.toml")
+    end
+    sources[name] = source
+end
 
 # Keep clones outside TestItemRunner's repository scan. Reuse the runner's
 # temporary directory across steps; locally, retain a private temporary folder

@@ -26,7 +26,7 @@ jobs:
       # at once is the point.
       fail-fast: false
       matrix:
-        julia-version: ['lts', '1', 'pre']
+        julia-version: ['1.10', '1', 'pre']
         julia-arch: [x64]
         os: [ubuntu-latest, windows-latest, macOS-latest]
         # IF A WINDOWS OR macOS ROW GOES RED ON `n_adapted == length(rows)` IN
@@ -44,8 +44,6 @@ jobs:
         # this back to `>= 3` restores exactly that blind spot.
     steps:
       - uses: actions/checkout@v7
-      - name: Configure git for private repos
-        run: git config --global url."https://x-access-token:${{ secrets.PAT_TOKEN }}@github.com/".insteadOf "https://github.com/"
       - uses: julia-actions/setup-julia@v3
         with:
           version: ${{ matrix.julia-version }}
@@ -90,8 +88,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - name: Configure git for private unregistered dependencies
-        run: git config --global url."https://x-access-token:${{ secrets.PAT_TOKEN }}@github.com/".insteadOf "https://github.com/"
       - uses: julia-actions/setup-julia@v3
         with:
           version: '1'

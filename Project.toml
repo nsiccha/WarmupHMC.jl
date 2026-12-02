@@ -58,7 +58,7 @@ Treebars = "0.1"
 # thirteen non-stdlib direct dependencies declare `julia = "1.10"` themselves
 # (DifferentiationInterface, Distributions, DynamicHMC, FillArrays,
 # LogDensityProblems, LogExpFunctions, MCMCDiagnosticTools, Pathfinder, Treebars),
-# so no 1.9 resolution of this project exists. The CI matrix is lts/1/pre.
+# so no 1.9 resolution of this project exists. The CI matrix is 1.10/1/pre.
 # `test/compat.jl` checks that this
 # bound is never again lower than a dependency's.
 julia = "1.10"

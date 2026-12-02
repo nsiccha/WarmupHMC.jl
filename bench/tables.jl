@@ -122,8 +122,7 @@ says so instead of silently rendering an unattributed table.
 `"bench/research/annotation_sweep.jl"`, not `"annotation_sweep.jl"`. It used to
 be a bare filename with `bench/research/` prepended here, which encoded an
 assumption nobody had checked: that every harness lives in that one directory.
-`bench/sampler_comparison.jl` does not, and cannot — it pulls in AdvancedHMC,
-which `bench/research/Project.toml` must not carry. A hardcoded prefix does not
+`bench/sampler_comparison.jl` lives outside that directory. A hardcoded prefix does not
 go red when its assumption breaks; it renders a plausible path to a file that
 is not there, which is the same shape as a caption that names the wrong script.
 Note the deliberate mismatch with [`load_harness`](@ref), whose argument stays

@@ -5,7 +5,6 @@ using DynamicObjects
 using Treebars
 import PosteriorDB
 using WarmupHMC
-import AdvancedHMC
 using LogDensityProblems
 using MCMCDiagnosticTools
 using Statistics
@@ -224,36 +223,6 @@ benchmark_load(key) = BenchmarkEvidence.benchmark_load(key)
                                 sampler_result.tree_statistics)
         end
 
-        @struct advancedhmc = begin
-            label    = "AdvancedHMC"
-            rng      = Xoshiro(seed)
-            # Match DynamicHMC's default warmup budget for a fair comparison
-            # against the other samplers.
-            n_adapts = 1000
-            @cached v"1" value = WarmupHMC.count_and_time(problem) do cp
-                metric      = AdvancedHMC.DiagEuclideanMetric(Float64, dimension)
-                hamiltonian = AdvancedHMC.Hamiltonian(metric, cp)
-                integrator  = AdvancedHMC.Leapfrog(0.1)
-                kernel      = AdvancedHMC.HMCKernel(AdvancedHMC.Trajectory{AdvancedHMC.MultinomialTS}(
-                                  integrator, AdvancedHMC.GeneralisedNoUTurn(10, 1000.0)))
-                adaptor     = AdvancedHMC.StanHMCAdaptor(
-                                  AdvancedHMC.MassMatrixAdaptor(metric),
-                                  AdvancedHMC.StepSizeAdaptor(0.8, integrator))
-                theta_init  = randn(rng, dimension)
-                AdvancedHMC.sample(rng, hamiltonian, kernel, theta_init,
-                    n_draws + n_adapts, adaptor, n_adapts;
-                    drop_warmup=true, verbose=false, progress=false)
-            end
-            (; elapsed, n_evaluations) = value
-            # `result` is renamed on the way in: `posterior` already has an indexed
-            # `result(method)` property, and an inline `@struct` child sees its parent's
-            # scope, so a bare `result` here would redefine it.
-            sampler_result = value.result
-            θs, stats   = sampler_result
-            draws       = reduce(hcat, θs)
-            n_divergent = sum(s.numerical_error for s in stats)
-        end
-
         @struct reparam = begin
             label = "Reparam"
             rng   = Xoshiro(seed)
@@ -408,7 +377,7 @@ benchmark_load(key) = BenchmarkEvidence.benchmark_load(key)
 
         # Per-row cells used by `summary_row` (and re-rendered into the
         # OOB-swap response shape `summary_row => "row-$name"` by routes).
-        # Layout: Posterior | Compiles | (ESS, Time) × 3 samplers = 8 cols.
+        # Layout: Posterior | Compiles | (ESS, # Grad, Time) × 2 samplers = 8 cols.
         # ESS/Time cells double as the per-sampler trigger: when status is
         # `:ready` the cell toggles the detail row; otherwise it `hx_post`s
         # the corresponding `/posteriors/<name>/result/<m>/run` to (re-)run.
@@ -417,7 +386,6 @@ benchmark_load(key) = BenchmarkEvidence.benchmark_load(key)
             result(:compile).status_cell(root),
             result(:sample).metric_cells(root)...,
             result(:dynamichmc).metric_cells(root)...,
-            result(:advancedhmc).metric_cells(root)...,
         ]
 
         # The bare row; the table wraps it together with a hidden sibling
@@ -430,21 +398,19 @@ benchmark_load(key) = BenchmarkEvidence.benchmark_load(key)
             r_compile     = result(:compile)
             r_sample      = result(:sample)
             r_dynamichmc  = result(:dynamichmc)
-            r_advancedhmc = result(:advancedhmc)
-            statuses = (r_compile.status, r_sample.status, r_dynamichmc.status, r_advancedhmc.status)
+            statuses = (r_compile.status, r_sample.status, r_dynamichmc.status)
             any_fail = any(==(:started), statuses)
             all_pass_or_unstarted = all(s -> s in (:ready, :unstarted), statuses)
             banner_status = any_fail ? "error" :
                             all_pass_or_unstarted ? "success" :
                             "neutral"
-            h.td(; colspan="11")(
+            h.td(; colspan="8")(
                 h.div(; class="htmxo-status-banner", data_status=banner_status)(
                     h.h4(name),
                     r_compile.html,
                     r_sample.html,
                     reparam.section(root),
                     r_dynamichmc.html,
-                    r_advancedhmc.html,
                 )
             )
         end
@@ -452,12 +418,12 @@ benchmark_load(key) = BenchmarkEvidence.benchmark_load(key)
         # True iff any per-method `value` cache file exists for this posterior.
         # Used by `overview` to float touched posteriors to the top of the table.
         any_cached = @is_cached(compile.value) || @is_cached(sample.value) ||
-                     @is_cached(dynamichmc.value) || @is_cached(advancedhmc.value)
+                     @is_cached(dynamichmc.value)
 
         # Compact card for the `/gallery` view: title + per-method status
         # pills + deep link to `/posteriors/$name`. Cheap to render — only reads
         # `@cache_status m.value` per method, never triggers compute.
-        gallery_card(root) = let methods = (:compile, :sample, :dynamichmc, :advancedhmc, :reparam)
+        gallery_card(root) = let methods = (:compile, :sample, :dynamichmc, :reparam)
             h.article(
                 h.h4(static_recording ? name : h.a(name; href=root/"posteriors/$name")),
                 h.ul(
@@ -516,47 +482,43 @@ const APPDATA = WhmcAppData()
             # " | ",
             h.a(href=__self__/"tests")("Tests"),
         ),
-        h.input(;
-            type="search",
-            id="search",
-            placeholder="Filter posteriors...",
-            _="on input set query to my value.toLowerCase() for row in <tr/> in #posterior-tbody if row.textContent.toLowerCase() contains query remove [@hidden] from row else add [@hidden] to row end end on keydown[key is 'Enter'] halt the event for row in <tr[id^='row-']/> in #posterior-tbody if row matches ':not([hidden])' set target to null for cell in <td[data-status]:not([data-status='success'])/> in row if target is null set target to cell end end if target is not null set @data-batch to '' on target send click to target end end end",
-        ),
-        h.table(class="htmxo-sortable-table striped"; role="grid")(
-            h.thead(
-                h.tr(
-                    h.th("Posterior"; _="on click call sortTable(0, me)", rowspan="2"),
-                    h.th("Compiles";  _="on click call sortTable(1, me)", rowspan="2"),
-                    h.th("WarmupHMC";   colspan="3"),
-                    h.th("DynamicHMC";  colspan="3"),
-                    h.th("AdvancedHMC"; colspan="3"),
-                ),
-                h.tr(
-                    h.th("Min ESS"; _="on click call sortTable(2, me)"),
-                    h.th("# Grad";  _="on click call sortTable(3, me)"),
-                    h.th("Time";    _="on click call sortTable(4, me)"),
-                    h.th("Min ESS"; _="on click call sortTable(5, me)"),
-                    h.th("# Grad";  _="on click call sortTable(6, me)"),
-                    h.th("Time";    _="on click call sortTable(7, me)"),
-                    h.th("Min ESS"; _="on click call sortTable(8, me)"),
-                    h.th("# Grad";  _="on click call sortTable(9, me)"),
-                    h.th("Time";    _="on click call sortTable(10, me)"),
-                ),
-            ),
-            h.tbody(reduce(vcat, [begin
+        sortable_table(
+            ["Posterior", "Compiles", "Min ESS", "# Grad", "Time", "Min ESS", "# Grad", "Time"],
+            reduce(vcat, [begin
                                       p = __appdata__.posterior(name)
                                       detail = __appdata__.static_recording ?
-                                          h.td(; colspan="11")(
+                                          h.td(; colspan="8")(
                                               h.em("Per-posterior details are available in the live dashboard."),
                                           ) : p.detail_content(__self__)
                                       [p.summary_row(__self__), h.tr(; id="detail-$name", hidden="")(detail)]
                                   end
                                   for name in sort(__appdata__.posterior_names;
                                                   by=name -> !__appdata__.posterior(name).any_cached)];
-                            init=[])...; id="posterior-tbody")
+                            init=[]);
+            id="posterior-table",
+            header_groups=["WarmupHMC" => 3:5, "DynamicHMC" => 6:8],
+            searchable=true,
+            column_menu=false,
         ),
-        sortable_table_js(),
-        sortable_table_styles(),
+        # Keep the existing Enter-to-run action; shared table search owns which
+        # master/detail pairs are visible and never starts inference itself.
+        _="""
+        on keydown[key is 'Enter' and target.type is 'search']
+            halt the event
+            for row in <tr[id^='row-']/> in #posterior-table
+                if row matches ':not([hidden])'
+                    set nextCell to null
+                    for cell in <td[data-status]:not([data-status='success'])/> in row
+                        if nextCell is null set nextCell to cell end
+                    end
+                    if nextCell is not null
+                        set nextCell's @data-batch to ''
+                        send click to nextCell
+                    end
+                end
+            end
+        end
+        """,
     )
 
     # Card-grid view. Same posteriors as `/`, just laid out as compact

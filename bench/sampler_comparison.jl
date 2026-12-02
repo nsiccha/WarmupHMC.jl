@@ -1,4 +1,4 @@
-# Cross-sampler comparison: WarmupHMC vs DynamicHMC vs AdvancedHMC.
+# Cross-sampler comparison: WarmupHMC vs DynamicHMC.
 #
 #   julia --project=bench bench/sampler_comparison.jl
 #
@@ -18,22 +18,22 @@
 #
 # WHAT IS MEASURED
 #
-# Three samplers, the SAME target, the same number of requested draws:
+# The retired AdvancedHMC arm remains only in historical result files and their
+# renderer. This driver does not import or execute that inference package.
+#
+# Two samplers, the SAME target, the same number of requested draws:
 #
 #   warmuphmc     `adaptive_warmup_mcmc(rng, cp; n_draws)` — defaults.
 #   dynamichmc    `DynamicHMC.mcmc_with_warmup(rng, cp, n_draws)` — defaults.
-#   advancedhmc   NUTS (multinomial, generalised no-U-turn, max depth 10) with
-#                 Stan's adaptor: diagonal mass matrix + dual averaging to 0.8,
-#                 1000 adaptation iterations, warmup dropped.
 #
-# The three arms are deliberately the SAME ones the live dashboard runs
+# The two arms are deliberately the SAME ones the live dashboard runs
 # (`web/src/WarmupHMCWeb.jl`), so a number here and a cell there mean the same
 # thing. The difference is that these are written down, checked in, and
 # regenerable, whereas the dashboard's are a recording of a run nobody can
 # reproduce from the repository.
 #
 # Every arm is wrapped in `WarmupHMC.count_and_time`, so `grad_evals` is counted
-# at the `logdensity_and_gradient` boundary by the same counter for all three —
+# at the `logdensity_and_gradient` boundary by the same counter for both —
 # not read from each sampler's own bookkeeping, which counts different things.
 #
 # TWO RATES, AND WHY BOTH
@@ -56,14 +56,8 @@
 #     Divergence counts are recorded per arm as the one cheap smell test, and a
 #     nonzero count is reported rather than hidden.
 #   * More than one chain. min ESS is within-chain; there is no R-hat here.
-#   * A tuned AdvancedHMC. Its arm is a reasonable default configuration, not an
-#     expert's. `initial_stepsize=0.1` and `theta_init=randn(...)` are the
-#     dashboard's choices, kept for comparability. A reader should read its
-#     numbers as "AdvancedHMC out of the box", not "AdvancedHMC at its best".
-#   * Warmup budget parity. The three samplers decide for themselves how much
-#     warmup to spend; only AdvancedHMC's is stated explicitly (it has no
-#     default). This is the honest comparison for a user choosing a sampler and
-#     the WRONG comparison for attributing a win to one mechanism.
+#   * Warmup budget parity. The two samplers decide for themselves how much
+#     warmup to spend. This compares their defaults, not a single mechanism.
 #   * Wall-clock portability. See above; `ess_min_per_grad` is the portable one.
 
 using LinearAlgebra
@@ -75,7 +69,6 @@ BLAS.set_num_threads(1)   # required for run-to-run reproducibility at a fixed s
 # note in `bench/Project.toml` about the coupling this creates.
 include(joinpath(@__DIR__, "..", "bench", "research", "common.jl"))
 
-import AdvancedHMC
 using JSON, Dates
 
 const N_SEEDS  = parse(Int, get(ENV, "WHMC_CMP_SEEDS",  "4"))
@@ -126,11 +119,11 @@ end
 mkpath(OUT_DIR)
 
 # ---------------------------------------------------------------------------
-# The three arms
+# The two arms
 # ---------------------------------------------------------------------------
 #
 # Each returns `(draws, n_divergent)` given an already-counting problem `cp`.
-# Keeping them as three small functions rather than one branchy one is what lets
+# Keeping them as two small functions rather than one branchy one is what lets
 # the shared measurement code below be genuinely shared: every arm goes through
 # the same `count_and_time`, the same ESS call and the same record.
 
@@ -147,31 +140,9 @@ arm_dynamichmc(rng, cp, dim) = begin
     (Matrix{Float64}(res.posterior_matrix), ndiv)
 end
 
-# 1000, matching DynamicHMC's default warmup length. AdvancedHMC has no default
-# — the count is a required positional — so leaving it implicit is not an option
-# and picking it IS a fairness decision. Stated here rather than buried.
-const AHMC_N_ADAPTS = 1000
-
-arm_advancedhmc(rng, cp, dim) = begin
-    metric      = AdvancedHMC.DiagEuclideanMetric(Float64, dim)
-    hamiltonian = AdvancedHMC.Hamiltonian(metric, cp)
-    integrator  = AdvancedHMC.Leapfrog(0.1)
-    kernel      = AdvancedHMC.HMCKernel(AdvancedHMC.Trajectory{AdvancedHMC.MultinomialTS}(
-                      integrator, AdvancedHMC.GeneralisedNoUTurn(10, 1000.0)))
-    adaptor     = AdvancedHMC.StanHMCAdaptor(
-                      AdvancedHMC.MassMatrixAdaptor(metric),
-                      AdvancedHMC.StepSizeAdaptor(0.8, integrator))
-    theta_init  = randn(rng, dim)
-    thetas, stats = AdvancedHMC.sample(rng, hamiltonian, kernel, theta_init,
-        N_DRAWS + AHMC_N_ADAPTS, adaptor, AHMC_N_ADAPTS;
-        drop_warmup = true, verbose = false, progress = false)
-    (Matrix{Float64}(reduce(hcat, thetas)), sum(s.numerical_error for s in stats))
-end
-
 const ARMS = [
     ("warmuphmc",   arm_warmuphmc),
     ("dynamichmc",  arm_dynamichmc),
-    ("advancedhmc", arm_advancedhmc),
 ]
 
 # ---------------------------------------------------------------------------
@@ -341,7 +312,6 @@ open(out, "w") do io
                           Dict{String,Any}("n_seeds" => N_SEEDS, "n_draws" => N_DRAWS,
                                            "n_repeats" => N_REPEATS,
                                            "funnel_K" => FUNNEL_K,
-                                           "ahmc_n_adapts" => AHMC_N_ADAPTS,
                                            "julia" => string(VERSION),
                                            "blas_threads" => BLAS.get_num_threads())),
         "runs" => rows,

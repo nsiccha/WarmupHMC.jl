@@ -8,6 +8,7 @@ CRC32c = "8bf52ea8-c179-5cab-976a-9e18b702a9bc"
 Dates = "ade2ca70-3891-5945-98fb-dc099432e06a"
 DifferentiationInterface = "a0c0ee7d-e4b9-4e03-894e-1c5f64a51d63"
 Distributions = "31c24e10-a181-5473-b8eb-7969acd0382f"
+DocStringExtensions = "ffbed154-4ef7-542d-bbb7-c09d3a79fcae"
 DynamicHMC = "bbc10e6e-7c05-544b-b16e-64fede858acb"
 ElasticArrays = "fdbdab4c-e67f-52f5-8c3f-e7b388dad3d4"
 FillArrays = "1a297f60-69ca-5386-bcde-b61e274b549b"
@@ -20,12 +21,17 @@ MCMCDiagnosticTools = "be115224-59cd-429b-ad48-344e309966f0"
 Mmap = "a63ad114-7e13-5084-954f-fe012c677804"
 NearestNeighbors = "b8a86587-4115-5ab1-83bc-aa920d37bbce"
 OnlineStatsBase = "925886fa-5bf2-5e8e-b522-a9147a512338"
+OptimizationBase = "bca83a33-5cc9-4baa-983d-23429ab6bcbb"
+OptimizationOptimJL = "36348300-93cb-4f02-beb5-3c3902f8871e"
 Pathfinder = "b1d3bc72-d0e7-4279-b92f-7fa5d6d2d454"
 PrecompileTools = "aea7be01-6a6a-4083-8856-8a6e6704d82a"
 Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
 RecipesBase = "3cdcf5f2-1ef4-517c-9805-6587b60abb01"
 ReparametrizableDistributions = "7d03e222-df96-4b80-bcdc-d089be88b5f2"
+SciMLBase = "0bca4576-84f4-4d90-8ffe-ffa030f20462"
+SciMLOperators = "c0aeaf25-5076-4817-a8d5-81caf7dfa961"
 Serialization = "9e88b42a-f829-5b0c-bbe9-9e923198166b"
+SparseConnectivityTracer = "9f842d2f-2579-4b1d-911e-f412cf18a3f5"
 Statistics = "10745b16-79ce-11e8-11f9-7d13ad32a3b2"
 StatsBase = "2913bbd2-ae8a-5f71-8c99-4fb6c76f3a91"
 TSVD = "9449cd9e-2762-5aa3-a617-5413e99d722e"
@@ -40,6 +46,7 @@ WarmupHMCEnzymeExt = "Enzyme"
 [compat]
 DifferentiationInterface = "0.6.53, 0.7"
 Distributions = "0.25"
+DocStringExtensions = "0.10.2"
 DynamicHMC = "3.6"
 ElasticArrays = "1.2"
 Enzyme = "0.13"
@@ -51,18 +58,21 @@ LogExpFunctions = "0.3, 1.0.2"
 MCMCDiagnosticTools = "0.3"
 NearestNeighbors = "0.4"
 OnlineStatsBase = "1.7"
+OptimizationBase = "5.10.2"
+OptimizationOptimJL = "0.4.23"
 Pathfinder = "0.9, 0.10.7"
 PrecompileTools = "1.4"
 RecipesBase = "1.4"
 ReparametrizableDistributions = "0.3"
+SciMLBase = "3.59.1"
+SciMLOperators = "1.30.4"
+SparseConnectivityTracer = "1.2.5"
 StatsBase = "0.34"
 TSVD = "0.4"
 Treebars = "0.1"
-# NOT "1.9". That bound was not merely untested — it was UNSATISFIABLE: nine of the
-# thirteen non-stdlib direct dependencies declare `julia = "1.10"` themselves
-# (DifferentiationInterface, Distributions, DynamicHMC, FillArrays,
-# LogDensityProblems, LogExpFunctions, MCMCDiagnosticTools, Pathfinder, Treebars),
-# so no 1.9 resolution of this project exists. The CI matrix is 1.10/1/pre.
+# NOT "1.9". That bound was not merely untested — it was UNSATISFIABLE:
+# runtime dependencies including DynamicHMC, Pathfinder and Treebars require
+# Julia 1.10 themselves. The CI matrix is 1.10/1/pre.
 # `test/compat.jl` checks that this
 # bound is never again lower than a dependency's.
 julia = "1.10"
@@ -100,3 +110,33 @@ rev = "e1198b45970f68eb507df5088696ce49684c7eff"
 url = "https://github.com/nsiccha/Plots.jl"
 rev = "27d626b6ee13fc89bac5a318dba45071931c311f"
 subdir = "RecipesBase"
+
+# These packages already belong to the runtime closure through Pathfinder.
+# The maintained SciMLBase/Optimization bounds and current upstream operator/
+# tracer bounds permit DocStringExtensions 0.10. Keep Optimization's two
+# subpackages at the same maintained revision, preserving its existing fixes.
+[sources.DocStringExtensions]
+url = "https://github.com/JuliaDocs/DocStringExtensions.jl"
+rev = "7c7eb4eb364c26c3dbca3df57a46272aa5742377"
+
+[sources.SciMLBase]
+url = "https://github.com/nsiccha/SciMLBase.jl"
+rev = "2b957c12f4b7b48ab835bc1ce0f28435e146489f"
+
+[sources.OptimizationBase]
+url = "https://github.com/nsiccha/Optimization.jl"
+rev = "13c4f3c5aa70b88e212f9960a7d50a0f474fe2a2"
+subdir = "lib/OptimizationBase"
+
+[sources.OptimizationOptimJL]
+url = "https://github.com/nsiccha/Optimization.jl"
+rev = "13c4f3c5aa70b88e212f9960a7d50a0f474fe2a2"
+subdir = "lib/OptimizationOptimJL"
+
+[sources.SciMLOperators]
+url = "https://github.com/SciML/SciMLOperators.jl"
+rev = "1059c2d049d0270c8ca8283b3375fd01ec0a64c3"
+
+[sources.SparseConnectivityTracer]
+url = "https://github.com/JuliaDiff/SparseConnectivityTracer.jl"
+rev = "5470bb186f9ea73efa2807a9fafd11b866d832f8"

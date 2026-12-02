@@ -39,6 +39,14 @@ resolving. The same setup serves `web/src/test`, `web`, `web/app`, `bench`, `ben
   `RecipesBase` subdirectory of `nsiccha/Plots.jl`. The setup develops both with
   the rest of the closure; registered releases of these versions require Julia
   1.12. These packages were already indirect runtime dependencies.
+- **DocStringExtensions** 0.10.2 uses the exact upstream revision declared in
+  the root project. Its existing Pathfinder closure also needs the maintained
+  SciMLBase and Optimization sources and the upstream SciMLOperators and
+  SparseConnectivityTracer revisions with widened compatibility bounds.
+  OptimizationBase and OptimizationOptimJL come from the same maintained
+  Optimization commit, in `lib/OptimizationBase` and `lib/OptimizationOptimJL`.
+  The shared setup applies these sources to all nine package, test, web, docs
+  and research environments, including on Julia 1.10, which ignores `[sources]`.
 - **LMDB** uses the published maintained revision declared by the five Enzyme
   test and research environments. Its CEnum 1 compatibility permits current
   CompilerCaching 0.6.1 and CEnum 1 together on Julia 1.10. CompilerCaching's
@@ -47,6 +55,10 @@ resolving. The same setup serves `web/src/test`, `web`, `web/app`, `bench`, `ben
 The Enzyme items in `callable_accessors.jl` and `markov_chains.jl` fail with
 `EnzymeRuntimeActivityError` under registered Enzyme 0.13 on Julia 1.10, on CI
 as well (EnzymeAD/Enzyme.jl#4045).
+
+The maintained dashboard and benchmark driver compare WarmupHMC and DynamicHMC.
+AdvancedHMC execution and dependencies are retired under the inference-package
+policy; historical comparison JSON and its renderer remain available.
 
 ## The app's test page
 

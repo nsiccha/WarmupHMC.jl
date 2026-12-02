@@ -21,6 +21,8 @@
 
 import Statistics
 
+# Include the retired AdvancedHMC label when rendering historical result files.
+# This module never imports or executes any sampler.
 const COMPARISON_ARMS = ["warmuphmc", "dynamichmc", "advancedhmc"]
 
 const COMPARISON_ARM_LABELS = Dict(

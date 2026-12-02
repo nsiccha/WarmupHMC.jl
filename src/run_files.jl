@@ -1,6 +1,30 @@
 # Files a sampler writes beside its checkpoints, shared by every sampler that
 # writes them: the checkpoint schema version and the write-once JSON run records.
 
+# Publish a complete file in one same-directory rename. `mv(...; force=true)`
+# removes the destination first on Julia 1.10/1.11, leaving a gap in which a
+# reader (or a process crash) loses the previous checkpoint. Use Julia's libuv
+# rename primitive directly: older Base.Filesystem.rename also falls back to
+# copying on failure, which cannot provide atomic publication. A failed rename
+# must leave the destination intact and propagate its error instead.
+function _atomic_write(write_contents, path)
+    tmp, io = mktemp(dirname(path); cleanup=false)
+    try
+        write_contents(io)
+        close(io)
+        err = ccall(:jl_fs_rename, Int32, (Cstring, Cstring), tmp, path)
+        Base.uv_error("rename($(repr(tmp)), $(repr(path)))", err)
+    finally
+        close(io)
+        ispath(tmp) && rm(tmp; force=true)
+    end
+    nothing
+end
+
+_atomic_serialize(path, payload) = _atomic_write(path) do io
+    serialize(io, payload)
+end
+
 # --- Run manifest / summary ----------------------------------------------------
 #
 # Write-once JSON at the checkpoint_dir root, never rewritten:
@@ -27,13 +51,8 @@
 # `schema_version` as `1.0` and break a consumer parsing it as an integer.
 _write_json(path, pairs) = begin
     mkpath(dirname(path))
-    tmp, io = mktemp(dirname(path); cleanup=false)
-    try
+    _atomic_write(path) do io
         JSON.json(io, Dict(pairs); allownan=true, nan="null", inf="null", ninf="null")
-        close(io)
-        mv(tmp, path; force=true)
-    catch
-        close(io); rm(tmp; force=true); rethrow()
     end
     nothing
 end

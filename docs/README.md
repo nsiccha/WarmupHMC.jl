@@ -29,7 +29,11 @@ Git revisions and develops only WarmupHMC from `..`. Update it with the
 canonical `pin-deps.sh` tool, naming `docs` and explicit revisions for maintained
 forks. Keep the matching `[sources]` declarations in `docs/Project.toml`.
 The install script instantiates that lockfile and checks npm engines and peers
-through `DocumenterVitepress.npm_cmd()`, using its bundled Node runtime.
+through `DocumenterVitepress.npm_cmd()`, using its bundled Node runtime. Julia
+1.13 selects `docs/Manifest-v1.13.toml`; the unversioned lock retains the Julia
+1.10 baseline. Generate each lock with its Julia version when changing pins.
+The installer also checks the package source metadata used by Documenter's
+source links, which loading packages alone does not validate.
 
 The Gaussian fit runs outside the documentation build. `bench/docs/run.jl` executes
 the exact displayed program in `bench/docs/gaussian.jl` and writes a small JSON

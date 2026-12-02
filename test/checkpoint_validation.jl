@@ -51,3 +51,55 @@
         @test read(manifest, String) == "previous manifest"
     end
 end
+
+@testitem "adaptive overwrite preserves checkpoints when initialization fails" begin
+    using Random, LogDensityProblems
+
+    struct FailingCheckpointTarget end
+    LogDensityProblems.dimension(::FailingCheckpointTarget) = 1
+    LogDensityProblems.capabilities(::Type{FailingCheckpointTarget}) =
+        LogDensityProblems.LogDensityOrder{1}()
+    LogDensityProblems.logdensity_and_gradient(::FailingCheckpointTarget, x) =
+        error("controlled initialization failure")
+
+    invalid = (
+        (; max_divergent_fraction=2.0),
+        (; divergence_tolerance=-1.0),
+        (; max_log_density_rise=0.0),
+        (; linear_restart_source=:invalid),
+        (; linear_trajectory_weighting=:invalid),
+        (; nonlinear_evidence=:invalid),
+        (; init=(; position=[0.0, 0.0], squared_scale=ones(2))),
+    )
+    for settings in invalid
+        mktempdir() do dir
+            paths = [joinpath(dir, name) for name in ("cp_init.jls", "cp_latest.jls")]
+            foreach(path -> write(path, "previous checkpoint"), paths)
+            @test_throws ArgumentError adaptive_warmup_mcmc(
+                Xoshiro(1), FailingCheckpointTarget(); checkpoint_dir=dir,
+                overwrite=true, settings...)
+            @test all(isfile, paths)
+            if all(isfile, paths)
+                @test all(path -> read(path, String) == "previous checkpoint", paths)
+            end
+        end
+    end
+
+    # A fully configured call can still fail while evaluating its initial
+    # position. It must not destroy the previous run either; no transition runs.
+    mktempdir() do dir
+        path = joinpath(dir, "cp_latest.jls")
+        write(path, "previous checkpoint")
+        @test_throws "controlled initialization failure" adaptive_warmup_mcmc(
+            Xoshiro(1), FailingCheckpointTarget(); checkpoint_dir=dir,
+            overwrite=true, init=(; position=[0.0], squared_scale=ones(1)))
+        @test isfile(path)
+        if isfile(path)
+            @test read(path, String) == "previous checkpoint"
+        end
+        # Without overwrite, the same occupied directory is refused before
+        # reaching that deliberately failing initializer.
+        @test_throws "already contains" adaptive_warmup_mcmc(
+            Xoshiro(1), FailingCheckpointTarget(); checkpoint_dir=dir)
+    end
+end

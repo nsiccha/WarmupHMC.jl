@@ -2378,14 +2378,15 @@ either one is a way to lose a long run. So a non-empty directory REQUIRES
 found. An empty or absent directory needs no flag.
 
 Returns the deserialized `cp_latest.jls` payload to resume from, or `nothing` to
-start fresh.
+start fresh. `discard=false` performs the same guard without deleting an
+overwritten run; the caller must discard it after replacement initialization.
 """
-resolve_checkpoint_dir(::Nothing, resume::Bool, overwrite::Bool) = begin
+resolve_checkpoint_dir(::Nothing, resume::Bool, overwrite::Bool; discard=true) = begin
     (resume || overwrite) && throw(ArgumentError(
         "`resume`/`overwrite` are meaningless without `checkpoint_dir`."))
     nothing
 end
-resolve_checkpoint_dir(dir, resume::Bool, overwrite::Bool) = begin
+resolve_checkpoint_dir(dir, resume::Bool, overwrite::Bool; discard=true) = begin
     resume && overwrite && throw(ArgumentError(
         "`resume=true` and `overwrite=true` are mutually exclusive."))
     existing = _checkpoint_files(dir)
@@ -2394,7 +2395,10 @@ resolve_checkpoint_dir(dir, resume::Bool, overwrite::Bool) = begin
             "`resume=true` but no checkpoints were found in $(repr(dir))."))
         return nothing
     end
-    overwrite && (foreach(f -> rm(joinpath(dir, f)), existing); return nothing)
+    if overwrite
+        discard && foreach(f -> rm(joinpath(dir, f)), existing)
+        return nothing
+    end
     resume || throw(ArgumentError("""
     $(repr(dir)) already contains $(length(existing)) checkpoint(s): $(join(existing, ", ")).
 
@@ -3522,7 +3526,9 @@ _adaptive_warmup_mcmc(
     control = _adaptive_checkpoint_control(stop_requested, checkpoint_interval, checkpoint_dir)
     resume || _check_fresh_centering(lpdf, centering_schedule, centering_persistence, centering_max_updates,
                                      centering_terminal_buffer, something(nonlinear_adapt, true), nonlinear_evidence, centering_initial_ensemble)
-    resumed = resolve_checkpoint_dir(checkpoint_dir, resume, overwrite)
+    # Refuse ambiguous directories before initialization, but keep the old
+    # checkpoints until the replacement state has initialized successfully.
+    resumed = resolve_checkpoint_dir(checkpoint_dir, resume, overwrite; discard=false)
     with_progress(progress, n_draws+stepsize_adaptation_limit; description) do progress
         # On resume, do NOT re-fire the init callback or rewrite CP-0: the
         # original run already did both at that boundary.
@@ -3565,6 +3571,7 @@ _adaptive_warmup_mcmc(
             )
         end
         try
+            fresh && overwrite && resolve_checkpoint_dir(checkpoint_dir, false, true)
             fresh && _write_checkpoint(checkpoint_dir, state, :init)
             stop = fresh && _stop_requested(callback, state, :init)
             _checkpoint_saved!(control)

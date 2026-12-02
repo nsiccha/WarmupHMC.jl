@@ -56,6 +56,10 @@ The Enzyme items in `callable_accessors.jl` and `markov_chains.jl` fail with
 `EnzymeRuntimeActivityError` under registered Enzyme 0.13 on Julia 1.10, on CI
 as well (EnzymeAD/Enzyme.jl#4045).
 
+The maintained dashboard and benchmark driver compare WarmupHMC and DynamicHMC.
+AdvancedHMC execution and dependencies are retired under the inference-package
+policy; historical comparison JSON and its renderer remain available.
+
 ## The app's test page
 
 Prepare the test environment above and both app environments:

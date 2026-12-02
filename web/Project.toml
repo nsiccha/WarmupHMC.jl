@@ -3,7 +3,6 @@ uuid = "e35b0f4b-5542-4005-80b0-02919d7e754a"
 version = "0.1.0"
 
 [deps]
-AdvancedHMC = "0bf59076-c3b1-5ca4-86bd-e02cd72cde3d"
 BridgeStan = "c88b6f0a-829e-4b0b-94b7-f06ab5908f5a"
 DifferentiationInterface = "a0c0ee7d-e4b9-4e03-894e-1c5f64a51d63"
 Distributions = "31c24e10-a181-5473-b8eb-7969acd0382f"

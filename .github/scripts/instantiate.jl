@@ -31,7 +31,7 @@ function checkout(name, source)
     end
     run(`git -C $path fetch --depth=1 origin $(source["rev"])`)
     run(`git -C $path checkout --detach FETCH_HEAD`)
-    return PackageSpec(path=path)
+    return PackageSpec(path=joinpath(path, get(source, "subdir", "")))
 end
 
 paths = [checkout(name, sources[name]) for name in sort!(collect(keys(sources)))]

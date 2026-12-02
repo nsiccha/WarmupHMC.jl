@@ -34,6 +34,11 @@ resolving. The same setup serves `web/src/test`, `web`, `web/app`, `bench`, `ben
   branch.
 - **ReparametrizableDistributions** 0.3 is not registered. Use the revision
   the package's `[sources]` pins.
+- **PrecompileTools** and **RecipesBase** 1.4 use the published maintained
+  sources in the root project to retain Julia 1.10 support. RecipesBase is the
+  `RecipesBase` subdirectory of `nsiccha/Plots.jl`. The setup develops both with
+  the rest of the closure; registered releases of these versions require Julia
+  1.12. These packages were already indirect runtime dependencies.
 
 The Enzyme items in `callable_accessors.jl` and `markov_chains.jl` fail with
 `EnzymeRuntimeActivityError` under registered Enzyme 0.13 on Julia 1.10, on CI

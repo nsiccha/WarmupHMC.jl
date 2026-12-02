@@ -8,17 +8,6 @@
 # Existing result files retain their original revision provenance; resolving
 # this environment does not regenerate them or establish numerical equivalence.
 
-[deps] although no harness imports them.
-#
-# StanBlocks must be a checkout, not a release: BRM does not precompile against
-# the registered StanBlocks (it fails inside a @deffun in src/sbimpl.jl).
-#
-# `Pkg.develop` rewrites this file and DROPS this comment. Restore it before
-# committing.
-#
-# The docs BUILD needs none of this. It reads the checked-in JSON, like every
-# other page — docs/Project.toml carries no BRM, no StanBlocks, no BridgeStan.
-
 [deps]
 BayesianRegressionModels = "cdd3e328-398d-47a6-a87b-6047aaf4b4bc"
 BridgeStan = "c88b6f0a-829e-4b0b-94b7-f06ab5908f5a"

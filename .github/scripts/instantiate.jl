@@ -31,7 +31,7 @@ function checkout(name, source)
     end
     run(`git -C $path fetch --depth=1 origin $(source["rev"])`)
     run(`git -C $path checkout --detach FETCH_HEAD`)
-    return PackageSpec(path=path)
+    return PackageSpec(path=joinpath(path, get(source, "subdir", "")))
 end
 
 paths = [checkout(name, sources[name]) for name in sort!(collect(keys(sources)))]
@@ -60,6 +60,12 @@ try
     # Develop may preserve an installed older registry release. Refresh the
     # entire manifest, including indirect dependencies, while keeping paths.
     Pkg.update(; mode=Pkg.PKGMODE_MANIFEST)
+    # Developing the root's maintained sources temporarily adds direct deps to
+    # leaf environments. Resolve again with their original dependency lists so
+    # the manifest records the project we actually restore below. The sources
+    # remain reachable through WarmupHMC and retain their developed paths.
+    open(io -> TOML.print(io, project), project_file, "w")
+    Pkg.resolve()
     Pkg.instantiate()
 finally
     write(project_file, original_project)

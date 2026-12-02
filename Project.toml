@@ -21,7 +21,9 @@ Mmap = "a63ad114-7e13-5084-954f-fe012c677804"
 NearestNeighbors = "b8a86587-4115-5ab1-83bc-aa920d37bbce"
 OnlineStatsBase = "925886fa-5bf2-5e8e-b522-a9147a512338"
 Pathfinder = "b1d3bc72-d0e7-4279-b92f-7fa5d6d2d454"
+PrecompileTools = "aea7be01-6a6a-4083-8856-8a6e6704d82a"
 Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
+RecipesBase = "3cdcf5f2-1ef4-517c-9805-6587b60abb01"
 ReparametrizableDistributions = "7d03e222-df96-4b80-bcdc-d089be88b5f2"
 Serialization = "9e88b42a-f829-5b0c-bbe9-9e923198166b"
 Statistics = "10745b16-79ce-11e8-11f9-7d13ad32a3b2"
@@ -50,6 +52,8 @@ MCMCDiagnosticTools = "0.3"
 NearestNeighbors = "0.4"
 OnlineStatsBase = "1.7"
 Pathfinder = "0.9, 0.10.7"
+PrecompileTools = "1.4"
+RecipesBase = "1.4"
 ReparametrizableDistributions = "0.3"
 StatsBase = "0.34"
 TSVD = "0.4"
@@ -84,3 +88,15 @@ rev = "4c8373c619402b01ec15d37209f06798acf68072"
 [sources.Pathfinder]
 url = "https://github.com/nsiccha/Pathfinder.jl"
 rev = "2bca4aa6468290fb0e542da41faccc9f3039c46f"
+
+# Both packages already belong to the runtime dependency closure. Declare their
+# maintained sources explicitly to use current releases while supporting Julia
+# 1.10; the registered 1.4 releases require Julia 1.12.
+[sources.PrecompileTools]
+url = "https://github.com/nsiccha/PrecompileTools.jl"
+rev = "e1198b45970f68eb507df5088696ce49684c7eff"
+
+[sources.RecipesBase]
+url = "https://github.com/nsiccha/Plots.jl"
+rev = "27d626b6ee13fc89bac5a318dba45071931c311f"
+subdir = "RecipesBase"

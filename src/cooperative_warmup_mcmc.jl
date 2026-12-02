@@ -1456,7 +1456,6 @@ cooperative_warmup_mcmc(rng::Random.AbstractRNG, lpdf;
         throw(ArgumentError("features, n_wave1 and target_ids apply to a vector of targets"))
     _refuse_unsafe_concurrent_gradients(:cooperative_warmup_mcmc, family ? lpdf.targets : (lpdf,),
         _concurrent_chains(n_chains, n_cores))
-    guard_run_dir!(checkpoint_dir, resume, overwrite, :cooperative)
     max_reflections >= 0 || throw(ArgumentError("max_reflections must be nonnegative"))
     recording_target > 0 || throw(ArgumentError("recording_target must be positive"))
     n_evaluations > 0 || throw(ArgumentError("n_evaluations must be positive"))
@@ -1483,6 +1482,9 @@ cooperative_warmup_mcmc(rng::Random.AbstractRNG, lpdf;
         target_acceptance_rate, algorithm=DynamicHMC.NUTS(; max_depth=max_tree_depth),
         restart_threshold, max_reflections, max_clusters, bandwidth, kappa_prior_weight, kappa_decay,
         recording_target, monitor_ess, nonlinear_settings, initializer_kw=(; kwargs..., pathfinder_kw...))
+    # `overwrite=true` deletes the old run. Reject invalid configuration before
+    # that side effect, including errors from constructing the NUTS algorithm.
+    guard_run_dir!(checkpoint_dir, resume, overwrite, :cooperative)
     with_progress(progress; description) do progress
         _initial_run_labels!(progress, cfg)
         run = if resume

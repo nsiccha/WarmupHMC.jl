@@ -36,16 +36,16 @@ SparseConnectivityTracer = "9f842d2f-2579-4b1d-911e-f412cf18a3f5"
 path = ".."
 
 [compat]
-DocumenterVitepress = "0.3.12"
-NodeJS = "2.0.1"
+DocumenterVitepress = "0.3.14"
+NodeJS = "2.0.2"
 
 [sources.DocumenterVitepress]
 url = "https://github.com/nsiccha/DocumenterVitepress.jl"
-rev = "101933ed012a1d5cef278d3e3741e78d19e156b6"
+rev = "35f9df9da53662dfc20d7ee2f7dcc0d243e60073"
 
 [sources.NodeJS]
 url = "https://github.com/nsiccha/NodeJS.jl"
-rev = "4a4e114422587ae10bd301c019ed59cdb446397c"
+rev = "0d6d10698fac72c61f7094bfbe4b65f67330d84c"
 
 [sources.DocStringExtensions]
 url = "https://github.com/JuliaDocs/DocStringExtensions.jl"

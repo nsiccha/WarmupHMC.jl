@@ -1,7 +1,6 @@
 # Sampling
 
-Choose an initial state, run independent chains, and interpret the returned
-positions without confusing them with warm-up state.
+Initialize independent chains and interpret retained draws.
 
 ## Target
 
@@ -71,6 +70,8 @@ side of zero, the fit takes the smaller of that estimate and
 distribution with the same tail slope.
 This prevents a nearly constant slope from producing a very large leapfrog
 step just because the gradient has little variation.
+
+For fixed-metric calibration, see [step-size-only warm-up](../reference/sampling.md#calibrate-step-size-with-a-fixed-metric).
 
 ## Independent chains
 

@@ -5,6 +5,18 @@ Notable changes to WarmupHMC.jl. The public compatibility boundary is in
 Released entries describe the version that shipped; historical paths below
 refer to that version's tree.
 
+## 0.3.33
+
+- Adaptive and completion warm-up accept `adaptation=:stepsize`: calibrate
+  step size while keeping the initial linear metric and nonlinear controls
+  fixed, including through bounded health-gate restarts and step-size halving.
+  Completion keeps its quorum and all three admission checks. Checkpoints
+  persist the policy; resume inherits it and rejects a conflicting policy.
+- `init=(; position=q, scale=L)` supplies a structured covariance factor to
+  adaptive or completion warm-up without running Pathfinder or forming `L*L'`.
+  The sampler owns a copy. Existing `squared_scale` initializers and the
+  default `adaptation=:all` behavior remain supported.
+
 ## 0.3.32
 
 - `completion_warmup_mcmc` no longer leaves out a chain for mixing slowly in

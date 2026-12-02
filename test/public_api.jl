@@ -110,6 +110,7 @@ const PUBLIC_RESULT_FIELDS = [
     :ess,
     :scale_options,
     :active_transformation,
+    :adaptation,
     :linear_restart_source,
     :linear_trajectory_weighting,
     :linear_metric_fallback,
@@ -177,7 +178,7 @@ const PUBLIC_ADAPTIVE_KWARGS = [
     :linear_restart_source, :linear_trajectory_weighting, :linear_metric_fallback,
     :max_reflections,
     # nonlinear adaptation
-    :nonlinear_adapt, :nonlinear_evidence, :nonlinear_trajectory_weighting,
+    :adaptation, :nonlinear_adapt, :nonlinear_evidence, :nonlinear_trajectory_weighting,
     :nonlinear_good_leaf_threshold, :scale_centering,
     :centering_schedule, :centering_persistence, :centering_max_updates, :centering_terminal_buffer, :centering_initial_ensemble,
     # starting point, reporting, observation

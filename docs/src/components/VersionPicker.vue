@@ -44,7 +44,10 @@ const waitForScriptsToLoad = () => {
       return;
     }
     const checkInterval = setInterval(() => {
-      if (window.DOC_VERSIONS && window.DOCUMENTER_CURRENT_VERSION) {
+      if (isLocalBuild()) {
+        clearInterval(checkInterval);
+        resolve(false);
+      } else if (window.DOC_VERSIONS && window.DOCUMENTER_CURRENT_VERSION) {
         clearInterval(checkInterval);
         resolve(true);
       }
@@ -60,12 +63,12 @@ const loadVersions = async () => {
   if (typeof window === 'undefined') return;
 
   try {
+    // The development server can load head scripts after this component mounts.
+    const scriptsLoaded = await waitForScriptsToLoad();
     if (isLocalBuild()) {
       versions.value = [{ text: 'dev', link: site.value.base }];
       currentVersion.value = 'dev';
     } else {
-      const scriptsLoaded = await waitForScriptsToLoad();
-
       if (scriptsLoaded && window.DOC_VERSIONS && window.DOCUMENTER_CURRENT_VERSION) {
         versions.value = window.DOC_VERSIONS.map(v => ({
           text: v,

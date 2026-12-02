@@ -2,7 +2,7 @@
 
 julia_version = "1.10.12"
 manifest_format = "2.0"
-project_hash = "b863fe00cb167b0d6d9d7219b4fd9a624b1f0710"
+project_hash = "b41599908084d8e826013526771e0a1c6ecc59df"
 
 [[deps.ADTypes]]
 deps = ["PrecompileTools"]
@@ -420,11 +420,11 @@ version = "1.20.0"
 
 [[deps.DocumenterVitepress]]
 deps = ["ANSIColoredPrinters", "Base64", "DocInventories", "DocStringExtensions", "Documenter", "IOCapture", "JSON", "Markdown", "NodeJS", "REPL", "TOML"]
-git-tree-sha1 = "af5f175be0058adb8aec8e138d001018719fe55f"
-repo-rev = "101933ed012a1d5cef278d3e3741e78d19e156b6"
+git-tree-sha1 = "c4ae369bd227e0fed0e9febbb7b13cd27c53ba66"
+repo-rev = "35f9df9da53662dfc20d7ee2f7dcc0d243e60073"
 repo-url = "https://github.com/nsiccha/DocumenterVitepress.jl.git"
 uuid = "4710194d-e776-4893-9690-8d956a29c365"
-version = "0.3.12"
+version = "0.3.14"
 
     [deps.DocumenterVitepress.extensions]
     DocumenterVitepressDocumenterCitationsExt = "DocumenterCitations"
@@ -899,11 +899,11 @@ version = "1.2.0"
 
 [[deps.NodeJS]]
 deps = ["Pkg"]
-git-tree-sha1 = "6e20b60afc6cd933e14ce369060a9afbb705f00f"
-repo-rev = "4a4e114422587ae10bd301c019ed59cdb446397c"
+git-tree-sha1 = "5e27a63f4dc24e5aa3ab93885c8b134f1931dfaf"
+repo-rev = "0d6d10698fac72c61f7094bfbe4b65f67330d84c"
 repo-url = "https://github.com/nsiccha/NodeJS.jl.git"
 uuid = "2bd173c7-0d6d-553b-b6af-13a54713934c"
-version = "2.0.1"
+version = "2.0.2"
 
 [[deps.OhMyThreads]]
 deps = ["BangBang", "ChunkSplitters", "ScopedValues", "StableTasks", "TaskLocalValues"]

@@ -11,6 +11,7 @@
 #     -- --name=halo                  # substring, case-insensitive
 #     -- --file=golden_awm.jl         # substring of the repo-relative path
 #     -- --htmxo-test='web/src/test/golden_awm.jl::the golden adaptive_warmup_mcmc harness'
+# Repeat --htmxo-test to select a batch; other selectors still AND with it.
 #
 # An unknown selector, an unknown `--tag`/`--htmxo-test` value, or a selection
 # that matches zero items is an ERROR, not a silent green run — a mistyped
@@ -55,7 +56,7 @@ function parse_test_args(args)
     tags = Symbol[]
     skip_tags = Symbol[]
     files = String[]
-    exact = nothing
+    exact = String[]
     list = false
 
     i = 1
@@ -89,20 +90,20 @@ function parse_test_args(args)
             value, i = option_value(args, i, arg)
             push!(files, replace(value, '\\' => '/'))
         elseif startswith(arg, "--htmxo-test=")
-            isnothing(exact) || error("--htmxo-test may only be specified once")
-            exact = split(arg, "="; limit=2)[2]
+            push!(exact, split(arg, "="; limit=2)[2])
         elseif arg == "--htmxo-test"
-            isnothing(exact) || error("--htmxo-test may only be specified once")
-            exact, i = option_value(args, i, arg)
+            value, i = option_value(args, i, arg)
+            push!(exact, value)
         else
             error("Unknown test selector: $arg")
         end
         i += 1
     end
 
-    exact_parts = isnothing(exact) ? nothing : split(replace(exact, '\\' => '/'), "::"; limit=2)
-    isnothing(exact_parts) || length(exact_parts) == 2 || error("--htmxo-test must be file::name")
-    return (; names, tags, skip_tags, files, exact_parts, list)
+    exact_keys = Set(replace(key, '\\' => '/') for key in exact)
+    all(key -> length(split(key, "::"; limit=2)) == 2, exact_keys) ||
+        error("--htmxo-test must be file::name")
+    return (; names, tags, skip_tags, files, exact_keys, list)
 end
 
 const TEST_SELECTION = parse_test_args(ARGS)
@@ -124,8 +125,7 @@ function selected(ti)
               all(tag -> tag in ti.tags, selection.tags) &&
               !any(tag -> tag in ti.tags, selection.skip_tags) &&
               all(file -> occursin(lowercase(file), lowercase(path)), selection.files) &&
-              (isnothing(selection.exact_parts) ||
-               (path == selection.exact_parts[1] && ti.name == selection.exact_parts[2]))
+              (isempty(selection.exact_keys) || key in selection.exact_keys)
 
     matches && push!(SELECTED_KEYS, key)
     if selection.list && matches
@@ -151,12 +151,11 @@ function require_known(label, requested, available)
 end
 
 require_known("tag", Set(TEST_SELECTION.tags), AVAILABLE_TAGS)
-isnothing(TEST_SELECTION.exact_parts) ||
-    require_known("test", Set([join(TEST_SELECTION.exact_parts, "::")]), AVAILABLE_KEYS)
+require_known("test", TEST_SELECTION.exact_keys, AVAILABLE_KEYS)
 
 if isempty(SELECTED_KEYS) &&
    !(isempty(TEST_SELECTION.names) && isempty(TEST_SELECTION.tags) &&
      isempty(TEST_SELECTION.skip_tags) && isempty(TEST_SELECTION.files) &&
-     isnothing(TEST_SELECTION.exact_parts))
+     isempty(TEST_SELECTION.exact_keys))
     error("The requested selection matched zero tests.")
 end

@@ -53,6 +53,9 @@ try
     delete!(project, "sources")
     open(io -> TOML.print(io, project), project_file, "w")
     Pkg.develop(paths)
+    # Develop may preserve an installed older registry release. Refresh the
+    # entire manifest, including indirect dependencies, while keeping paths.
+    Pkg.update(; mode=Pkg.PKGMODE_MANIFEST)
     Pkg.instantiate()
 finally
     write(project_file, original_project)

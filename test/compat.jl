@@ -1,10 +1,5 @@
-@testitem "Compat" setup=[WarmupHMCSharedFixtures] begin
-    using Test, WarmupHMC
-    using Random, LinearAlgebra, Statistics
-    using LogDensityProblems
-    using Pkg, TOML
-    using Distributions
-    using DifferentiationInterface, Enzyme
+@testitem "Compat" begin
+    using Test, Pkg, TOML
 
 # `Project.toml`'s [compat] table, checked against the [deps] table and against
 # what the dependencies themselves require.

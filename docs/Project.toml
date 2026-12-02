@@ -7,6 +7,7 @@ HTMX = "27f3e1ef-6ef8-44dc-9e9a-2fb23ed44e83"
 HTMXObjects = "b12ef442-5798-4353-80f3-9562b03a0cb6"
 JSON = "682c06a0-de6a-54ab-a142-c8b1cf79cde6"
 LogDensityProblems = "6fdf6af0-433a-55f7-b3ed-c6c6e0b8df7c"
+NodeJS = "2bd173c7-0d6d-553b-b6af-13a54713934c"
 Markdown = "d6f4376e-aef5-505a-96c1-9c027394607a"
 Printf = "de0858da-6303-5e67-8744-51eddeeeb8d7"
 Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
@@ -18,6 +19,73 @@ SHA = "ea8e919c-243c-51af-8825-aaa63cd721ce"
 Dates = "ade2ca70-3891-5945-98fb-dc099432e06a"
 Pkg = "44cfe95a-1eb2-52ea-b672-e2afdf69b78f"
 
-# Local dependencies are developed together by install-docs-deps.sh.
+# Explicit maintained sources used by WarmupHMC; Julia 1.10 consumers pin these.
+DocStringExtensions = "ffbed154-4ef7-542d-bbb7-c09d3a79fcae"
+OptimizationBase = "bca83a33-5cc9-4baa-983d-23429ab6bcbb"
+OptimizationOptimJL = "36348300-93cb-4f02-beb5-3c3902f8871e"
+Pathfinder = "b1d3bc72-d0e7-4279-b92f-7fa5d6d2d454"
+PrecompileTools = "aea7be01-6a6a-4083-8856-8a6e6704d82a"
+RecipesBase = "3cdcf5f2-1ef4-517c-9805-6587b60abb01"
+ReparametrizableDistributions = "7d03e222-df96-4b80-bcdc-d089be88b5f2"
+SciMLBase = "0bca4576-84f4-4d90-8ffe-ffa030f20462"
+SciMLOperators = "c0aeaf25-5076-4817-a8d5-81caf7dfa961"
+SparseConnectivityTracer = "9f842d2f-2579-4b1d-911e-f412cf18a3f5"
+
+# The portable docs lockfile develops only this repository's own package.
 [sources.WarmupHMC]
 path = ".."
+
+[compat]
+DocumenterVitepress = "0.3.12"
+NodeJS = "2.0.1"
+
+[sources.DocumenterVitepress]
+url = "https://github.com/nsiccha/DocumenterVitepress.jl"
+rev = "101933ed012a1d5cef278d3e3741e78d19e156b6"
+
+[sources.NodeJS]
+url = "https://github.com/nsiccha/NodeJS.jl"
+rev = "4a4e114422587ae10bd301c019ed59cdb446397c"
+
+[sources.DocStringExtensions]
+url = "https://github.com/JuliaDocs/DocStringExtensions.jl"
+rev = "7c7eb4eb364c26c3dbca3df57a46272aa5742377"
+
+[sources.OptimizationBase]
+url = "https://github.com/nsiccha/Optimization.jl"
+rev = "13c4f3c5aa70b88e212f9960a7d50a0f474fe2a2"
+subdir = "lib/OptimizationBase"
+
+[sources.OptimizationOptimJL]
+url = "https://github.com/nsiccha/Optimization.jl"
+rev = "13c4f3c5aa70b88e212f9960a7d50a0f474fe2a2"
+subdir = "lib/OptimizationOptimJL"
+
+[sources.Pathfinder]
+url = "https://github.com/nsiccha/Pathfinder.jl"
+rev = "2bca4aa6468290fb0e542da41faccc9f3039c46f"
+
+[sources.PrecompileTools]
+url = "https://github.com/nsiccha/PrecompileTools.jl"
+rev = "e1198b45970f68eb507df5088696ce49684c7eff"
+
+[sources.RecipesBase]
+url = "https://github.com/nsiccha/Plots.jl"
+rev = "27d626b6ee13fc89bac5a318dba45071931c311f"
+subdir = "RecipesBase"
+
+[sources.ReparametrizableDistributions]
+url = "https://github.com/nsiccha/ReparametrizableDistributions.jl"
+rev = "4c8373c619402b01ec15d37209f06798acf68072"
+
+[sources.SciMLBase]
+url = "https://github.com/nsiccha/SciMLBase.jl"
+rev = "2b957c12f4b7b48ab835bc1ce0f28435e146489f"
+
+[sources.SciMLOperators]
+url = "https://github.com/SciML/SciMLOperators.jl"
+rev = "1059c2d049d0270c8ca8283b3375fd01ec0a64c3"
+
+[sources.SparseConnectivityTracer]
+url = "https://github.com/JuliaDiff/SparseConnectivityTracer.jl"
+rev = "5470bb186f9ea73efa2807a9fafd11b866d832f8"

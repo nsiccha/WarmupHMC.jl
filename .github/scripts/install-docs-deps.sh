@@ -1,4 +1,9 @@
 #!/usr/bin/env bash
-# Use the same WarmupHMC source closure as package and research CI.
+# Instantiate the reviewed, portable documentation environment.
 set -euo pipefail
-julia --project=docs .github/scripts/instantiate.jl
+test -f docs/Manifest.toml
+julia --project=docs -e 'using Pkg; Pkg.instantiate()'
+(
+    cd docs
+    julia --project=. -e 'using DocumenterVitepress; run(`$(DocumenterVitepress.npm_cmd()) install --engine-strict --strict-peer-deps`)'
+)

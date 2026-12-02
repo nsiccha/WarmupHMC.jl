@@ -24,11 +24,22 @@ Install dependencies with `.github/scripts/install-docs-deps.sh`, then run
 all exports, lints the page structure, verifies the cached example receipt, and
 generates its figure from the saved summary.
 
-The sampler runs outside the documentation build. `bench/docs/run.jl` executes
+The committed `docs/Manifest.toml` pins external maintained packages to public
+Git revisions and develops only WarmupHMC from `..`. Update it with the
+canonical `pin-deps.sh` tool, naming `docs` and explicit revisions for maintained
+forks. Keep the matching `[sources]` declarations in `docs/Project.toml`.
+The install script instantiates that lockfile and checks npm engines and peers
+through `DocumenterVitepress.npm_cmd()`, using its bundled Node runtime.
+
+The Gaussian fit runs outside the documentation build. `bench/docs/run.jl` executes
 the exact displayed program in `bench/docs/gaussian.jl` and writes a small JSON
 summary and receipt. It never saves draws. The build displays that program with
 its recorded output; subsequent computations and plots execute during the build.
 CI must not regenerate this cache. See `bench/docs/README.md`.
+
+The changing-target example separately executes twelve fixed-kernel transitions
+during the full build. A rendering-only check must use a bounded fixture instead
+of running `docs/make.jl` when sampler execution is excluded from the task.
 
 Research drivers live under `bench/`. Historical benchmark dumps, the evidence
 catalogue, and dashboard recordings are excluded from the manual.

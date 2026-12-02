@@ -1,0 +1,18 @@
+/* WarmupHMC theme and Vega figure presentation. */
+:root {
+  --vp-c-brand-1: #2a78d6;
+  --vp-c-brand-2: #2369bd;
+  --vp-c-brand-3: #2a78d6;
+  --vp-c-brand-soft: rgba(42, 120, 214, 0.14);
+  --vp-c-text-1: #0b0b0b;
+}
+.dark {
+  --vp-c-brand-1: #72aff4;
+  --vp-c-brand-2: #559bea;
+  --vp-c-brand-3: #2a78d6;
+  --vp-c-text-1: #e8e8e8;
+}
+.vega-figure { margin: 1.5rem 0; max-width: 100%; overflow-x: auto; }
+.vega-figure svg { max-width: 100%; height: auto; }
+.vp-doc td { overflow-wrap: anywhere; }
+.vp-doc .details code { overflow-wrap: anywhere; }

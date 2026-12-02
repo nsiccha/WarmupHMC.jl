@@ -67,6 +67,7 @@ ReparametrizableDistributions = "0.3"
 SciMLBase = "3.59.1"
 SciMLOperators = "1.30.4"
 SparseConnectivityTracer = "1.2.5"
+Statistics = "1"
 StatsBase = "0.34"
 TSVD = "0.4"
 Treebars = "0.1"
@@ -86,7 +87,7 @@ rev = "main"
 
 [sources.ReparametrizableDistributions]
 url = "https://github.com/nsiccha/ReparametrizableDistributions.jl"
-rev = "4c8373c619402b01ec15d37209f06798acf68072"
+rev = "65292283d6d5399971f20be3bb9f3c8fa3446790"
 
 # Our maintained `dogfood` fork includes `save_trace=false` (upstream draft
 # mlcolab/Pathfinder.jl#437): Pathfinder scores each fit as its iterate is

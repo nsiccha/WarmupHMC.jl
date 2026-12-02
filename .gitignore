@@ -41,8 +41,8 @@ _freeze/
 *.jls.gz
 *.csv.gz
 
-# Regenerable research outputs and local documentation environments.
+# Regenerable research outputs and documentation build products.
 /bench/research/results/
-/docs/Manifest.toml
+!/docs/Manifest.toml
 /docs/node_modules/
 /docs/build/

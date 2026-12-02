@@ -36,8 +36,6 @@ Enzyme = "7da242da-08ed-463a-9acd-ee780be4f1d9"
 WarmupHMCEnzymeExt = "Enzyme"
 
 [compat]
-CRC32c = "1.10"
-Dates = "1.10"
 DifferentiationInterface = "0.6.53, 0.7"
 Distributions = "0.25"
 DynamicHMC = "3.6"
@@ -46,18 +44,13 @@ Enzyme = "0.13"
 FillArrays = "1.16"
 InverseFunctions = "0.1"
 JSON = "1"
-LinearAlgebra = "1.10"
 LogDensityProblems = "2.1"
 LogExpFunctions = "0.3, 1.0.2"
 MCMCDiagnosticTools = "0.3"
-Mmap = "1.10"
 NearestNeighbors = "0.4"
 OnlineStatsBase = "1.7"
 Pathfinder = "0.9, 0.10.7"
-Random = "1.10"
 ReparametrizableDistributions = "0.3"
-Serialization = "1.10"
-Statistics = "1.10"
 StatsBase = "0.34"
 TSVD = "0.4"
 Treebars = "0.1"
@@ -65,8 +58,8 @@ Treebars = "0.1"
 # thirteen non-stdlib direct dependencies declare `julia = "1.10"` themselves
 # (DifferentiationInterface, Distributions, DynamicHMC, FillArrays,
 # LogDensityProblems, LogExpFunctions, MCMCDiagnosticTools, Pathfinder, Treebars),
-# so no 1.9 resolution of this project exists. All three committed manifests are
-# 1.10.11, and the CI matrix is lts/1/pre. `test/compat.jl` now checks that this
+# so no 1.9 resolution of this project exists. The CI matrix is lts/1/pre.
+# `test/compat.jl` checks that this
 # bound is never again lower than a dependency's.
 julia = "1.10"
 
@@ -79,9 +72,9 @@ rev = "main"
 
 [sources.ReparametrizableDistributions]
 url = "https://github.com/nsiccha/ReparametrizableDistributions.jl"
-rev = "8f7d382df700d3780ed31d093bc4983d3734a6c6"
+rev = "4c8373c619402b01ec15d37209f06798acf68072"
 
-# Our fork's `save_trace=false` (branch `save-trace-false`, upstream draft
+# Our maintained `dogfood` fork includes `save_trace=false` (upstream draft
 # mlcolab/Pathfinder.jl#437): Pathfinder scores each fit as its iterate is
 # reached and keeps only the selected one, so the start's memory does not grow
 # with `maxiters`. No Pathfinder release carries it yet (0.10.9 does not), and
@@ -90,4 +83,4 @@ rev = "8f7d382df700d3780ed31d093bc4983d3734a6c6"
 # carries the same entry for the test environment; move both together.
 [sources.Pathfinder]
 url = "https://github.com/nsiccha/Pathfinder.jl"
-rev = "b084d1588ddcce03f71e8639cb7aa3480be102d1"
+rev = "2bca4aa6468290fb0e542da41faccc9f3039c46f"

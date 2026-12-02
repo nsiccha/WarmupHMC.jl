@@ -16,6 +16,8 @@ on:
       - '.github/workflows/nonlinear-weighting.yml'
       - 'bench/research/common.jl'
       - 'bench/research/Project.toml'
+      - 'Project.toml'
+      - '.github/scripts/instantiate.jl'
       - 'src/**'
   pull_request:
     paths:
@@ -23,6 +25,8 @@ on:
       - '.github/workflows/nonlinear-weighting.yml'
       - 'bench/research/common.jl'
       - 'bench/research/Project.toml'
+      - 'Project.toml'
+      - '.github/scripts/instantiate.jl'
       - 'src/**'
 
 permissions:
@@ -37,20 +41,13 @@ jobs:
   smoke:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: julia-actions/setup-julia@v2
+      - uses: actions/checkout@v7
+      - uses: julia-actions/setup-julia@v3
         with:
           version: '1'
-      - uses: julia-actions/cache@v2
+      - uses: julia-actions/cache@v3
       - name: Instantiate the benchmark environment
-        # Keep the environment aligned with test.yml's linear-evidence job.
-        # Treebars main supplies the progress API used by the sampler.
-        run: |
-          git clone --branch main https://github.com/nsiccha/Treebars.jl.git
-          julia --project=bench/research -e 'using Pkg; Pkg.develop([
-            PackageSpec(path=pwd()),
-            PackageSpec(path="Treebars.jl"),
-          ]); Pkg.instantiate()'
+        run: julia --project=bench/research .github/scripts/instantiate.jl
       - name: Run the smoke configuration
         # The two ANALYTIC targets only. `radon_mn-radon_partially_pooled_centered`
         # is deliberately excluded: it needs posteriordb plus a BridgeStan model
@@ -79,7 +76,7 @@ jobs:
       - name: Upload the raw rows
         # Retain the fresh rows for inspection and local derivation.
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: nonlinear-weighting-ci-rows
           path: ci-rows/rows.json

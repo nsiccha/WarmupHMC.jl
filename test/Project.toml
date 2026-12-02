@@ -36,7 +36,7 @@ Treebars = "0.1"
 # The test environment's own copy of the package's [sources.Pathfinder] (see the
 # root Project.toml): a developed package's [sources] does not reach the
 # environment that develops it, and the tests check that the fork is loaded
-# (test/README.md). Move both entries, and the CI checkout, together.
+# (test/README.md). Move both entries together; CI reads the root entry.
 [sources.Pathfinder]
 url = "https://github.com/nsiccha/Pathfinder.jl"
-rev = "b084d1588ddcce03f71e8639cb7aa3480be102d1"
+rev = "2bca4aa6468290fb0e542da41faccc9f3039c46f"

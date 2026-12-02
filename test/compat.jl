@@ -14,7 +14,7 @@
 # Two defects were found by reading the file by hand, which is not a process:
 #
 # 1. `Treebars` — a hard runtime dependency, and the one blocking registration —
-#    had NO compat entry at all. Four stdlibs had none either. A missing entry is
+#    had NO compat entry at all. A missing non-stdlib entry is
 #    invisible: `Pkg` resolves fine without it, the suite stays green, and
 #    General's AutoMerge is the first thing that ever says so.
 #
@@ -48,7 +48,7 @@ end
 
 const PROJECT = TOML.parsefile(joinpath(@__DIR__, "..", "Project.toml"))
 
-@testset "every dependency has a [compat] entry" begin
+@testset "every non-stdlib dependency has a [compat] entry" begin
     deps = sort(collect(keys(PROJECT["deps"])))
     compat = keys(get(PROJECT, "compat", Dict{String,Any}()))
 
@@ -56,7 +56,9 @@ const PROJECT = TOML.parsefile(joinpath(@__DIR__, "..", "Project.toml"))
     # passes vacuously and this becomes a test that cannot fail.
     @test !isempty(deps)
 
+    stdlibs = Pkg.Types.stdlibs()
     for d in deps
+        haskey(stdlibs, Base.UUID(PROJECT["deps"][d])) && continue
         @test d in compat
     end
     @test "julia" in compat

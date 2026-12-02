@@ -1,6 +1,6 @@
 # Shared setup for package, web-test, docs and research CI environments.
-# Julia 1.10 ignores [sources], and newer Julia only reads the active project's
-# sources. Develop WarmupHMC and its maintained sources together on all versions.
+# Julia 1.10 ignores [sources]. Develop WarmupHMC and its maintained sources
+# together on every supported version.
 using Pkg, TOML
 
 const root = normpath(joinpath(@__DIR__, "../.."))

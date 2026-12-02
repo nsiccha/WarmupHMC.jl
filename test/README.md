@@ -6,11 +6,10 @@ The suite runs from the `test/` environment:
 julia --project=test -e 'include("test/runtests.jl")'
 ```
 
-`test/Project.toml` declares every package a test file imports. Four of them
-must come from a particular source. Julia 1.10 ignores `[sources]`, and on
-every version a developed package's own `[sources]` does not reach the
-environment that develops it. So develop them into the test environment before
-the first run, as `.github/workflows/test.yml` does:
+`test/Project.toml` declares every package a test file imports. Maintained
+dependencies must come from their prescribed sources. Julia 1.10 ignores
+`[sources]`; the shared setup provisions the closure on every supported version.
+Run it before the first test run, as `.github/workflows/test.yml` does:
 
 ```sh
 julia --project=test .github/scripts/instantiate.jl
@@ -18,7 +17,7 @@ julia --project=test .github/scripts/instantiate.jl
 
 This setup reads the root project's source revisions, checks out dependencies
 outside the repository's test scan, and restores the tracked project after
-resolving. The same setup serves `web/src/test`, `bench`, `bench/research` and
+resolving. The same setup serves `web/src/test`, `web`, `web/app`, `bench`, `bench/research` and
 `docs` by changing `--project`.
 
 - **Pathfinder** must be the fork that the package's `Project.toml` pins in
@@ -39,3 +38,22 @@ resolving. The same setup serves `web/src/test`, `bench`, `bench/research` and
 The Enzyme items in `callable_accessors.jl` and `markov_chains.jl` fail with
 `EnzymeRuntimeActivityError` under registered Enzyme 0.13 on Julia 1.10, on CI
 as well (EnzymeAD/Enzyme.jl#4045).
+
+## The app's test page
+
+Prepare the test environment above and both app environments:
+
+```sh
+julia --project=web .github/scripts/instantiate.jl
+julia --project=web/app .github/scripts/instantiate.jl
+```
+
+The page discovers the package's TestItems and runs selections in separate Julia
+processes. Its exact keys use repository-relative paths, for example
+`test/compat.jl::Compat`; repeated keys select a batch. Both the package runner
+and the standalone `web/src/test` runner accept repeated `--htmxo-test=<key>`
+arguments and reject unknown selections.
+
+On a recognized `Pkg.test` sandbox setup failure, HTMXObjects retries the same
+selection with `--project=test`. Keep that test environment instantiated even
+when running the app from `web/app`; the app itself does not import test bodies.

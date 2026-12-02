@@ -11,4 +11,22 @@ using TestItemRunner
 # Optimization never synthesizes a gradient of its own, so no second AD package
 # is reachable from the tested paths.
 
-@run_package_tests()
+# TestRoutes sends one exact key per selected item. Keep ordinary Pkg.test()
+# unchanged, while ensuring a web selection cannot silently run the full suite.
+const TEST_ROOT = dirname(@__DIR__)
+const TEST_PREFIX = "--htmxo-test="
+const REQUESTED_TESTS = Set(arg[length(TEST_PREFIX)+1:end]
+    for arg in ARGS if startswith(arg, TEST_PREFIX))
+const AVAILABLE_TESTS = Set{String}()
+
+function selected(item)
+    path = replace(relpath(item.filename, TEST_ROOT), '\\' => '/')
+    key = path * "::" * item.name
+    push!(AVAILABLE_TESTS, key)
+    isempty(REQUESTED_TESTS) || key in REQUESTED_TESTS
+end
+
+@run_package_tests filter=selected
+
+unknown = setdiff(REQUESTED_TESTS, AVAILABLE_TESTS)
+isempty(unknown) || error("Unknown test selection: " * join(sort!(collect(unknown)), ", "))

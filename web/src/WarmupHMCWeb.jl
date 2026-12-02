@@ -13,11 +13,6 @@ using BridgeStan, StanLogDensityProblems, JSON
 using DifferentiationInterface
 using Random
 using LinearAlgebra
-using TestModules
-
-if @isdefined(IS_TESTING)
-    include("test/runtests.jl")
-end
 
 include("posteriordb_reparametrizations.jl")
 include(joinpath(@__DIR__, "..", "..", "bench", "research", "evidence_semantics.jl"))
@@ -680,7 +675,7 @@ const APPDATA = WhmcAppData()
 
     @include structure = HTMXObjects.StructureRoutes(; root=AppContext)
 
-    @include tests = TestRoutes(; __req__, test_module=@__MODULE__)
+    @include tests = TestRoutes(; project=pkgdir(WarmupHMC))
 
     # GET `/record_gallery` — drives `RECORDING_STATE.record` to dump
     # every route in `WhmcAppData.recording_paths` into

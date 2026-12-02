@@ -1,6 +1,6 @@
 # Shared setup for package, web-test, docs and research CI environments.
-# Julia 1.10 ignores [sources], and newer Julia only reads the active project's
-# sources. Develop WarmupHMC and its maintained sources together on all versions.
+# Julia 1.10 ignores [sources]. Develop WarmupHMC and its maintained sources
+# together on every supported version.
 using Pkg, TOML
 
 const root = normpath(joinpath(@__DIR__, "../.."))
@@ -36,12 +36,16 @@ end
 
 paths = [checkout(name, sources[name]) for name in sort!(collect(keys(sources)))]
 realpath(dirname(project_file)) == realpath(root) || push!(paths, PackageSpec(path=root))
+if haskey(get(project, "deps", Dict()), "WarmupHMCWeb")
+    push!(paths, PackageSpec(path=joinpath(root, "web")))
+end
 
-# AlgebraOfVega's maintained line requires this closure even though the docs
-# only import AlgebraOfVega itself. Keep all paths in the same resolve.
-if haskey(get(project, "deps", Dict()), "AlgebraOfVega")
+# The docs and web app need the maintained HTMXObjects closure. Keep all paths
+# in the same resolve, adding AlgebraOfVega only for environments that use it.
+if any(name -> haskey(get(project, "deps", Dict()), name), ("AlgebraOfVega", "HTMXObjects"))
     for (name, branch) in (("DynamicObjects", "pre-inference"), ("HTMX", "dev"),
                            ("HTMXObjects", "devibe"), ("AlgebraOfVega", "dev"))
+        name == "AlgebraOfVega" && !haskey(get(project, "deps", Dict()), name) && continue
         push!(paths, checkout(name, Dict("url" => "https://github.com/nsiccha/$name.jl.git",
                                         "rev" => branch)))
     end

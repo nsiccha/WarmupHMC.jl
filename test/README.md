@@ -39,6 +39,10 @@ resolving. The same setup serves `web/src/test`, `web`, `web/app`, `bench`, `ben
   `RecipesBase` subdirectory of `nsiccha/Plots.jl`. The setup develops both with
   the rest of the closure; registered releases of these versions require Julia
   1.12. These packages were already indirect runtime dependencies.
+- **LMDB** uses the published maintained revision declared by the five Enzyme
+  test and research environments. Its CEnum 1 compatibility permits current
+  CompilerCaching 0.6.1 and CEnum 1 together on Julia 1.10. CompilerCaching's
+  cache API itself is enabled only on Julia 1.11 and later.
 
 The Enzyme items in `callable_accessors.jl` and `markov_chains.jl` fail with
 `EnzymeRuntimeActivityError` under registered Enzyme 0.13 on Julia 1.10, on CI

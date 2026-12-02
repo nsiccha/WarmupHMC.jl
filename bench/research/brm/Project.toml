@@ -19,6 +19,7 @@ Distributions = "31c24e10-a181-5473-b8eb-7969acd0382f"
 Downloads = "f43a241f-c20a-4ad4-852c-f6b1247861c6"
 Enzyme = "7da242da-08ed-463a-9acd-ee780be4f1d9"
 JSON = "682c06a0-de6a-54ab-a142-c8b1cf79cde6"
+LMDB = "11f193de-5e89-5f17-923a-7d207d56daf9"
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
 LogDensityProblems = "6fdf6af0-433a-55f7-b3ed-c6c6e0b8df7c"
 MCMCDiagnosticTools = "be115224-59cd-429b-ad48-344e309966f0"
@@ -44,3 +45,7 @@ rev = "0b3c9b43c977add3e7de779fd3ca230f61432938"
 [sources.PowerScaling]
 url = "https://github.com/nsiccha/PowerScaling.jl"
 rev = "41eab3c9681763f51d7aea0958ae6b218763a88f"
+
+[sources.LMDB]
+url = "https://github.com/nsiccha/LMDB.jl"
+rev = "029c338dab880bae326a35415a87c76984a2ed28"

@@ -5,6 +5,7 @@ DifferentiationInterface = "a0c0ee7d-e4b9-4e03-894e-1c5f64a51d63"
 Enzyme = "7da242da-08ed-463a-9acd-ee780be4f1d9"
 ForwardDiff = "f6369f11-7733-5829-9624-2563aa707210"
 JSON = "682c06a0-de6a-54ab-a142-c8b1cf79cde6"
+LMDB = "11f193de-5e89-5f17-923a-7d207d56daf9"
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
 LogDensityProblems = "6fdf6af0-433a-55f7-b3ed-c6c6e0b8df7c"
 MCMCDiagnosticTools = "be115224-59cd-429b-ad48-344e309966f0"
@@ -19,3 +20,7 @@ WarmupHMC = "60658175-6863-4866-a322-ab51a11c0cfe"
 
 [sources.WarmupHMC]
 path = "../.."
+
+[sources.LMDB]
+url = "https://github.com/nsiccha/LMDB.jl"
+rev = "029c338dab880bae326a35415a87c76984a2ed28"

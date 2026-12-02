@@ -7,7 +7,7 @@ on:
       - main
       - dev
   pull_request:
-    types: [opened, edited]
+    types: [opened, synchronize, reopened]
 
 permissions:
   actions: write        # let julia-actions/cache evict its own caches
@@ -26,7 +26,7 @@ jobs:
       # at once is the point.
       fail-fast: false
       matrix:
-        julia-version: ['lts', '1', 'pre']
+        julia-version: ['1.10', '1', 'pre']
         julia-arch: [x64]
         os: [ubuntu-latest, windows-latest, macOS-latest]
         # IF A WINDOWS OR macOS ROW GOES RED ON `n_adapted == length(rows)` IN
@@ -43,46 +43,14 @@ jobs:
         # stayed green throughout — the adapting seeds carried them. Relaxing
         # this back to `>= 3` restores exactly that blind spot.
     steps:
-      - uses: actions/checkout@v4
-      - name: Configure git for private repos
-        run: git config --global url."https://x-access-token:${{ secrets.PAT_TOKEN }}@github.com/".insteadOf "https://github.com/"
-      - uses: julia-actions/setup-julia@v2
+      - uses: actions/checkout@v7
+      - uses: julia-actions/setup-julia@v3
         with:
           version: ${{ matrix.julia-version }}
           arch: ${{ matrix.julia-arch }}
-      - uses: julia-actions/cache@v2
+      - uses: julia-actions/cache@v3
       - name: Instantiate the test environment
-        # `--branch main` is load-bearing, as in the docs install: `main` is
-        # Treebars' integration branch (Treebars decision 09eterf), and it has
-        # both `round2` (extended at load time by `src/progress.jl`) and
-        # `interrupt_requested` (called by every sampler). `dev` diverged and
-        # lacks the latter; `perf/step5-typed-slots` is frozen. A clone of a
-        # stale branch fails before any test runs.
-        #
-        # The explicit `Pkg.develop` is needed on every matrix row, not just as a
-        # pin: `[sources]` is honoured from Julia 1.11 only, so on `lts` (1.10)
-        # Treebars would otherwise resolve as "expected to be registered". A
-        # runner has no `Manifest.toml` either (it is gitignored) and WarmupHMC's
-        # `[sources]` is not consulted for a dev'd *dependency* of another
-        # environment, so this cannot be dropped on the strength of a local run.
-        # RD 0.3 is also not registered: use the exact revision in the root
-        # Project.toml. Keep its checkout outside TestItemRunner's scan root.
-        # Batched (§ the one-resolve rule) so Pkg sees all paths in one resolve.
-        shell: bash
-        run: |
-          git clone --branch main https://github.com/nsiccha/Treebars.jl.git
-          git clone https://github.com/nsiccha/ReparametrizableDistributions.jl.git "$RUNNER_TEMP/ReparametrizableDistributions.jl"
-          git -C "$RUNNER_TEMP/ReparametrizableDistributions.jl" checkout --detach 8f7d382df700d3780ed31d093bc4983d3734a6c6
-          # Our Pathfinder fork's `save_trace=false` (Project.toml [sources]); the
-          # fork's version equals the registered 0.10.9, so only a develop takes it.
-          git clone https://github.com/nsiccha/Pathfinder.jl.git "$RUNNER_TEMP/Pathfinder.jl"
-          git -C "$RUNNER_TEMP/Pathfinder.jl" checkout --detach b084d1588ddcce03f71e8639cb7aa3480be102d1
-          julia --project=web/src/test -e 'using Pkg; Pkg.develop([
-            PackageSpec(path=pwd()),
-            PackageSpec(path="Treebars.jl"),
-            PackageSpec(path=joinpath(ENV["RUNNER_TEMP"], "ReparametrizableDistributions.jl")),
-            PackageSpec(path=joinpath(ENV["RUNNER_TEMP"], "Pathfinder.jl")),
-          ]); Pkg.instantiate()'
+        run: julia --project=web/src/test .github/scripts/instantiate.jl
       - name: Run tests
         # NOT `julia-actions/julia-runtest@v1`: this web/integration suite lives
         # at `web/src/test/runtests.jl`, alongside the package-level suite now
@@ -92,18 +60,8 @@ jobs:
         # below runs those items once. Skipping a tag is a no-op if no item
         # carries it, so this stays correct if the Enzyme items are ever removed.
         run: julia --project=web/src/test -e 'include("web/src/test/runtests.jl")' -- --skip-tag=enzyme
-      # The package-level 1.0 suite uses a modern `test/Project.toml` alongside
-      # the existing web suite. Reuse the dependency checkouts from the preceding
-      # step and develop all three packages into that environment in one
-      # resolve; Julia 1.10 ignores `[sources]`.
       - name: Instantiate the package test environment
-        run: |
-          julia --project=test -e 'using Pkg; Pkg.develop([
-            PackageSpec(path=pwd()),
-            PackageSpec(path="Treebars.jl"),
-            PackageSpec(path=joinpath(ENV["RUNNER_TEMP"], "ReparametrizableDistributions.jl")),
-            PackageSpec(path=joinpath(ENV["RUNNER_TEMP"], "Pathfinder.jl")),
-          ]); Pkg.instantiate(); Pkg.precompile()'
+        run: julia --project=test .github/scripts/instantiate.jl
       - name: Run package tests
         run: julia --project=test -e 'include("test/runtests.jl")'
 
@@ -129,31 +87,13 @@ jobs:
   enzyme:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - name: Configure git for private unregistered dependencies
-        run: git config --global url."https://x-access-token:${{ secrets.PAT_TOKEN }}@github.com/".insteadOf "https://github.com/"
-      - uses: julia-actions/setup-julia@v2
+      - uses: actions/checkout@v7
+      - uses: julia-actions/setup-julia@v3
         with:
           version: '1'
-      - uses: julia-actions/cache@v2
+      - uses: julia-actions/cache@v3
       - name: Instantiate the test environment
-        # Identical to the matrix job's step, and for the same reasons — the two
-        # now share one environment, so keep them in step.
-        shell: bash
-        run: |
-          git clone --branch main https://github.com/nsiccha/Treebars.jl.git
-          git clone https://github.com/nsiccha/ReparametrizableDistributions.jl.git "$RUNNER_TEMP/ReparametrizableDistributions.jl"
-          git -C "$RUNNER_TEMP/ReparametrizableDistributions.jl" checkout --detach 8f7d382df700d3780ed31d093bc4983d3734a6c6
-          # Our Pathfinder fork's `save_trace=false` (Project.toml [sources]); the
-          # fork's version equals the registered 0.10.9, so only a develop takes it.
-          git clone https://github.com/nsiccha/Pathfinder.jl.git "$RUNNER_TEMP/Pathfinder.jl"
-          git -C "$RUNNER_TEMP/Pathfinder.jl" checkout --detach b084d1588ddcce03f71e8639cb7aa3480be102d1
-          julia --project=web/src/test -e 'using Pkg; Pkg.develop([
-            PackageSpec(path=pwd()),
-            PackageSpec(path="Treebars.jl"),
-            PackageSpec(path=joinpath(ENV["RUNNER_TEMP"], "ReparametrizableDistributions.jl")),
-            PackageSpec(path=joinpath(ENV["RUNNER_TEMP"], "Pathfinder.jl")),
-          ]); Pkg.instantiate()'
+        run: julia --project=web/src/test .github/scripts/instantiate.jl
       - name: Run the Enzyme items
         # `--tag=enzyme` errors if it matches nothing, so deleting or retagging
         # the last Enzyme item turns this job red rather than letting it pass
@@ -170,38 +110,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
-      - uses: julia-actions/setup-julia@v2
+      - uses: actions/checkout@v7
+      - uses: julia-actions/setup-julia@v3
         with:
           version: '1'
-      - uses: julia-actions/cache@v2
+      - uses: julia-actions/cache@v3
       - name: Instantiate the benchmark environment
-        # `Treebars` is unregistered, so no resolve can find it and no
-        # `Manifest.toml` is committed anywhere in this repo — hence the clone.
-        # `--branch main` is load-bearing: Treebars' integration branch, with
-        # `round2` and `interrupt_requested`. `dev` diverged; `perf/step5-typed-slots`
-        # is frozen. See the instantiate step above.
-        #
-        # No PAT: `bench/research/Project.toml` no longer declares `HTMX`,
-        # `HTMXObjects` or `DynamicObjects`. They were inherited from the
-        # canonical resolve and imported by no file under `bench/research/`, and
-        # one of them is private — pruning them removed a private-token
-        # dependency from this job rather than leaving a measurement gated on a
-        # secret. SHARED with `.github/workflows/nonlinear-weighting.yml`; keep
-        # the two in step.
-        run: |
-          git clone --branch main https://github.com/nsiccha/Treebars.jl.git
-          julia --project=bench/research -e 'using Pkg; Pkg.develop([
-            PackageSpec(path=pwd()),
-            PackageSpec(path="Treebars.jl"),
-          ]); Pkg.instantiate()'
-          # Julia 1.13 persists the two `develop` paths into the active
-          # Project.toml's `[sources]` table. The Manifest already holds the
-          # resolved paths, so restore the tracked project before the driver
-          # records provenance; otherwise this job makes its own
-          # `.worktree_dirty == false` assertion impossible.
-          git restore --source=HEAD -- bench/research/Project.toml
-          git diff --exit-code -- bench/research/Project.toml
+        run: julia --project=bench/research .github/scripts/instantiate.jl
       - name: Run the linear evidence smoke
         env:
           WHMC_LINEAR_BENCH_SEEDS: '2'
@@ -220,7 +135,7 @@ jobs:
             any(.runs[]; .target == "correlated_gaussian" and .adaptive_reflections > 0) and
             any(.runs[]; .target == "diag_fallback_probe" and .arm != "halo_unit" and .linear_metric_fallbacks > 0)
           ' bench/research/results/linear_restart.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: linear-restart-evidence-smoke
           path: bench/research/results/linear_restart.json

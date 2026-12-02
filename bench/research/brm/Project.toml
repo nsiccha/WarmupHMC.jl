@@ -1,49 +1,12 @@
-# Isolated project for the BRM inventory benchmarks.
+# Environment for the BRM inventory and catalogue benchmark drivers.
+# Resolve without running a benchmark:
+#   julia --project=bench/research/brm .github/scripts/instantiate.jl
 #
-# WHY THIS IS NOT IN bench/research/Project.toml
-#
-# BayesianRegressionModels and StanBlocks are UNREGISTERED. Adding them to the
-# shared benchmark project would make it uninstantiable for anyone without
-# local checkouts of both — and that would break every OTHER benchmark runner
-# in this directory, none of which needs them. The cost of the unregistered
-# dependencies is confined here.
-#
-# Regenerating an artifact needs BRM and StanBlocks developed in at the SHAs
-# recorded in its own `config` (`brm_sha`, `stanblocks_sha`) in
-# results/brm_inventory_*/rows.json. All SIX paths go in one `develop` call,
-# and that is not a stylistic choice:
-#
-#   julia --project=bench/research/brm -e '
-#     using Pkg
-#     Pkg.develop([PackageSpec(path="."),
-#                  PackageSpec(path="/path/to/StanBlocks.jl"),
-#                  PackageSpec(path="/path/to/BayesianRegressionModels.jl"),
-#                  PackageSpec(path="/path/to/MutatingFunctions.jl"),
-#                  PackageSpec(path="/path/to/OutputSignatures.jl"),
-#                  PackageSpec(path="/path/to/Treebars.jl")])
-#     Pkg.instantiate()'
-#
-#   * One call, because resolution requires every dependency to be resolvable
-#     at once. Developing StanBlocks on its own fails with "expected package
-#     BayesianRegressionModels to be registered".
-#   * WarmupHMC included, because `[sources]` below is a Julia 1.11+ feature and
-#     is IGNORED on 1.10 — without the explicit path, Pkg resolves WarmupHMC
-#     from the registry, finds only 0.1.x, and BRM's `WarmupHMC = "0.2"` bound
-#     makes it unsatisfiable. The `[sources]` entry is kept for 1.11+, matching
-#     bench/research/Project.toml.
-#   * MutatingFunctions, OutputSignatures (BRM's) and Treebars (WarmupHMC's)
-#     are unregistered TRANSITIVE dependencies. On 1.10 each fails resolution
-#     with "has no known versions!" unless developed in the same call, which
-#     is also why they appear in [deps] although no harness imports them.
-#
-# StanBlocks must be a checkout, not a release: BRM does not precompile against
-# the registered StanBlocks (it fails inside a @deffun in src/sbimpl.jl).
-#
-# `Pkg.develop` rewrites this file and DROPS this comment. Restore it before
-# committing.
-#
-# The docs BUILD needs none of this. It reads the checked-in JSON, like every
-# other page — docs/Project.toml carries no BRM, no StanBlocks, no BridgeStan.
+# The shared setup supplies WarmupHMC's maintained sources and the published
+# BRM/StanBlocks/PowerScaling sources below in one batch, including on Julia
+# 1.10. Current BRM no longer depends on MutatingFunctions/OutputSignatures.
+# Existing result files retain their original revision provenance; resolving
+# this environment does not regenerate them or establish numerical equivalence.
 
 [deps]
 BayesianRegressionModels = "cdd3e328-398d-47a6-a87b-6047aaf4b4bc"
@@ -59,8 +22,7 @@ JSON = "682c06a0-de6a-54ab-a142-c8b1cf79cde6"
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
 LogDensityProblems = "6fdf6af0-433a-55f7-b3ed-c6c6e0b8df7c"
 MCMCDiagnosticTools = "be115224-59cd-429b-ad48-344e309966f0"
-MutatingFunctions = "8a4c2d94-4b3b-4f9e-be63-a3c0cd816e3a"
-OutputSignatures = "86cfaae4-1704-4c69-ba62-d919d81ae5f8"
+PowerScaling = "ea5902b9-87b7-4ea4-9e46-f9c5bf9e0b31"
 Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
 SHA = "ea8e919c-243c-51af-8825-aaa63cd721ce"
 StanBlocks = "2e771a56-c23a-4e0b-9282-20c2e37157e9"
@@ -70,3 +32,15 @@ WarmupHMC = "60658175-6863-4866-a322-ab51a11c0cfe"
 
 [sources.WarmupHMC]
 path = "../../.."
+
+[sources.BayesianRegressionModels]
+url = "https://github.com/nsiccha/BayesianRegressionModels.jl"
+rev = "83afaee8fa4ba4ae1437589bb6fc2e242f6ef361"
+
+[sources.StanBlocks]
+url = "https://github.com/nsiccha/StanBlocks.jl"
+rev = "0b3c9b43c977add3e7de779fd3ca230f61432938"
+
+[sources.PowerScaling]
+url = "https://github.com/nsiccha/PowerScaling.jl"
+rev = "41eab3c9681763f51d7aea0958ae6b218763a88f"

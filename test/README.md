@@ -12,21 +12,18 @@ every version a developed package's own `[sources]` does not reach the
 environment that develops it. So develop them into the test environment before
 the first run, as `.github/workflows/test.yml` does:
 
-```julia
-using Pkg
-Pkg.activate("test")
-Pkg.develop([
-    PackageSpec(path="."),                                   # WarmupHMC itself
-    PackageSpec(path="path/to/Treebars.jl"),                 # branch main
-    PackageSpec(path="path/to/ReparametrizableDistributions.jl"),
-    PackageSpec(path="path/to/Pathfinder.jl"),
-])
-Pkg.instantiate()
+```sh
+julia --project=test .github/scripts/instantiate.jl
 ```
+
+This setup reads the root project's source revisions, checks out dependencies
+outside the repository's test scan, and restores the tracked project after
+resolving. The same setup serves `web/src/test`, `bench`, `bench/research` and
+`docs` by changing `--project`.
 
 - **Pathfinder** must be the fork that the package's `Project.toml` pins in
   `[sources]`: `nsiccha/Pathfinder.jl` at
-  `b084d1588ddcce03f71e8639cb7aa3480be102d1`. Its `save_trace=false` keeps no
+  `2bca4aa6468290fb0e542da41faccc9f3039c46f` on `dogfood`. Its `save_trace=false` keeps no
   per-iteration history. The fork has the same version number as the
   registered 0.10.9, so `[compat]` cannot tell them apart.
   - `test/Project.toml` carries the same `[sources]` entry, so on Julia 1.11

@@ -482,30 +482,9 @@ const APPDATA = WhmcAppData()
             # " | ",
             h.a(href=__self__/"tests")("Tests"),
         ),
-        h.input(;
-            type="search",
-            id="search",
-            placeholder="Filter posteriors...",
-            _="on input set query to my value.toLowerCase() for row in <tr/> in #posterior-tbody if row.textContent.toLowerCase() contains query remove [@hidden] from row else add [@hidden] to row end end on keydown[key is 'Enter'] halt the event for row in <tr[id^='row-']/> in #posterior-tbody if row matches ':not([hidden])' set target to null for cell in <td[data-status]:not([data-status='success'])/> in row if target is null set target to cell end end if target is not null set @data-batch to '' on target send click to target end end end",
-        ),
-        h.table(class="htmxo-sortable-table striped"; role="grid")(
-            h.thead(
-                h.tr(
-                    h.th("Posterior"; _="on click call sortTable(0, me)", rowspan="2"),
-                    h.th("Compiles";  _="on click call sortTable(1, me)", rowspan="2"),
-                    h.th("WarmupHMC";   colspan="3"),
-                    h.th("DynamicHMC";  colspan="3"),
-                ),
-                h.tr(
-                    h.th("Min ESS"; _="on click call sortTable(2, me)"),
-                    h.th("# Grad";  _="on click call sortTable(3, me)"),
-                    h.th("Time";    _="on click call sortTable(4, me)"),
-                    h.th("Min ESS"; _="on click call sortTable(5, me)"),
-                    h.th("# Grad";  _="on click call sortTable(6, me)"),
-                    h.th("Time";    _="on click call sortTable(7, me)"),
-                ),
-            ),
-            h.tbody(reduce(vcat, [begin
+        sortable_table(
+            ["Posterior", "Compiles", "Min ESS", "# Grad", "Time", "Min ESS", "# Grad", "Time"],
+            reduce(vcat, [begin
                                       p = __appdata__.posterior(name)
                                       detail = __appdata__.static_recording ?
                                           h.td(; colspan="8")(
@@ -515,10 +494,31 @@ const APPDATA = WhmcAppData()
                                   end
                                   for name in sort(__appdata__.posterior_names;
                                                   by=name -> !__appdata__.posterior(name).any_cached)];
-                            init=[])...; id="posterior-tbody")
+                            init=[]);
+            id="posterior-table",
+            header_groups=["WarmupHMC" => 3:5, "DynamicHMC" => 6:8],
+            searchable=true,
+            column_menu=false,
         ),
-        sortable_table_js(),
-        sortable_table_styles(),
+        # Keep the existing Enter-to-run action; shared table search owns which
+        # master/detail pairs are visible and never starts inference itself.
+        _="""
+        on keydown[key is 'Enter' and target.type is 'search']
+            halt the event
+            for row in <tr[id^='row-']/> in #posterior-table
+                if row matches ':not([hidden])'
+                    set nextCell to null
+                    for cell in <td[data-status]:not([data-status='success'])/> in row
+                        if nextCell is null set nextCell to cell end
+                    end
+                    if nextCell is not null
+                        set nextCell's @data-batch to ''
+                        send click to nextCell
+                    end
+                end
+            end
+        end
+        """,
     )
 
     # Card-grid view. Same posteriors as `/`, just laid out as compact

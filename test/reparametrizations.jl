@@ -132,3 +132,77 @@ end
 
 end
 end
+
+@testitem "Centering control types survive adaptation" begin
+    using Test, WarmupHMC, Random
+    const PC = WarmupHMC.PartiallyCentered
+    const SC = WarmupHMC.ScaleCentered
+    const Rep = WarmupHMC.Reparametrization
+    const IR = WarmupHMC.IndexedReparametrization
+
+    rng = Xoshiro(195572)
+    u, location = randn(rng, 400), randn(rng, 400)
+    original = permutedims(hcat(u .+ 0.6 .* location, location))
+    gradient = permutedims(hcat(-u, zeros(400)))
+    location_at(x) = x[2]
+    for c in (1, true, 1//1, 1f0, 1.0, big"1.0")
+        F = typeof(float(c))
+        @test typeof(PC(c).c) === typeof(c) # Producer's scalar API stays generic.
+        rule = Rep(PC(c), PC(c), location_at, 0.0)
+        @test typeof(rule.target.c) === F
+        @test typeof(rule.source.c) === F
+        @test WarmupHMC.inverse(WarmupHMC.inverse(rule)) == rule
+        ir = IR([1 => rule])
+        pair_type = eltype(ir.pairs)
+        x, g = copy(original), copy(gradient)
+        WarmupHMC.optimize!(ir, x, g)
+        selected = last(only(ir.pairs))
+        @test eltype(ir.pairs) === pair_type
+        @test typeof(selected.source.c) === F
+        @test 0 < selected.source.c < 1
+        @test selected.target.c == 1
+        @test selected.source.c ≈ F(2)/F(5) atol=eps(F)*4
+        # Transporting to the selected source must preserve every model value.
+        model_values = [WarmupHMC.reparam(selected, x[1, j], view(x, :, j))[2]
+                        for j in axes(x, 2)]
+        @test model_values ≈ original[1, :] atol=1e-6
+        @test x[2, :] == original[2, :]
+        @test g == gradient
+        grid = WarmupHMC.reparametrization_candidates(rule.source)
+        @test all(p -> typeof(p.c) === F, grid)
+        @test [p.c for p in grid] == collect(range(zero(F), one(F), 11))
+        scale_grid = WarmupHMC.reparametrization_candidates(
+            rule.source; scale_grid=(-1.5, 0.0, 1.5))
+        @test all(p -> typeof(p.midpoint) === F, scale_grid)
+        scale_rule = Rep(PC(c), SC(c), 0.0, 0.0)
+        @test typeof(scale_rule.source.midpoint) === F
+        @test only(WarmupHMC.reparametrization_candidates(scale_rule.source)) ===
+              scale_rule.source
+        # The online writeback uses the same typed grid as pool selection.
+        online_ir = IR([1 => rule])
+        online = WarmupHMC.OnlineReparametrizer(online_ir)
+        for j in axes(original, 2)
+            WarmupHMC.OnlineStatsBase.fit!(online_ir, online,
+                view(original, :, j), view(gradient, :, j))
+        end
+        WarmupHMC.optimize!(online_ir, online)
+        @test last(only(online_ir.pairs)).source.c == selected.source.c
+
+        # A scale-centering grid must also fit the widened rule's source union.
+        scale_ir = WarmupHMC._scale_centering_reparametrizer(
+            IR([1 => Rep(PC(c), PC(c), 0.0, location_at)]))
+        widened_type = eltype(scale_ir.pairs)
+        scale_online = WarmupHMC.OnlineReparametrizer(scale_ir;
+            scale_grids=[(-1.5, 0.0, 1.5)])
+        for j in axes(original, 2)
+            WarmupHMC.OnlineStatsBase.fit!(scale_ir, scale_online,
+                view(original, :, j), view(gradient, :, j))
+        end
+        WarmupHMC.optimize!(scale_ir, scale_online)
+        @test eltype(scale_ir.pairs) === widened_type
+        @test last(only(scale_ir.pairs)).source isa SC{F}
+    end
+    # The existing Float64 grid remains bit-for-bit unchanged.
+    @test [p.c for p in WarmupHMC.reparametrization_candidates(PC(1.0))] ==
+          collect(range(0, 1, 11))
+end

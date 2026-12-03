@@ -30,8 +30,11 @@ indexed = IndexedReparametrization([1 => transform])
 ```
 
 For a hierarchical model, replace the constants with accessors such as a
-function reading the location coordinate or the log-scale coordinate. Use
-floating-point centering values for source endpoints that adapt.
+function reading the location coordinate or the log-scale coordinate.
+`Reparametrization` converts real-valued centering controls to floating point
+and preserves existing floating-point types. Adaptation candidates use the
+source control's type, so integer inputs can adapt without a late writeback
+error. The standalone `PartiallyCentered` constructor keeps its supplied type.
 
 ## Nested hierarchies
 

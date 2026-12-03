@@ -5,6 +5,17 @@ Notable changes to WarmupHMC.jl. The public compatibility boundary is in
 Released entries describe the version that shipped; historical paths below
 refer to that version's tree.
 
+## 0.3.34
+
+- `Reparametrization` converts real-valued centering controls to floating point
+  when constructing a rule, preserving existing floating-point types. Both
+  constant and scale-dependent adaptation grids retain that type, avoiding late
+  writeback errors for integer, rational, Float32 and BigFloat controls. The
+  standalone `PartiallyCentered` constructor remains generic.
+- Adaptive reflection metric fitting preserves the caller's position and
+  gradient halos, so subsequent metric candidates receive the same evidence.
+  The fitted reflections, diagonal scales and loss are unchanged.
+
 ## 0.3.33
 
 - Adaptive and completion warm-up accept `adaptation=:stepsize`: calibrate

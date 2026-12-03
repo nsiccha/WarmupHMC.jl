@@ -370,10 +370,12 @@ arithmetic, `exp`/`log`, not `Float64`-annotated code or anything that mutates.
 swapped.
 
 `PartiallyCentered` and the scalar transform come from
-ReparametrizableDistributions. Use floating-point centerings such as
-`PartiallyCentered(1.0)`: adaptation writes fitted floating-point values back
-into the same pairs vector. By default, each restarting warm-up window scores
-11 candidates over `range(0, 1, 11)` and updates the source centering; the target
+ReparametrizableDistributions. This constructor converts real-valued centering
+controls to floating point, preserving an existing floating-point type, so
+adaptation can write fitted values back into the same pairs vector. The scalar
+`PartiallyCentered` constructor itself keeps its supplied type. By default,
+each restarting warm-up window scores 11 candidates from zero to one in the
+source control's floating-point type and updates the source centering; the target
 remains fixed. See [`CandidateScoringPlan`](@ref) and [`WindowSelectionPlan`](@ref)
 for custom scoring and selection.
 
@@ -383,7 +385,10 @@ struct Reparametrization{T,S,A}
     target::T
     source::S
     args::A
-    Reparametrization(target, source, args...) = new{typeof(target), typeof(source), typeof(args)}(target, source, args)
+    function Reparametrization(target, source, args...)
+        target, source = _adaptable_centering(target), _adaptable_centering(source)
+        new{typeof(target),typeof(source),typeof(args)}(target, source, args)
+    end
     # A rule whose `source` field admits more than its current value's type, as
     # in an `IndexedReparametrization` whose pairs can take a `ScaleCentered`
     # source (`_widen_sources`).
@@ -435,6 +440,11 @@ struct ScaleCentered{T<:Real}
     midpoint::T
 end
 const _AnyCentering = Union{PartiallyCentered,ScaleCentered}
+_adaptable_centering(c) = c
+_adaptable_centering(c::PartiallyCentered{<:Real}) = PartiallyCentered(float(c.c))
+_adaptable_centering(c::ScaleCentered) = ScaleCentered(float(c.midpoint))
+_centering_control(c::PartiallyCentered) = c.c
+_centering_control(c::ScaleCentered) = c.midpoint
 # The centering a pair's map applies where its log-scale is `log_scale`.
 _centering_at(c::PartiallyCentered, log_scale) = c
 _centering_at(c::ScaleCentered, log_scale) =
@@ -1056,9 +1066,10 @@ end
 # `ScaleCentered` source keeps itself (a pair built with one may hold no
 # constant), and a constant source scores the constant grid.
 function reparametrization_candidates(source::_AnyCentering; n=11, scale_grid=())
-    isempty(scale_grid) || return ScaleCentered.(scale_grid)
+    F = typeof(float(_centering_control(source)))
+    isempty(scale_grid) || return ScaleCentered.(F.(scale_grid))
     source isa ScaleCentered && return [source]
-    PartiallyCentered.(range(0, 1, n))
+    PartiallyCentered.(range(zero(F), one(F), n))
 end
 OnlineReparametrizer((;source)::Reparametrization, xg...; kwargs...) = OnlineReparametrizer(source, xg...; kwargs...)
 OnlineReparametrizer(source::_AnyCentering, xg...;

@@ -504,3 +504,48 @@ end
     @test @allocated(WarmupHMC._relative_metric_condition(big, big)) < 16 * 8 * m
 end
 end
+
+@testitem "ScaleThenReflect preserves caller halos" begin
+    using Test, WarmupHMC, Random, LinearAlgebra
+
+    # Two correlated Gaussian blocks give useful reflections, without sampling.
+    L = Matrix{Float64}(I, 6, 6)
+    for (i, j, rho) in ((1, 2, 0.99), (3, 4, 0.97))
+        L[j, i] = rho
+        L[j, j] = sqrt(1 - rho^2)
+    end
+    positions = L * randn(Xoshiro(20261022), 6, 400)
+    gradients = -(L' \ (L \ positions))
+    metric() = WarmupHMC.MatrixFactorization(
+        WarmupHMC.SuccessiveReflections(6), Diagonal(ones(6)))
+    bytes(x) = reinterpret(UInt8, vec(copy(x)))
+
+    for views in (false, true)
+        pparent, gparent = zeros(8, 402), zeros(8, 402)
+        pparent[2:7, 2:401] .= positions
+        gparent[2:7, 2:401] .= gradients
+        p = views ? view(pparent, 2:7, 2:401) : copy(positions)
+        g = views ? view(gparent, 2:7, 2:401) : copy(gradients)
+        before = bytes.((p, g, pparent, gparent))
+        fitted, reference = metric(), metric()
+        Random.seed!(851)
+        loss = WarmupHMC.update_loss!(fitted, p, g)
+        owned_p, owned_g = copy(positions), copy(gradients)
+        Random.seed!(851)
+        WarmupHMC.update_loss!(reference.m1, owned_p, owned_g)
+        reference_loss = WarmupHMC.update_loss!(reference.m2, owned_p, owned_g)
+
+        @test length(fitted.m1.idxs) > 0
+        @test loss == reference_loss
+        @test fitted.m1.idxs == reference.m1.idxs
+        @test fitted.m1.reflections == reference.m1.reflections
+        @test fitted.m2 == reference.m2
+        @test fitted * ones(6) == reference * ones(6)
+        @test bytes.((p, g, pparent, gparent)) == before
+        # A later candidate sees exactly the original evidence.
+        diagonal, diagonal_reference = Diagonal(ones(6)), Diagonal(ones(6))
+        @test WarmupHMC.update_loss!(diagonal, p, g) ==
+              WarmupHMC.update_loss!(diagonal_reference, positions, gradients)
+        @test diagonal == diagonal_reference
+    end
+end

@@ -1684,9 +1684,8 @@ function _select_transformation!(scale_options, active, positions, gradients, re
     winner = any(isfinite, losses) ? argmin(losses) : active
     winner, losses
 end
-# Refit every candidate on the window's evidence and return its loss. The
-# `:adaptive` fit reflects `positions` and `gradients` in place, after the other
-# candidates have read them.
+# Refit every candidate on the same window evidence without changing the
+# caller's positions or gradients, and return its loss.
 function _candidate_losses!(scale_options, positions, gradients;
                             tail_limits=map(_ -> nothing, scale_options), kwargs...)
     map(scale_options, tail_limits) do L, limits

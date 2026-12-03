@@ -488,6 +488,9 @@ update_loss!(t::Diagonal, p, g; tail_limits=nothing, kwargs...) = mean(1:LinearA
 end
 update_loss!(t::MatrixFactorization, p, g; kwargs...) = update_loss!(t.m2, t.m1 \ p, t.m1' * g; kwargs...)
 update_loss!(t::ScaleThenReflect, p, g; kwargs...) = begin
+    # The reflection fit works in place; keep the caller's halo available to
+    # subsequent candidates, and fit the diagonal on the reflected copies.
+    p, g = copy(p), copy(g)
     update_loss!(t.m1, p, g; kwargs...)
     return update_loss!(t.m2, p, g; kwargs...)
 end

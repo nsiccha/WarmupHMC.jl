@@ -19,14 +19,24 @@ owns the order and `lint.jl` checks their agreement.
 
 ## Build
 
-Run `npm run docs:test` from `docs/` for the renderer's deterministic lifecycle
-checks, including theme redraws, navigation disposal and visible errors. These
-use controlled DOM/Vega boundaries and do not build docs or run a sampler.
+Run `npm run docs:test` from `docs/` for the figure carrier checks: exact JSON,
+captions, SVG options, route hooks, parse errors and missing-runtime fallback.
+Theme redraws, navigation disposal and render-error recovery belong to the shared
+AlgebraOfVega runtime; verify those with the generated browser fixture when
+changing its pin or adapter. These checks do not require sampler execution.
 
 Install dependencies with `.github/scripts/install-docs-deps.sh`, then run
 `julia --project=docs docs/make.jl`. The build treats warnings as errors, checks
 all exports, lints the page structure, verifies the cached example receipt, and
 generates its figure from the saved summary.
+
+`make.jl` first runs `prepare-figures.jl`: it installs DocsFits' thin adapter and
+copies the locked AlgebraOfVega runtime/CSS into ignored, content-addressed public
+assets. The generated head uses that package's Vega URLs and integrity hashes
+with the current deployment base. `vega-figure.ts` retains the theme's existing
+entry point; do not hand-edit the copied `docsfits-figure.ts` snapshot. To prepare
+only these assets, run `julia --project=docs -e 'include("docs/prepare-figures.jl");
+prepare_figures()'` from the repository root.
 
 The committed `docs/Manifest.toml` pins external maintained packages to public
 Git revisions and develops only WarmupHMC from `..`. Update it with the

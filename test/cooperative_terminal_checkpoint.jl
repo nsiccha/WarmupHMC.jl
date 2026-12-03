@@ -4,9 +4,7 @@
 
     # Supply a fixed round barrier without taking any NUTS transitions. The
     # public driver still initializes, checks stopping, publishes and finalizes.
-    struct TerminalCheckpointTarget
-        reason::Symbol
-    end
+    struct TerminalCheckpointTarget end
     LogDensityProblems.dimension(::TerminalCheckpointTarget) = 2
     LogDensityProblems.capabilities(::Type{TerminalCheckpointTarget}) =
         LogDensityProblems.LogDensityOrder{1}()
@@ -27,7 +25,8 @@
             chain.n_samples = 2
             chain.total_transition_counter = 2
             chain.total_evaluation_counter = 7
-            chain.status = run.lpdf.reason === :n_draws ? :done : :sampling
+            chain.status = run.cfg.n_evaluations_budget == typemax(Int) &&
+                isinf(run.cfg.time_budget) ? :done : :sampling
         end
         run.total_evaluations[] = 7 * length(run.chains)
         nothing
@@ -36,7 +35,7 @@
     init = (; position=zeros(2), squared_scale=ones(2))
     for reason in (:n_draws, :eval_budget, :time_budget)
         @testset "$reason on the first round" begin
-            target = TerminalCheckpointTarget(reason)
+            target = TerminalCheckpointTarget()
             kwargs = (; init, n_chains=2, n_cores=1, n_draws=2, monitor_ess=false,
                 n_evaluations_budget=reason === :eval_budget ? 14 : typemax(Int),
                 time_budget=reason === :time_budget ? 0.0 : Inf, progress=nothing)
@@ -61,8 +60,10 @@
                 if isfile(run_path)
                     saved = deserialize(run_path)
                     @test saved.sampler === :cooperative
-                    @test saved.round == 1 && saved.batch == 1
-                    @test saved.total_evaluations == 14
+                    # The reader files are terminal; the whole-run snapshot is
+                    # the preceding replayable boundary, here initialization.
+                    @test saved.round == 0 && saved.batch == 1
+                    @test saved.total_evaluations == 0
                     @test length(saved.chains) == 2
                     for i in 1:2
                         chain_dir = joinpath(dir, "chain_$i")
@@ -71,13 +72,14 @@
                         @test payload.posterior_position == expected
                         @test payload.posterior_gradient == -expected
                         @test payload.n_samples == size(payload.posterior_position, 2) == 2
-                        @test payload.round == saved.round
+                        @test payload.round == saved.round + 1
                         @test payload.total_evaluation_counter == 7
                         @test payload.total_transition_counter == 2
                         @test payload.is_final === (reason === :n_draws)
                         @test payload.status === (reason === :n_draws ? :done : :sampling)
                         @test payload.stop_reason === (reason === :n_draws ? :n_draws : :running)
-                        @test saved.chains[i].posterior_position == payload.posterior_position
+                        @test isempty(saved.chains[i].posterior_position)
+                        @test saved.chains[i].n_samples == 0
                         @test saved.chains[i].rng == payload.rng
                         @test out.results[i].posterior_position == expected .+ 100
                         # Stopping does not finish a batch or adapt its kernel.
@@ -88,6 +90,24 @@
                 without_files = cooperative_warmup_mcmc(Xoshiro(91), target; kwargs...)
                 @test without_files.stop_reason === out.stop_reason
                 for (a, b) in zip(without_files.results, out.results)
+                    @test a.posterior_position == b.posterior_position
+                    @test a.stepsize == b.stepsize
+                    @test a.total_evaluation_counter == b.total_evaluation_counter
+                end
+
+                # Simulate a crash after the reader payloads but before the
+                # summary. Resume replays round one with the raised budget;
+                # entering round two would fail the fixture's round assertion.
+                saved_bytes = read(run_path)
+                rm(joinpath(dir, "run_summary.json"))
+                resumed = cooperative_warmup_mcmc(Xoshiro(123), target;
+                    kwargs..., n_evaluations_budget=typemax(Int), time_budget=Inf,
+                    checkpoint_dir=dir, resume=true)
+                @test resumed.stop_reason === :n_draws
+                @test resumed.total_evaluation_counter == out.total_evaluation_counter
+                @test resumed.n_batches == out.n_batches
+                @test read(run_path) == saved_bytes
+                for (a, b) in zip(resumed.results, out.results)
                     @test a.posterior_position == b.posterior_position
                     @test a.stepsize == b.stepsize
                     @test a.total_evaluation_counter == b.total_evaluation_counter

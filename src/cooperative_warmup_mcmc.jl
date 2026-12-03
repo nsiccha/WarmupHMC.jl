@@ -1094,12 +1094,15 @@ end
 # Checkpoints and resume
 # =============================================================================
 #
-# With `checkpoint_dir`, every round barrier writes
+# With `checkpoint_dir`, initialization and each completed round write
 #   run_latest.jls           the whole run (every chain, the seed RNG, the clusters),
 #                            which is all `resume=true` reads, so it never sees a
 #                            torn mix of chain files;
 #   chain_<i>/cp_latest.jls  this chain's payload, for readers of a live run;
-# and every batch end also writes the immutable chain_<i>/cp_window_<batch>.jls.
+# Terminal barriers also refresh the chain files. A budget/ESS/interrupt stop
+# keeps the preceding run snapshot: the unfinished round and its batch/prior
+# updates must be replayed, not mistaken for a completed round on resume.
+# Each batch end also writes the immutable chain_<i>/cp_window_<batch>.jls.
 # The chain payload keeps the keys the other samplers' readers use
 # (`posterior_position`, `dropped_*`, `status`, `is_final`, `scale_options` /
 # `active_transformation`, `reparam_sources`, ...), so `FixedKernelNUTSState`,
@@ -1169,8 +1172,8 @@ _coop_payload(chain::CoopChain, run::CoopRun) = (;
     run_elapsed=_elapsed(run),
 )
 
-_write_checkpoints!(::CoopRun, ::Nothing; batch_end) = nothing
-_write_checkpoints!(run::CoopRun, dir::AbstractString; batch_end) = begin
+_write_checkpoints!(::CoopRun, ::Nothing; batch_end, write_run=true) = nothing
+_write_checkpoints!(run::CoopRun, dir::AbstractString; batch_end, write_run=true) = begin
     payloads = [_coop_payload(c, run) for c in run.chains]
     for p in payloads
         chain_dir = joinpath(dir, "chain_$(p.chain_index)")
@@ -1178,6 +1181,7 @@ _write_checkpoints!(run::CoopRun, dir::AbstractString; batch_end) = begin
         batch_end && _atomic_serialize(joinpath(chain_dir, "cp_window_$(p.window).jls"), p)
         _atomic_serialize(joinpath(chain_dir, "cp_latest.jls"), p)
     end
+    write_run || return nothing
     _atomic_serialize(joinpath(dir, "run_latest.jls"), (;
         schema_version=maximum(p -> p.schema_version, payloads), sampler=:cooperative,
         run.round, run.batch, total_evaluations=run.total_evaluations[], run.rng,
@@ -1393,11 +1397,16 @@ and `abandoned` attempt summaries.
 
 ## Checkpointing and resume
 
-`checkpoint_dir=path` writes, at every round barrier, `path/run_latest.jls` (the
-whole run) and `path/chain_<i>/cp_latest.jls`, plus `path/chain_<i>/cp_window_<k>.jls`
-at the end of batch k, all atomically; `run_manifest.json` at the start and
-`run_summary.json` at the finish are write-once. A later call with `resume=true`
-continues an unfinished run from its last round barrier: every chain's state,
+`checkpoint_dir=path` writes `path/run_latest.jls` (the whole run) at initialization
+and after completed rounds. Each `path/chain_<i>/cp_latest.jls` also refreshes at
+terminal barriers, before finalization transforms the draws. A terminal reader
+payload can therefore be newer than the whole-run snapshot: unfinished round
+work must be replayed on resume. Recovery failure and a family's completed draw
+limit also save the terminal whole-run state. `path/chain_<i>/cp_window_<k>.jls`
+is written at the end of batch k. Each file is published atomically;
+`run_manifest.json` at the start and `run_summary.json` at the finish are
+write-once. A later call with `resume=true` continues an unfinished run from
+its saved execution boundary: every chain's state,
 draws and stream, the seed RNG, the clusters and the counters are restored, so
 the run continues as if it had not stopped. The configuration comes from the
 resuming call (a larger `n_draws` extends finished chains; `n_chains` must
@@ -1497,7 +1506,7 @@ cooperative_warmup_mcmc(rng::Random.AbstractRNG, lpdf;
             _create_chains!(fresh, 1:n_chains)
             _update_clusters!(fresh.clusters, fresh.chains, cfg)
             _update_kappa_priors!(fresh.clusters, fresh.chains)
-            family && _write_checkpoints!(fresh, checkpoint_dir; batch_end=false)
+            _write_checkpoints!(fresh, checkpoint_dir; batch_end=false)
             fresh
         end
         _run_progress!(run)
@@ -1511,9 +1520,13 @@ cooperative_warmup_mcmc(rng::Random.AbstractRNG, lpdf;
             end
             _update_clusters!(run.clusters, run.chains, cfg)
             if _check_stop!(run)
-                # The terminal barrier also owns the newest draws and counters.
-                # Publish before finalization back-transforms the live draws.
-                _write_checkpoints!(run, checkpoint_dir; batch_end=false)
+                # Readers need the terminal draws before finalization transforms
+                # them. Keep the replay boundary unless this is an already
+                # supported terminal run snapshot: a partial round has not yet
+                # applied its batch/prior updates.
+                write_run = run.stop_reason === :recovery_failed ||
+                    (family && run.stop_reason === :n_draws)
+                _write_checkpoints!(run, checkpoint_dir; batch_end=false, write_run)
                 break
             end
             batch_end = _batch_ends_after(run.round)

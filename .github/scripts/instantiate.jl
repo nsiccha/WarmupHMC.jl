@@ -57,16 +57,35 @@ try
     delete!(project, "sources")
     open(io -> TOML.print(io, project), project_file, "w")
     Pkg.develop(paths)
+    # Keep declared URL sources as Git dependencies in the final manifest.
+    # Restoring a URL/rev Project entry over a developed path makes source
+    # metadata unreadable on Julia 1.13. The developed checkouts above supply
+    # the complete unregistered closure before this batched source conversion.
+    Pkg.add([PackageSpec(; url=source["url"], rev=source["rev"],
+                        subdir=get(source, "subdir", nothing))
+             for (_, source) in sort!(collect(sources); by=first)])
     # Develop may preserve an installed older registry release. Refresh the
-    # entire manifest, including indirect dependencies, while keeping paths.
+    # entire manifest, including indirect dependencies and Git sources.
     Pkg.update(; mode=Pkg.PKGMODE_MANIFEST)
     # Developing the root's maintained sources temporarily adds direct deps to
-    # leaf environments. Resolve again with their original dependency lists so
-    # the manifest records the project we actually restore below. The sources
-    # remain reachable through WarmupHMC and retain their developed paths.
-    open(io -> TOML.print(io, project), project_file, "w")
+    # leaf environments. Resolve with the original project, including its
+    # sources, so both the dependency list and project hash match the tracked
+    # input. URL sources now agree with their Git entries in the manifest.
+    write(project_file, original_project)
     Pkg.resolve()
-    Pkg.instantiate()
 finally
     write(project_file, original_project)
 end
+
+# Pkg 1.13 adds source declarations while resolving. Match the canonical
+# resolver's hash restoration after putting the tracked Project back exactly.
+env = Pkg.Types.EnvCache()
+project_hash = isdefined(Pkg.Types, :workspace_resolve_hash) ?
+    Pkg.Types.workspace_resolve_hash(env) : Pkg.Types.project_resolve_hash(env.project)
+manifest_text = read(env.manifest_file, String)
+write(env.manifest_file, replace(manifest_text,
+    r"^project_hash = \"[0-9a-f]+\"$"m => "project_hash = \"$project_hash\""))
+Pkg.Operations.is_manifest_current(Pkg.Types.EnvCache()) === true ||
+    error("Manifest does not match the restored Project.toml")
+Pkg.instantiate()
+Pkg.dependencies()

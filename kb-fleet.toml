@@ -4,6 +4,6 @@ run = ["julia", "--startup-file=no", "-e", "include(\"docs/lint.jl\"); lint_docs
 timeout_s = 120
 
 [[landing_check]]
-name = "docs figure lifecycle"
+name = "docs figure adapter"
 run = ["node", "--test", "docs/test/vega-figures.mjs"]
 timeout_s = 30

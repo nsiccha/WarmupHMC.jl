@@ -3,6 +3,9 @@ using Documenter, DocumenterVitepress, WarmupHMC
 include("lint.jl")
 lint_docs()
 
+include("prepare-figures.jl")
+prepare_figures()
+
 makedocs(
     sitename = "WarmupHMC.jl",
     modules = [WarmupHMC],

@@ -2,7 +2,7 @@
 
 julia_version = "1.13.4"
 manifest_format = "2.1"
-project_hash = "cdeaeb4cececc4fb328f0ed1b8568bebf3fb7e12"
+project_hash = "004c9dc5548eafd89483b023c033a59f3cd5b381"
 
 [[deps.ADTypes]]
 deps = ["PrecompileTools"]
@@ -84,11 +84,11 @@ weakdeps = ["SparseArrays", "StaticArrays"]
 
 [[deps.AlgebraOfVega]]
 deps = ["Base64", "Colors", "Dates", "Dictionaries", "Downloads", "DynamicObjects", "HTMX", "HTMXObjects", "JSON", "SHA", "Statistics", "Tables", "Treebars"]
-git-tree-sha1 = "8780b845f5b011e3a00c79bfe4d1b3b974226b25"
-repo-rev = "c6396254079670bee2e4824b2eb78f6319eec196"
-repo-url = "https://github.com/nsiccha/AlgebraOfVega.jl.git"
+git-tree-sha1 = "eb943066f29cf488afb00291ef4328f4fc7bd3c6"
+repo-rev = "ac156bc4e6ddf571d29b52d4a66cad1020c45bb7"
+repo-url = "https://github.com/nsiccha/AlgebraOfVega.jl"
 uuid = "a2420894-485a-4f42-a4fc-c4323ec6fb2b"
-version = "0.2.98"
+version = "0.2.104"
 
     [deps.AlgebraOfVega.extensions]
     AlgebraOfVegaHTMXObjectsExt = "HTMXObjects"
@@ -445,6 +445,18 @@ repo-rev = "7c7eb4eb364c26c3dbca3df57a46272aa5742377"
 repo-url = "https://github.com/JuliaDocs/DocStringExtensions.jl"
 uuid = "ffbed154-4ef7-542d-bbb7-c09d3a79fcae"
 version = "0.10.2"
+
+[[deps.DocsFits]]
+deps = ["Dates", "Downloads", "DynamicObjects", "Markdown", "SHA", "Tables", "Tar"]
+git-tree-sha1 = "b794a930f692d22ce6ff65668543169036f66cae"
+repo-rev = "553443bb2018baedc0f2d821c0776db4fb90c2f9"
+repo-url = "https://github.com/nsiccha/DocsFits.jl"
+uuid = "66c51dce-5c3a-463d-ac68-e5e6d4c53273"
+version = "0.1.3"
+weakdeps = ["AlgebraOfVega"]
+
+    [deps.DocsFits.extensions]
+    DocsFitsAlgebraOfVegaExt = "AlgebraOfVega"
 
 [[deps.Documenter]]
 deps = ["ANSIColoredPrinters", "AbstractTrees", "Base64", "CodecZlib", "Dates", "DocStringExtensions", "Downloads", "Git", "IOCapture", "InteractiveUtils", "JSON", "Logging", "Markdown", "MarkdownAST", "Pkg", "PrecompileTools", "REPL", "RegistryInstances", "SHA", "SimpleImageMetadata", "TOML", "Test", "Unicode"]

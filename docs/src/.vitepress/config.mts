@@ -3,6 +3,7 @@ import { tabsMarkdownPlugin } from 'vitepress-plugin-tabs'
 import { mathjaxPlugin } from './mathjax-plugin.ts'
 import { juliaReplTransformer } from './julia-repl-transformer.ts'
 import path from 'path'
+import vegaHead from './vega-runtime.mts'
 
 const mathjax = mathjaxPlugin()
 await mathjax.init
@@ -35,9 +36,7 @@ export default defineConfig({
   cleanUrls: true,
   outDir: 'REPLACE_ME_DOCUMENTER_VITEPRESS', // This is required for MarkdownVitepress to work correctly...
   head: [
-    ['script', { src: 'https://cdn.jsdelivr.net/npm/vega@6.4.0' }],
-    ['script', { src: 'https://cdn.jsdelivr.net/npm/vega-lite@6.5.0' }],
-    ['script', { src: 'https://cdn.jsdelivr.net/npm/vega-embed@7.4.0' }],
+    ...vegaHead(baseTemp.base),
     ['link', { rel: 'icon', href: 'REPLACE_ME_DOCUMENTER_VITEPRESS_FAVICON' }],
     ...versionsHead,
     ['script', {src: `${baseTemp.base}siteinfo.js`}],

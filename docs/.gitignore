@@ -5,3 +5,5 @@ package-lock.json
 site/
 cache
 /.quarto/
+src/.vitepress/vega-runtime.mts
+src/public/aov/

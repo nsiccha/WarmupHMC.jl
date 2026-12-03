@@ -3834,28 +3834,34 @@ resume_warmup_mcmc(lpdfs::AbstractArray, dir; checkpoint_name="cp_latest.jls",
     _refuse_unsafe_concurrent_gradients(:resume_warmup_mcmc, lpdfs,
         parallel ? _concurrent_chains(length(lpdfs), length(lpdfs)) : 1)
     with_progress(progress, length(lpdfs); description) do progress
-        n_chains = length(lpdfs)
-        rv = Vector{Any}(missing, n_chains)
-        if parallel
-            Threads.@threads for i in 1:n_chains
-                rv[i] = resume_warmup_mcmc(lpdfs[i], joinpath(_chain_dir(dir, i), checkpoint_name);
-                    progress, description=description*".$i", callback, checkpoint_dir=_chain_dir(checkpoint_dir, i),
-                    checkpoint_interval, stop_requested,
-                    blas_threads)
-                update_progress!(progress)
-            end
-        else
-            for i in 1:n_chains
-                rv[i] = resume_warmup_mcmc(lpdfs[i], joinpath(_chain_dir(dir, i), checkpoint_name);
-                    progress, description=description*".$i", callback, checkpoint_dir=_chain_dir(checkpoint_dir, i),
-                    checkpoint_interval, stop_requested,
-                    blas_threads)
-                update_progress!(progress)
-            end
+        _map_chains(length(lpdfs), parallel, progress) do i
+            resume_warmup_mcmc(lpdfs[i], joinpath(_chain_dir(dir, i), checkpoint_name);
+                progress, description=description*".$i", callback, checkpoint_dir=_chain_dir(checkpoint_dir, i),
+                checkpoint_interval, stop_requested,
+                blas_threads)
         end
-        identity.(rv)
     end
 end
+
+# Both array entry points keep results in original chain order and advance the
+# parent only after a chain returns. @threads joins its tasks before returning
+# or throwing; the serial path propagates the first exception immediately.
+function _map_chains(f, n, parallel, progress)
+    results = Vector{Any}(undef, n)
+    run_chain = function (i)
+        results[i] = f(i)
+        update_progress!(progress)
+    end
+    if parallel
+        Threads.@threads for i in 1:n
+            run_chain(i)
+        end
+    else
+        foreach(run_chain, 1:n)
+    end
+    identity.(results)
+end
+
 ensurevector(x, n) = Fill(x, n)
 ensurevector(x::AbstractVector, n) = begin
     @assert length(x) == n
@@ -3974,20 +3980,12 @@ blas_threads=_DEFAULT_BLAS_THREADS, kwargs...) = _with_blas_threads(blas_threads
         parallel ? _concurrent_chains(length(rngs), length(rngs)) : 1)
     with_progress(progress, length(rngs); description) do progress
         n_chains = length(rngs)
-        rv = Vector{Any}(missing, n_chains)
         init = ensurevector(init, n_chains)
-        if parallel
-            Threads.@threads for i in 1:n_chains
-                rv[i] = adaptive_warmup_mcmc(rngs[i], lpdfs[i]; progress, monitor_ess, description=description*".$i", init=init[i], checkpoint_dir=_chain_dir(checkpoint_dir, i), blas_threads, kwargs...)
-                update_progress!(progress)
-            end
-        else
-            for i in 1:n_chains
-                rv[i] = adaptive_warmup_mcmc(rngs[i], lpdfs[i]; progress, monitor_ess, description=description*".$i", init=init[i], checkpoint_dir=_chain_dir(checkpoint_dir, i), blas_threads, kwargs...)
-                update_progress!(progress)
-            end
+        rv = _map_chains(n_chains, parallel, progress) do i
+            adaptive_warmup_mcmc(rngs[i], lpdfs[i]; progress, monitor_ess, description=description*".$i",
+                init=init[i], checkpoint_dir=_chain_dir(checkpoint_dir, i), blas_threads, kwargs...)
         end
         isnothing(progress) || update_progress!(progress, _multichain_message(rv, monitor_ess))
-        identity.(rv)
+        rv
     end
 end

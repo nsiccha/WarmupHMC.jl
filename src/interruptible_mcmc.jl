@@ -336,9 +336,14 @@ _ring_create(ring_path, seed_rng, dimension) = begin
     payload = _serialize_ring(seed_rng, 0, dimension)
     slot_cap = _RING_HEADER + length(payload) + 512        # margin; constant/run
     io = open(ring_path, "w+")
-    truncate(io, 0)
-    truncate(io, 2 * slot_cap)                             # two zeroed slots
-    _StreamRing(io, slot_cap, 0, UInt64(1))
+    try
+        truncate(io, 0)
+        truncate(io, 2 * slot_cap)                         # two zeroed slots
+        _StreamRing(io, slot_cap, 0, UInt64(1))
+    catch
+        close(io)
+        rethrow()
+    end
 end
 
 # Read one slot; return `(seq, rng, n_written, dimension)` or `nothing` (unwritten
@@ -414,13 +419,12 @@ _xoshiro_words(rng) = throw(ArgumentError(
 _open_mmap(path, ::Type{T}, dims::Dims) where {T} = begin
     nbytes = prod(dims) * sizeof(T)
     exists = isfile(path)
-    io = open(path, exists ? "r+" : "w+")
-    if !exists || filesize(path) < nbytes
-        truncate(io, nbytes)
-    end
-    arr = Mmap.mmap(io, Array{T,length(dims)}, dims; shared=true)
-    close(io)                                              # the mapping persists
-    arr
+    open(path, exists ? "r+" : "w+") do io
+        if !exists || filesize(path) < nbytes
+            truncate(io, nbytes)
+        end
+        Mmap.mmap(io, Array{T,length(dims)}, dims; shared=true)
+    end                                                   # the mapping persists
 end
 
 # Unmap an `Mmap.mmap` array now rather than at GC, by running the finalizer
@@ -552,51 +556,63 @@ _stream_result(samples_path, samples, rng_states, divergences,
 _stream_impl(lpdf; samples_path, ring_path, resumable,
         seed_rng, seed_position, kinetic_energy, stepsize,
         n_draws, max_tree_depth, durable, progress, description) = begin
-    dimension = LogDensityProblems.dimension(lpdf)
-    if resumable
-        seq, rng, n_written, dim_disk, last_slot = _ring_read(ring_path)
-        dim_disk == dimension || throw(DimensionMismatch(
-            "the safe ring at $(repr(ring_path)) describes a $dim_disk-dimensional " *
-            "run but the supplied lpdf has dimension $dimension."))
-        n_written >= 1 || error(
-            "resumable ring at $(repr(ring_path)) reports n_written=$n_written; a " *
-            "committed ring always has at least one draw. The file is corrupt.")
-        eff_n_draws = max(n_draws, n_written)
-        # Resume position is the last safe draw, read BACK from the file (never
-        # re-stored in the ring). Re-evaluate under this lpdf: a serialized
-        # gradient is never trusted, and one evaluation is negligible.
-        samples = _open_mmap(samples_path, Float64, (dimension, eff_n_draws))
-        pg = _evaluate_transition_start(lpdf, collect(@view samples[:, n_written]),
-            "the last stored draw (column $n_written of $(repr(samples_path)))")
-        ring = _StreamRing(open(ring_path, "r+"), filesize(ring_path) ÷ 2, 1 - last_slot, seq + one(UInt64))
-    else
-        rng = seed_rng
-        q0 = seed_position isa DynamicHMC.EvaluatedLogDensity ? seed_position.q : seed_position
-        pg = _evaluate_transition_start(lpdf, collect(float.(q0)), "the start position")
-        n_written = 0
-        eff_n_draws = n_draws
-        samples = _open_mmap(samples_path, Float64, (dimension, eff_n_draws))
-        ring = _ring_create(ring_path, rng, dimension)
-    end
-    # Per-draw sidecars (each its own file), opened/grown in lockstep with the
-    # samples file. On resume they keep their already-written columns; a sidecar
-    # that predates this record is created zeroed, so WARN first (decision
-    # 1kg7fw1) — its old columns read as zeros, not their true values.
-    _warn_missing_sidecar(_rng_states_path(samples_path), "per-draw RNG state", n_written)
-    _warn_missing_sidecar(_divergences_path(samples_path), "per-draw divergence flag", n_written)
-    rng_states = _open_mmap(_rng_states_path(samples_path), UInt64, (_XOSHIRO_WORDS, eff_n_draws))
-    divergences = _open_mmap(_divergences_path(samples_path), Int8, (eff_n_draws,))
-    start_time = time_ns()
+    samples = rng_states = divergences = nothing
+    ring = nothing
+    # Until a result is returned, this call owns every acquired resource.
+    # The outer catch also releases mappings if closing the ring itself fails.
     try
-        pg, rng, n_divergent, n_nonfinite, k = _stream_loop!(rng, lpdf, pg, kinetic_energy, stepsize;
-            n_draws=eff_n_draws, max_tree_depth, ring, samples, rng_states, divergences,
-            dimension, n_written, durable, progress, description, start_time)
-        Mmap.sync!(samples); Mmap.sync!(rng_states); Mmap.sync!(divergences)
-        ess = k > 10 ? _stream_ess(samples, k) : fill(NaN, dimension)
-        _stream_result(samples_path, samples, rng_states, divergences,
-            dimension, k, n_divergent, n_nonfinite, ess, rng, pg.q)
-    finally
-        close(ring.io)
+        try
+            dimension = LogDensityProblems.dimension(lpdf)
+            if resumable
+                seq, rng, n_written, dim_disk, last_slot = _ring_read(ring_path)
+                dim_disk == dimension || throw(DimensionMismatch(
+                    "the safe ring at $(repr(ring_path)) describes a $dim_disk-dimensional " *
+                    "run but the supplied lpdf has dimension $dimension."))
+                n_written >= 1 || error(
+                    "resumable ring at $(repr(ring_path)) reports n_written=$n_written; a " *
+                    "committed ring always has at least one draw. The file is corrupt.")
+                eff_n_draws = max(n_draws, n_written)
+                # Resume position is the last safe draw, read BACK from the file (never
+                # re-stored in the ring). Re-evaluate under this lpdf: a serialized
+                # gradient is never trusted, and one evaluation is negligible.
+                samples = _open_mmap(samples_path, Float64, (dimension, eff_n_draws))
+                pg = _evaluate_transition_start(lpdf, collect(@view samples[:, n_written]),
+                    "the last stored draw (column $n_written of $(repr(samples_path)))")
+                slot_cap = filesize(ring_path) ÷ 2
+                ring = _StreamRing(open(ring_path, "r+"), slot_cap, 1 - last_slot, seq + one(UInt64))
+            else
+                rng = seed_rng
+                q0 = seed_position isa DynamicHMC.EvaluatedLogDensity ? seed_position.q : seed_position
+                pg = _evaluate_transition_start(lpdf, collect(float.(q0)), "the start position")
+                n_written = 0
+                eff_n_draws = n_draws
+                samples = _open_mmap(samples_path, Float64, (dimension, eff_n_draws))
+                ring = _ring_create(ring_path, rng, dimension)
+            end
+            # Per-draw sidecars (each its own file), opened/grown in lockstep with the
+            # samples file. On resume they keep their already-written columns; a sidecar
+            # that predates this record is created zeroed, so WARN first (decision
+            # 1kg7fw1) — its old columns read as zeros, not their true values.
+            _warn_missing_sidecar(_rng_states_path(samples_path), "per-draw RNG state", n_written)
+            _warn_missing_sidecar(_divergences_path(samples_path), "per-draw divergence flag", n_written)
+            rng_states = _open_mmap(_rng_states_path(samples_path), UInt64, (_XOSHIRO_WORDS, eff_n_draws))
+            divergences = _open_mmap(_divergences_path(samples_path), Int8, (eff_n_draws,))
+            start_time = time_ns()
+            pg, rng, n_divergent, n_nonfinite, k = _stream_loop!(rng, lpdf, pg, kinetic_energy, stepsize;
+                n_draws=eff_n_draws, max_tree_depth, ring, samples, rng_states, divergences,
+                dimension, n_written, durable, progress, description, start_time)
+            Mmap.sync!(samples); Mmap.sync!(rng_states); Mmap.sync!(divergences)
+            ess = k > 10 ? _stream_ess(samples, k) : fill(NaN, dimension)
+            _stream_result(samples_path, samples, rng_states, divergences,
+                dimension, k, n_divergent, n_nonfinite, ess, rng, pg.q)
+        finally
+            isnothing(ring) || close(ring.io)
+        end
+    catch
+        for arr in (samples, rng_states, divergences)
+            isnothing(arr) || _unmap!(arr)
+        end
+        rethrow()
     end
 end
 
@@ -885,7 +901,13 @@ _read_sidecar(path, ::Type{T}, lead_dims, n_cols, n) where {T} = begin
     dims = (lead_dims..., n_cols)
     # The filename overload closes its temporary IOStream after mapping.
     arr = Mmap.mmap(path, Array{T,length(dims)}, dims)
-    @view arr[ntuple(_ -> Colon(), length(lead_dims))..., 1:n]
+    try
+        @view arr[ntuple(_ -> Colon(), length(lead_dims))..., 1:n]
+    catch
+        # A truncated sidecar can map successfully but fail to yield its view.
+        _unmap!(arr)
+        rethrow()
+    end
 end
 
 """
@@ -924,28 +946,32 @@ open_stream(path, lpdf=nothing; model::Bool=false) = begin
     end
     model && isnothing(lpdf) && throw(ArgumentError(
         "model=true needs the `lpdf` that produced the run to back-transform."))
-    total_cols = filesize(path) ÷ (sizeof(Float64) * dimension)
-    io = open(path, "r")
-    samples = Mmap.mmap(io, Matrix{Float64}, (dimension, total_cols))
-    close(io)
-    source = @view samples[:, 1:n_written]
-    draws = source
-    if model
-        # `reparametrize!` maps source -> model IN PLACE and returns nothing, so
-        # copy first (also: never mutate the read-only mapping), then hand back
-        # the mutated dense matrix.
-        m = Matrix{Float64}(source)
-        reparametrize!(lpdf, m)
-        draws = m
+    samples = rng_states = divergences = nothing
+    try
+        total_cols = filesize(path) ÷ (sizeof(Float64) * dimension)
+        samples = Mmap.mmap(path, Matrix{Float64}, (dimension, total_cols))
+        source = @view samples[:, 1:n_written]
+        draws = source
+        if model
+            # `reparametrize!` maps source -> model IN PLACE and returns nothing, so
+            # copy first (also: never mutate the read-only mapping), then hand back
+            # the mutated dense matrix.
+            m = Matrix{Float64}(source)
+            reparametrize!(lpdf, m)
+            draws = m
+        end
+        # Sidecars are sized to whatever the on-disk file holds; slice to n_written.
+        rng_total = isfile(_rng_states_path(path)) ?
+            filesize(_rng_states_path(path)) ÷ (sizeof(UInt64) * _XOSHIRO_WORDS) : 0
+        div_total = isfile(_divergences_path(path)) ? filesize(_divergences_path(path)) : 0
+        rng_states = _read_sidecar(_rng_states_path(path), UInt64, (_XOSHIRO_WORDS,), rng_total, n_written)
+        divergences = _read_sidecar(_divergences_path(path), Int8, (), div_total, n_written)
+        (; path, draws, samples, n_drawn=n_written, divergences, rng_states,
+           dimension, rng, position=collect(@view samples[:, n_written]))
+    catch
+        isnothing(samples) || close_stream((; samples, rng_states, divergences))
+        rethrow()
     end
-    # Sidecars are sized to whatever the on-disk file holds; slice to n_written.
-    rng_total = isfile(_rng_states_path(path)) ?
-        filesize(_rng_states_path(path)) ÷ (sizeof(UInt64) * _XOSHIRO_WORDS) : 0
-    div_total = isfile(_divergences_path(path)) ? filesize(_divergences_path(path)) : 0
-    rng_states = _read_sidecar(_rng_states_path(path), UInt64, (_XOSHIRO_WORDS,), rng_total, n_written)
-    divergences = _read_sidecar(_divergences_path(path), Int8, (), div_total, n_written)
-    (; path, draws, samples, n_drawn=n_written, divergences, rng_states,
-       dimension, rng, position=collect(@view samples[:, n_written]))
 end
 
 """

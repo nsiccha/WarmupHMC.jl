@@ -19,6 +19,7 @@
 # nothing at all.
 
 using TestItemRunner
+using SelectiveTests: ExactSelection, item_key, parse_item_keys, validate_selection
 using LinearAlgebra: BLAS
 
 # Reproducibility: the adaptive transformation update runs multithreaded BLAS,
@@ -44,7 +45,7 @@ BLAS.set_num_threads(1)
 const TEST_ROOT = @__DIR__
 const REPO_ROOT = normpath(joinpath(@__DIR__, "..", "..", ".."))
 
-test_path(ti) = replace(relpath(ti.filename, REPO_ROOT), '\\' => '/')
+test_path(ti) = first(split(item_key(ti; root=REPO_ROOT), "::"; limit=2))
 
 function option_value(args, i, name)
     i < length(args) || error("Missing value for $name")
@@ -56,7 +57,7 @@ function parse_test_args(args)
     tags = Symbol[]
     skip_tags = Symbol[]
     files = String[]
-    exact = String[]
+    exact_keys = parse_item_keys(args; flag="--htmxo-test")
     list = false
 
     i = 1
@@ -90,19 +91,15 @@ function parse_test_args(args)
             value, i = option_value(args, i, arg)
             push!(files, replace(value, '\\' => '/'))
         elseif startswith(arg, "--htmxo-test=")
-            push!(exact, split(arg, "="; limit=2)[2])
+            # Parsed and validated by SelectiveTests above.
         elseif arg == "--htmxo-test"
-            value, i = option_value(args, i, arg)
-            push!(exact, value)
+            i += 1 # Skip the value already consumed by parse_item_keys.
         else
             error("Unknown test selector: $arg")
         end
         i += 1
     end
 
-    exact_keys = Set(replace(key, '\\' => '/') for key in exact)
-    all(key -> length(split(key, "::"; limit=2)) == 2, exact_keys) ||
-        error("--htmxo-test must be file::name")
     return (; names, tags, skip_tags, files, exact_keys, list)
 end
 
@@ -111,26 +108,26 @@ const TEST_SELECTION = parse_test_args(ARGS)
 # Populated as the filter sweeps every discovered item, so an unknown selection
 # can be named precisely afterwards instead of reported as "matched nothing".
 const AVAILABLE_TAGS = Set{Symbol}()
-const AVAILABLE_KEYS = Set{String}()
-const SELECTED_KEYS = Set{String}()
 
-function selected(ti)
+function local_selection(ti)
     path = test_path(ti)
-    key = path * "::" * ti.name
     union!(AVAILABLE_TAGS, ti.tags)
-    push!(AVAILABLE_KEYS, key)
 
     selection = TEST_SELECTION
-    matches = all(name -> occursin(lowercase(name), lowercase(ti.name)), selection.names) &&
-              all(tag -> tag in ti.tags, selection.tags) &&
-              !any(tag -> tag in ti.tags, selection.skip_tags) &&
-              all(file -> occursin(lowercase(file), lowercase(path)), selection.files) &&
-              (isempty(selection.exact_keys) || key in selection.exact_keys)
+    return all(name -> occursin(lowercase(name), lowercase(ti.name)), selection.names) &&
+           all(tag -> tag in ti.tags, selection.tags) &&
+           !any(tag -> tag in ti.tags, selection.skip_tags) &&
+           all(file -> occursin(lowercase(file), lowercase(path)), selection.files)
+end
 
-    matches && push!(SELECTED_KEYS, key)
-    if selection.list && matches
+const EXACT_SELECTION = ExactSelection(TEST_SELECTION.exact_keys; root=REPO_ROOT,
+                                       filter=local_selection)
+
+function selected(ti)
+    matches = EXACT_SELECTION(ti)
+    if TEST_SELECTION.list && matches
         tag_text = isempty(ti.tags) ? "" : " [" * join(sort!(string.(collect(ti.tags))), ", ") * "]"
-        println(path, "::", ti.name, tag_text)
+        println(item_key(ti; root=REPO_ROOT), tag_text)
         return false
     end
     return matches
@@ -151,11 +148,7 @@ function require_known(label, requested, available)
 end
 
 require_known("tag", Set(TEST_SELECTION.tags), AVAILABLE_TAGS)
-require_known("test", TEST_SELECTION.exact_keys, AVAILABLE_KEYS)
-
-if isempty(SELECTED_KEYS) &&
-   !(isempty(TEST_SELECTION.names) && isempty(TEST_SELECTION.tags) &&
-     isempty(TEST_SELECTION.skip_tags) && isempty(TEST_SELECTION.files) &&
-     isempty(TEST_SELECTION.exact_keys))
-    error("The requested selection matched zero tests.")
-end
+validate_selection(EXACT_SELECTION;
+    require_selected=!(isempty(TEST_SELECTION.names) && isempty(TEST_SELECTION.tags) &&
+                       isempty(TEST_SELECTION.skip_tags) && isempty(TEST_SELECTION.files) &&
+                       isempty(TEST_SELECTION.exact_keys)))

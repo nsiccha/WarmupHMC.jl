@@ -19,6 +19,10 @@ owns the order and `lint.jl` checks their agreement.
 
 ## Build
 
+Run `npm run docs:test` from `docs/` for the renderer's deterministic lifecycle
+checks, including theme redraws, navigation disposal and visible errors. These
+use controlled DOM/Vega boundaries and do not build docs or run a sampler.
+
 Install dependencies with `.github/scripts/install-docs-deps.sh`, then run
 `julia --project=docs docs/make.jl`. The build treats warnings as errors, checks
 all exports, lints the page structure, verifies the cached example receipt, and

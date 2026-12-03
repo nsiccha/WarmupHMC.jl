@@ -63,6 +63,55 @@ const blocks = () =>
   Array.from(
     document.querySelectorAll<HTMLElement>('div[class*="language-vega-lite"]'))
 
+type Figure = {
+  spec: any
+  result?: { finalize(): void }
+  pending: boolean
+  redraw: boolean
+}
+
+const figures = new Map<HTMLElement, Figure>()
+
+// Match the lifecycle repaired in DocsFits: removing an SVG does not dispose
+// of the view's timers or external listeners. Finalize every replaced view,
+// including one whose embed finishes after its host left the page.
+function removeDetachedFigures() {
+  for (const [host, figure] of figures) {
+    if (host.isConnected) continue
+    figure.result?.finalize()
+    figure.result = undefined
+    figures.delete(host)
+  }
+}
+
+async function renderFigure(host: HTMLElement, figure: Figure) {
+  figure.redraw = true
+  if (figure.pending) return
+  figure.pending = true
+  // Serialize writes to a host. Theme changes during an embed coalesce into
+  // one redraw with the latest palette once that embed has settled.
+  do {
+    figure.redraw = false
+    figure.result?.finalize()
+    figure.result = undefined
+    try {
+      const result = await vegaEmbed(host, figure.spec, {
+        actions: false,
+        renderer: 'svg',
+        config: vegaConfig(isDark()),
+      })
+      if (!host.isConnected || figure.redraw) result.finalize()
+      else figure.result = result
+    } catch (err) {
+      if (host.isConnected && !figure.redraw) {
+        host.textContent = 'Figure unavailable: ' + String(err)
+      }
+    }
+  } while (host.isConnected && figure.redraw)
+  figure.pending = false
+  if (!host.isConnected) figures.delete(host)
+}
+
 function renderOne(wrapper: HTMLElement) {
   const code = wrapper.querySelector('code')
   if (!code) return
@@ -89,29 +138,16 @@ function renderOne(wrapper: HTMLElement) {
   const host = document.createElement('div')
   host.className = 'vega-figure'
   wrapper.replaceWith(host)
-  ;(host as any).__vegaSpec = spec
-
-  vegaEmbed(host, spec, {
-    actions: false,
-    renderer: 'svg',
-    config: vegaConfig(isDark()),
-  }).catch((err: any) => {
-    host.textContent = 'Figure unavailable: ' + String(err)
-  })
+  const figure = { spec, pending: false, redraw: false }
+  figures.set(host, figure)
+  void renderFigure(host, figure)
 }
 
 // Re-embed figures already swapped in — the palette is baked into the rendered
 // SVG, so a theme toggle would otherwise leave dark-mode axes unreadable.
 function rerenderExisting() {
-  document.querySelectorAll<HTMLElement>('.vega-figure').forEach(host => {
-    const spec = (host as any).__vegaSpec
-    if (!spec) return
-    vegaEmbed(host, spec, {
-      actions: false,
-      renderer: 'svg',
-      config: vegaConfig(isDark()),
-    }).catch(() => {})
-  })
+  removeDetachedFigures()
+  for (const [host, figure] of figures) void renderFigure(host, figure)
 }
 
 function waitForVega(attempt = 0) {
@@ -129,7 +165,10 @@ function waitForVega(attempt = 0) {
 export function setupVegaFigures(router: any) {
   if (typeof window === 'undefined') return // SSR build: nothing to render
 
-  const schedule = () => requestAnimationFrame(() => waitForVega())
+  const schedule = () => requestAnimationFrame(() => {
+    removeDetachedFigures()
+    waitForVega()
+  })
 
   // Initial paint, then every SPA navigation — VitePress swaps page content
   // without reloading, so a figure on the next page has never been embedded.
@@ -140,7 +179,13 @@ export function setupVegaFigures(router: any) {
     schedule()
   }
 
-  new MutationObserver(() => rerenderExisting()).observe(document.documentElement, {
+  let dark = isDark()
+  new MutationObserver(() => {
+    const next = isDark()
+    if (next === dark) return
+    dark = next
+    rerenderExisting()
+  }).observe(document.documentElement, {
     attributes: true,
     attributeFilter: ['class'],
   })

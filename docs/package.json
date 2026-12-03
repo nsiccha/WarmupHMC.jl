@@ -3,6 +3,7 @@
     "@types/node": "^26.6.11"
   },
   "scripts": {
+    "docs:test": "node --test test/vega-figures.mjs",
     "docs:dev": "vitepress dev build/.documenter",
     "docs:build": "vitepress build build/.documenter",
     "docs:preview": "vitepress preview build/.documenter"

@@ -1511,9 +1511,9 @@ cooperative_warmup_mcmc(rng::Random.AbstractRNG, lpdf;
             end
             _update_clusters!(run.clusters, run.chains, cfg)
             if _check_stop!(run)
-                if run.stop_reason === :recovery_failed || (family && run.stop_reason === :n_draws)
-                    _write_checkpoints!(run, checkpoint_dir; batch_end=false)
-                end
+                # The terminal barrier also owns the newest draws and counters.
+                # Publish before finalization back-transforms the live draws.
+                _write_checkpoints!(run, checkpoint_dir; batch_end=false)
                 break
             end
             batch_end = _batch_ends_after(run.round)

@@ -31,6 +31,9 @@ Statistics = "10745b16-79ce-11e8-11f9-7d13ad32a3b2"
 Treebars = "e1e568c4-3a56-40a4-95fa-9b9c6c16fccb"
 WarmupHMC = "60658175-6863-4866-a322-ab51a11c0cfe"
 
+[compat]
+StanBlocks = "0.2.78"
+
 [sources.WarmupHMC]
 path = "../../.."
 
@@ -40,7 +43,7 @@ rev = "83afaee8fa4ba4ae1437589bb6fc2e242f6ef361"
 
 [sources.StanBlocks]
 url = "https://github.com/nsiccha/StanBlocks.jl"
-rev = "0b3c9b43c977add3e7de779fd3ca230f61432938"
+rev = "2c6b1bb143196c902ec2b1a45d2bbfc3f16e3877"
 
 [sources.PowerScaling]
 url = "https://github.com/nsiccha/PowerScaling.jl"

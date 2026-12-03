@@ -28,8 +28,8 @@
 # only through `WarmupHMC.DynamicHMC` (a re-export, so it needs no direct entry),
 # and mentions Pathfinder only in comments.
 #
-# No `[compat]` here, matching `StanBlocks.jl/test/Project.toml`. In particular
-# do NOT add an upper bound on Enzyme: the `:enzyme` item exercises a bare
+# SelectiveTests has a feature floor for its exact-item API. Do NOT add an
+# upper bound on Enzyme: the `:enzyme` item exercises a bare
 # `AutoEnzyme()` plus the accepted annotation variants against a closed-form
 # reference. A bound would stop this environment seeing backend regressions.
 
@@ -43,6 +43,7 @@ LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
 LogDensityProblems = "6fdf6af0-433a-55f7-b3ed-c6c6e0b8df7c"
 OnlineStatsBase = "925886fa-5bf2-5e8e-b522-a9147a512338"
 Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
+SelectiveTests = "18e2138f-de80-4938-8692-73036667e34d"
 Serialization = "9e88b42a-f829-5b0c-bbe9-9e923198166b"
 Statistics = "10745b16-79ce-11e8-11f9-7d13ad32a3b2"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
@@ -50,6 +51,13 @@ TestItemRunner = "f8b46487-2199-4994-9208-9a1283c18c0a"
 Treebars = "e1e568c4-3a56-40a4-95fa-9b9c6c16fccb"
 WarmupHMC = "60658175-6863-4866-a322-ab51a11c0cfe"
 
+[compat]
+SelectiveTests = "0.1.1"
+
 [sources.LMDB]
 url = "https://github.com/nsiccha/LMDB.jl"
 rev = "029c338dab880bae326a35415a87c76984a2ed28"
+
+[sources.SelectiveTests]
+url = "https://github.com/nsiccha/SelectiveTests.jl"
+rev = "0ab7f733778dc2f0158d4208c1b72581c1eb6ec5"

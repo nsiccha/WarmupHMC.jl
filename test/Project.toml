@@ -14,6 +14,7 @@ Pkg = "44cfe95a-1eb2-52ea-b672-e2afdf69b78f"
 Profile = "9abbd945-dff8-562f-b5e8-e1ebf5ef1b79"
 Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
 ReparametrizableDistributions = "7d03e222-df96-4b80-bcdc-d089be88b5f2"
+SelectiveTests = "18e2138f-de80-4938-8692-73036667e34d"
 Serialization = "9e88b42a-f829-5b0c-bbe9-9e923198166b"
 Statistics = "10745b16-79ce-11e8-11f9-7d13ad32a3b2"
 TOML = "fa267f1f-6049-4f14-aa54-33bafae1ed76"
@@ -32,6 +33,7 @@ LMDB = "3"
 MCMCDiagnosticTools = "0.3"
 Pathfinder = "0.9, 0.10.7"
 ReparametrizableDistributions = "0.3"
+SelectiveTests = "0.1.1"
 TestItemRunner = "1"
 Treebars = "0.1"
 
@@ -46,3 +48,7 @@ rev = "2bca4aa6468290fb0e542da41faccc9f3039c46f"
 [sources.LMDB]
 url = "https://github.com/nsiccha/LMDB.jl"
 rev = "029c338dab880bae326a35415a87c76984a2ed28"
+
+[sources.SelectiveTests]
+url = "https://github.com/nsiccha/SelectiveTests.jl"
+rev = "0ab7f733778dc2f0158d4208c1b72581c1eb6ec5"

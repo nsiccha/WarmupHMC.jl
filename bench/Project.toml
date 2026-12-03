@@ -36,3 +36,7 @@ path = ".."
 [sources.LMDB]
 url = "https://github.com/nsiccha/LMDB.jl"
 rev = "029c338dab880bae326a35415a87c76984a2ed28"
+
+[sources.PosteriorDB]
+url = "https://github.com/nsiccha/PosteriorDB.jl.git"
+rev = "baad98f128b7605de5222b60d58e003349365918"

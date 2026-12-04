@@ -24,7 +24,7 @@ From 0.3.35, `L` may also be a finite, nonsingular real dense matrix. Its full
 action is preserved, including both triangles and the sign of its determinant.
 For example, reconstruct a saved factor from its columns:
 
-```julia
+```@example portable_dense
 columns = [[-1.0, 0.4, 0.6], [0.2, 2.0, 0.7], [0.3, 0.5, 3.0]]
 L = hcat(columns...)
 q = [0.3, -0.2, 0.4]

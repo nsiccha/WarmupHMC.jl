@@ -1,3 +1,77 @@
+@testitem "Dense supplied scale preserves its operator" begin
+    using Test, WarmupHMC, LinearAlgebra, Serialization
+    const WH = WarmupHMC
+    # Nontriangular, nonsymmetric and with a negative determinant. Neither a
+    # triangular cast nor a covariance Cholesky represents this operator.
+    L = [-1.0 0.2 0.3; 0.4 2.0 0.5; 0.6 0.7 3.0]
+    x = [0.7, -0.2, 0.5]
+    A = WH._initial_supplied_scale(L, 3)
+    @test norm(cholesky(Symmetric(L * L')).L * x - L * x) > 0.1
+    @test norm(LowerTriangular(L) * x - L * x) > 0.1
+    @test size(A) == (3, 3)
+    @test A * x == L * x
+    @test logabsdet(A) == logabsdet(L)
+    @test last(logabsdet(A)) == -1
+    for (B, reference) in ((A, L), (A', L'), (WH.MatrixInverse(A), inv(L)),
+            (WH.MatrixInverse(A'), inv(L')),
+            (WH.MatrixFactorization(A, A'), L * L'))
+        @test B * x ≈ reference * x
+        @test B \ x ≈ reference \ x
+        @test first(logabsdet(B)) ≈ first(logabsdet(reference))
+        @test last(logabsdet(B)) == last(logabsdet(reference))
+        for operation in (mul!, ldiv!)
+            expected = operation === mul! ? reference * x : reference \ x
+            y = copy(x)
+            @test operation(y, B, y) === y
+            @test y ≈ expected
+            # The output overlaps the input without being the same view.
+            backing = [x; 99.0]
+            operation(view(backing, 2:4), B, view(backing, 1:3))
+            @test backing[2:4] ≈ expected
+        end
+    end
+    y = copy(x)
+    ldiv!(A, y)
+    @test y ≈ L \ x
+    # Serialization and deepcopy retain cache semantics and dictionary keys.
+    io = IOBuffer()
+    serialize(io, A)
+    seekstart(io)
+    restored = deserialize(io)
+    for B in (deepcopy(A), restored)
+        @test B == A
+        @test isequal(B, A)
+        @test hash(B) == hash(A)
+        @test Dict(A => :owned)[B] === :owned
+        @test B * x == L * x
+        @test B' \ x ≈ L' \ x
+    end
+    tasks = [Threads.@spawn begin
+        y = copy(x)
+        for _ in 1:20
+            mul!(y, A, y)
+            ldiv!(y, A, y)
+        end
+        y
+    end for _ in 1:8]
+    @test all(y -> y ≈ x, fetch.(tasks))
+    L .= 0
+    @test A * x == restored * x
+    @test A' \ x ≈ restored' \ x
+    for invalid in (zeros(3, 3), fill(Inf, 3, 3), fill(NaN, 3, 3),
+                    ComplexF64[1 0 0; 0 1 0; 0 0 1], "factor")
+        @test_throws ArgumentError WH._initial_supplied_scale(invalid, 3)
+    end
+    @test_throws DimensionMismatch WH._initial_supplied_scale(ones(2, 3), 3)
+    for matrix in (Float32[1 2; 3 4], [1 2; 3 4], view([1.0 2; 3 4], :, :))
+        B = WH._initial_supplied_scale(matrix, 2)
+        @test B * x[1:2] ≈ matrix * x[1:2]
+        # The cached LU retains the factor's precision; the dense reference
+        # promotes to Float64 before factoring when its right-hand side does.
+        @test B' \ x[1:2] ≈ matrix' \ x[1:2] rtol=16eps(float(eltype(matrix)))
+    end
+end
+
 @testitem "MatrixExpressions" setup=[WarmupHMCSharedFixtures] begin
     using Test, WarmupHMC
     using Random, LinearAlgebra, Statistics

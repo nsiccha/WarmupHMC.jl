@@ -297,16 +297,20 @@ initialize_mcmc(lpdf, init::NamedTuple; kwargs...) = begin
 end
 
 function _initial_supplied_scale(scale, dimension)
-    L = scale isa AbstractVector ? Diagonal(collect(Float64, scale)) : deepcopy(scale)
-    L isa Union{Diagonal,LinearAlgebra.AbstractTriangular,AbstractMatrixExpression} ||
-        throw(ArgumentError("init.scale must be a scale vector, Diagonal, triangular factor, or WarmupHMC matrix expression"))
-    size(L) == (dimension, dimension) || throw(DimensionMismatch(
-        "init.scale must have size ($dimension, $dimension); got $(size(L))"))
+    scale isa AbstractVector && return _initial_supplied_scale(Diagonal(collect(Float64, scale)), dimension)
+    scale isa AbstractMatrix || throw(ArgumentError(
+        "init.scale must be a scale vector or a finite, nonsingular real matrix factor"))
+    size(scale) == (dimension, dimension) || throw(DimensionMismatch(
+        "init.scale must have size ($dimension, $dimension); got $(size(scale))"))
+    L = _copy_initial_scale(scale)
     logdet, sign = logabsdet(L)
     isfinite(logdet) && !iszero(sign) || throw(ArgumentError(
         "init.scale must be finite and nonsingular"))
     L
 end
+
+_copy_initial_scale(scale::Union{Diagonal,LinearAlgebra.AbstractTriangular,AbstractMatrixExpression}) = deepcopy(scale)
+_copy_initial_scale(scale::AbstractMatrix) = _DenseScale(scale)
 
 # The policy is part of the checkpoint's kernel contract. Old checkpoints
 # predate this choice and retain their adaptive interpretation.
@@ -3251,8 +3255,11 @@ Requirements and limits:
   A `Diagonal` matrix is accepted. Optional extra keys are preserved.
   Alternatively, `(; position=q, scale=L)` supplies a covariance factor:
   `L*L'` is the inverse mass matrix. `L` can be a vector of scales, a
-  `Diagonal`, a triangular factor or a WarmupHMC matrix expression. The
-  factor is copied without forming its covariance. If both keys are present,
+  `Diagonal`, a triangular factor, a WarmupHMC matrix expression or a finite,
+  nonsingular real dense matrix. The factor is copied without forming its
+  covariance. A dense factor preserves its full operator action, with a cached
+  LU factorization for solves; its storage and applications cost O(d²), and
+  initialization costs O(d³). If both keys are present,
   `squared_scale` keeps its historical precedence. With a factor-only start,
   the initial active `:pathfinder` candidate wraps `L` with an identity
   diagonal correction; the other candidates start at identity.

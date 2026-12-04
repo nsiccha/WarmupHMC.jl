@@ -20,6 +20,27 @@ state. Both `q` and `L` must be expressed in the target's sampling coordinates.
 For example, `scale=Diagonal([0.5, 2.0])` gives inverse mass diagonal
 `[0.25, 4.0]`. This initializer skips Pathfinder.
 
+From 0.3.35, `L` may also be a finite, nonsingular real dense matrix. Its full
+action is preserved, including both triangles and the sign of its determinant.
+For example, reconstruct a saved factor from its columns:
+
+```@example portable_dense
+columns = [[-1.0, 0.4, 0.6], [0.2, 2.0, 0.7], [0.3, 0.5, 3.0]]
+L = hcat(columns...)
+q = [0.3, -0.2, 0.4]
+init = (; position=q, scale=L)
+# Pass init and adaptation=:stepsize to adaptive_warmup_mcmc or
+# completion_warmup_mcmc for a target with these three sampling coordinates.
+```
+
+Pass the saved factor directly: a triangular cast discards entries, and
+factoring `L*L'` generally produces a different operator. WarmupHMC keeps an
+owned copy of the supplied matrix for multiplication and caches a pivoted LU
+factorization for solves. This explicit dense input costs O(d²) storage and
+work per application, with O(d³) initialization. Structured inputs retain
+their existing representations. Singular or nonfinite dense factors fail
+during initialization. Checkpoints retain the owned factor and solve cache.
+
 The same mode works with the existing `squared_scale` and Pathfinder
 initializers: it freezes their initial factor. A plain `init=q` still runs
 Pathfinder. If an initializer contains both `scale` and `squared_scale`, the

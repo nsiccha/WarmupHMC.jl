@@ -16,13 +16,45 @@ struct SuccessiveReflections{T,I} <: AbstractMatrixExpression{T}
     transformation_losses::Vector{T}
 end
 
-# These are matrix-free operators: they subtype `AbstractMatrix` for the
+# Explicit caller-supplied dense factors retain their original action. LU is
+# only a solve cache: using its triangular factors for multiplication (or
+# factoring L*L') would change L. Never share mutable vector scratch between
+# calls, since completion chains can apply a factor concurrently.
+struct _DenseScale{T,M<:AbstractMatrix{T},F,D} <: AbstractMatrixExpression{T}
+    matrix::M
+    factorization::F
+    determinant::D
+end
+function _DenseScale(A::AbstractMatrix{<:Real})
+    matrix = float.(Matrix(A))
+    all(isfinite, matrix) || throw(ArgumentError("init.scale must be finite and nonsingular"))
+    factorization = lu(matrix; check=false)
+    issuccess(factorization) || throw(ArgumentError("init.scale must be finite and nonsingular"))
+    _DenseScale(matrix, factorization, logabsdet(factorization))
+end
+_DenseScale(::AbstractMatrix) = throw(ArgumentError("init.scale must be a real matrix factor"))
+Base.size(A::_DenseScale) = size(A.matrix)
+Base.show(io::IO, A::_DenseScale) = print(io, "Dense scale factor of size ", size(A))
+Base.adjoint(A::_DenseScale) = _DenseScale(A.matrix', A.factorization', A.determinant)
+LinearAlgebra.logabsdet(A::_DenseScale) = A.determinant
+LinearAlgebra.mul!(y::AbstractVector, A::_DenseScale, x::AbstractVector) =
+    mul!(y, A.matrix, Base.mightalias(y, x) ? copy(x) : x)
+LinearAlgebra.ldiv!(y::AbstractVector, A::_DenseScale, x::AbstractVector) =
+    ldiv!(y, A.factorization, Base.mightalias(y, x) ? copy(x) : x)
+LinearAlgebra.ldiv!(A::_DenseScale, x::AbstractVector) = ldiv!(x, A, x)
+# The solve cache and determinant are derived from the owned matrix. Compare
+# the matrix itself, including after serialization/deepcopy of the cache.
+Base.hash(A::_DenseScale, h::UInt) = hash(A.matrix, hash(typeof(A), h))
+Base.isequal(A::T, B::T) where {T<:_DenseScale} = isequal(A.matrix, B.matrix)
+Base.:(==)(A::T, B::T) where {T<:_DenseScale} = A.matrix == B.matrix
+
+# These expressions subtype `AbstractMatrix` for the
 # operator interface (`mul!`/`ldiv!`) but deliberately define no `getindex`.
 # Base's generic `AbstractArray` `hash`/`isequal`/`==` iterate the elements via
 # `getindex` and therefore throw, which crashes as soon as one lands in a Dict
 # key (e.g. DynamicObjects' memoization cache). Define structural (all-fields)
-# hashing and equality instead — well-founded because every field is either a
-# plain array or another `AbstractMatrixExpression`.
+# hashing and equality instead. Dense factors above compare their matrix only;
+# the other expressions hold plain arrays or further matrix expressions.
 Base.hash(A::AbstractMatrixExpression, h::UInt) = begin
     h = hash(typeof(A), h)
     for i in 1:nfields(A)

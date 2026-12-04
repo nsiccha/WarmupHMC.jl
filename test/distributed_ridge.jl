@@ -59,7 +59,8 @@
     @test WH._metric_change_condition_impl(options, :diagonal, p, g;
         collective_restart=false) < 2
     @test WH._metric_change_condition(options, :diagonal, p, g) > 2
-    @test options == saved
+    # Unfitted diagnostic buffers are uninitialized and can contain NaNs.
+    @test isequal(options, saved)
     @test p == before[1] && g == before[2]
     WH.update_loss!(options.adaptive, p, g)
     @test WH._metric_change_condition(options, :adaptive, p, g) ≈ 1

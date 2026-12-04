@@ -35,7 +35,9 @@
     @test WH._direction_loss(v, p, g) <= log(2)
     # The diagonal and its tail telemetry describe the selected frame.
     diagonal, reference_limits = Diagonal(ones(d)), falses(d)
-    @test WH.update_loss!(diagonal, candidate.m1 \ p, candidate.m1' * g;
+    reflected_p = stack(candidate.m1 \ x for x in eachcol(p))
+    reflected_g = stack(candidate.m1' * x for x in eachcol(g))
+    @test WH.update_loss!(diagonal, reflected_p, reflected_g;
         tail_limits=reference_limits) ≈ new_loss
     @test diagonal.diag ≈ candidate.m2.diag
     @test limits == reference_limits

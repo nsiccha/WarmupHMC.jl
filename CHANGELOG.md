@@ -5,6 +5,19 @@ Notable changes to WarmupHMC.jl. The public compatibility boundary is in
 Released entries describe the version that shipped; historical paths below
 refer to that version's tree.
 
+## 0.3.36
+
+- The adaptive metric also tries a collective position direction, allowing a
+  reflection to include individually well-fitted coordinates in a distributed
+  ridge. It retains the projected-direction check and total reflection cap,
+  and replaces the ordinary fit only when the old/new mean frame loss exceeds 1.1.
+- The adaptive shape restart test also considers the worst coordinate's loss
+  when the selected adaptive metric's old/new mean frame loss exceeds 1.1. The
+  restart threshold and relative metric condition still apply. These linear
+  changes do not resolve general curved ridges or state-dependent funnels.
+- The test environment declares the Enzyme native-library preference dependency
+  used by the canonical resolver; host-local preferences are ignored by git.
+
 ## 0.3.35
 
 - Adaptive and completion warm-up accept a finite, nonsingular real dense

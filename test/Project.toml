@@ -52,3 +52,6 @@ rev = "029c338dab880bae326a35415a87c76984a2ed28"
 [sources.SelectiveTests]
 url = "https://github.com/nsiccha/SelectiveTests.jl"
 rev = "0ab7f733778dc2f0158d4208c1b72581c1eb6ec5"
+
+[extras]
+Enzyme_jll = "7cc45869-7501-5eee-bdea-0790c847d4ef"

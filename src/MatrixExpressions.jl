@@ -519,10 +519,53 @@ update_loss!(t::Diagonal, p, g; tail_limits=nothing, kwargs...) = mean(1:LinearA
     loss
 end
 update_loss!(t::MatrixFactorization, p, g; kwargs...) = update_loss!(t.m2, t.m1 \ p, t.m1' * g; kwargs...)
-update_loss!(t::ScaleThenReflect, p, g; kwargs...) = begin
+update_loss!(t::ScaleThenReflect, p, g; kwargs...) = _fit_scale_then_reflect!(t, p, g; kwargs...)
+function _fit_scale_then_reflect!(t, p, g; max_reflections=_DEFAULT_MAX_REFLECTIONS,
+             collective_reflection=true, tail_limits=nothing, kwargs...)
     # The reflection fit works in place; keep the caller's halo available to
     # subsequent candidates, and fit the diagonal on the reflected copies.
-    p, g = copy(p), copy(g)
-    update_loss!(t.m1, p, g; kwargs...)
-    return update_loss!(t.m2, p, g; kwargs...)
+    bp, bg = copy(p), copy(g)
+    update_loss!(t.m1, bp, bg; max_reflections, kwargs...)
+    loss = update_loss!(t.m2, bp, bg; tail_limits, kwargs...)
+    collective_reflection && max_reflections > 0 && isfinite(loss) || return loss
+    # A distributed ridge can leave only one coordinate above the marginal
+    # screen. Try the leading centered POSITION direction over all coordinates
+    # as a second starting frame, then spend the remaining reflection budget on
+    # the usual gradient search. TSVD uses the halo directly, never a d × d
+    # covariance. Both fits stay O(d) for fixed halo size and reflection cap.
+    # Keep the projected-direction check: reducing the mean loss alone can
+    # conceal a strongly curved collective axis. Require a 10% whole-frame
+    # improvement as well, the margin used for block centering candidates.
+    threshold = get(kwargs, :threshold, log(2))
+    ratios = std.(eachrow(p)) .* std.(eachrow(g))
+    maximum(abs2 ∘ log, ratios) >= threshold || return loss
+    all(isfinite, p) && all(isfinite, g) || return loss
+    bp .= p .- mean(p; dims=2)
+    v = grad_cov_ev(g, bp)
+    _direction_loss(v, p, g) <= threshold || return loss
+    pivot = argmax(abs2.(v))
+    v[pivot] += copysign(one(eltype(v)), v[pivot])
+    normalize!(v)
+    bp .= p .- 2 .* v * (v' * p)
+    bg .= g .- 2 .* v * (v' * g)
+    candidate = SuccessiveReflections(size(p, 1))
+    update_loss!(candidate, bp, bg; max_reflections=max_reflections-1, kwargs...)
+    diagonal = copy(t.m2)
+    candidate_limits = isnothing(tail_limits) ? nothing : similar(tail_limits)
+    candidate_loss = update_loss!(diagonal, bp, bg; tail_limits=candidate_limits, kwargs...)
+    if 1.1 * candidate_loss < loss
+        empty!(t.m1.idxs)
+        empty!(t.m1.reflections)
+        push!(t.m1.idxs, collect(axes(p, 1)))
+        push!(t.m1.reflections, v)
+        append!(t.m1.idxs, candidate.idxs)
+        append!(t.m1.reflections, candidate.reflections)
+        t.m1.s1 .= candidate.s1
+        t.m1.s2 .= candidate.s2
+        t.m1.transformation_losses .= candidate.transformation_losses
+        t.m2.diag .= diagonal.diag
+        isnothing(tail_limits) || copyto!(tail_limits, candidate_limits)
+        return candidate_loss
+    end
+    loss
 end

@@ -1702,7 +1702,8 @@ end
 # `update_loss!` reports for a candidate after its refit. The diagonal part of
 # `L` does not change it. One pass over the columns with per-coordinate running
 # moments, so its workspace is O(d), not a transformed copy of the halo.
-function _frame_loss(L, positions, gradients)
+_frame_loss(L, positions, gradients) = first(_frame_loss_summary(L, positions, gradients))
+function _frame_loss_summary(L, positions, gradients)
     d, n = size(positions)
     x, y = zeros(d), zeros(d)
     mx, my, sx, sy = zeros(d), zeros(d), zeros(d), zeros(d)
@@ -1715,7 +1716,8 @@ function _frame_loss(L, positions, gradients)
         @. sy += (y - my)^2 * (j - 1) / j
         @. my += (y - my) / j
     end
-    mean(sqrt.(sx ./ (n - 1)) .* sqrt.(sy ./ (n - 1)))
+    ratios = sqrt.(sx ./ (n - 1)) .* sqrt.(sy ./ (n - 1))
+    mean(ratios), maximum(ratios)
 end
 
 # Whether a restart would install a metric of a different SHAPE that fits this
@@ -1745,15 +1747,28 @@ end
 # keeps estimate noise from restarting: on 18 targets (15 posteriordb models)
 # the candidates that won by noise fit 1.00–1.35 times better, the structure the
 # active metric was missing 2.1–70 times better.
-function _metric_change_condition(scale_options, active, positions, gradients; kwargs...)
+# A distributed ridge can hide its one severely mismatched coordinate among
+# many mildly mismatched ones. After an adaptive candidate improves the mean
+# by a factor above 1.1, also compare the largest coordinate loss in each frame.
+# The same restart threshold and relative metric condition still apply; a
+# small mean improvement alone does not force a restart.
+_metric_change_condition(scale_options, active, positions, gradients; kwargs...) =
+    _metric_change_condition_impl(scale_options, active, positions, gradients; kwargs...)
+function _metric_change_condition_impl(scale_options, active, positions, gradients;
+                                       collective_restart=true, kwargs...)
     size(positions, 2) > 2 || return 1.0
     candidates = deepcopy(scale_options)
     losses = _candidate_losses!(candidates, copy(positions), copy(gradients); kwargs...)
     any(isfinite, losses) || return 1.0
     next = argmin(losses)
     next === active && active !== :adaptive && return 1.0
-    improvement = _frame_loss(scale_options[active], positions, gradients) / losses[next]
+    old_mean, old_max = _frame_loss_summary(scale_options[active], positions, gradients)
+    improvement = old_mean / losses[next]
     isfinite(improvement) && improvement > 1 || return 1.0
+    if collective_restart && improvement > 1.1 && next === :adaptive
+        _, new_max = _frame_loss_summary(candidates[next], positions, gradients)
+        improvement = max(improvement, old_max / new_max)
+    end
     condition = _relative_metric_condition(scale_options[active], candidates[next])
     isfinite(condition) ? min(improvement, condition) : 1.0
 end
@@ -3086,6 +3101,11 @@ and [nutpie](https://github.com/pymc-devs/nutpie)'s warm-up procedures, but diff
   `log(std(pᵢ) * std(gᵢ))^2` reaches a threshold. It projects the positions
   and gradients in that group onto proposed directions and takes the first
   whose squared log-product is at or below the threshold for a reflection.
+  It also tries the leading centered position direction over all coordinates,
+  followed by the same gradient search with the remaining reflection budget.
+  This includes individually well-fitted coordinates in a collective ridge.
+  The projected direction must pass the same check, and this alternative must
+  improve the ordinary fit's mean score by a factor above 1.1 to replace it.
 * Adapts step size for only the first `stepsize_adaptation_limit`
   transitions per window (default 50), then freezes the step size and
   treats subsequent transitions as posterior samples.
@@ -3097,6 +3117,12 @@ and [nutpie](https://github.com/pymc-devs/nutpie)'s warm-up procedures, but diff
   it by at least that relative condition number. Without that second test a
   correlated posterior whose marginal scales fit never restarted, so the
   reflections a later, larger window could find were never installed.
+  When an adaptive candidate improves the mean score by a factor above 1.1, the shape
+  test also compares the worst coordinate score in the two frames. Either
+  improvement can meet the restart threshold; the relative metric condition
+  must still meet it. This prevents a distributed ridge's single bad coordinate
+  from disappearing in the mean. A fixed linear metric cannot in general
+  resolve state-dependent funnels or curved ridges.
   `linear_restart_source=:halo` preserves the existing thinned-halo criterion.
   Opt-in `:nuts_weighted` uses each trajectory's exact NUTS proposal
   distribution, while `:all_good_leaves` weights every eligible noninitial
@@ -3334,8 +3360,8 @@ independent adaptation, or `fill(lpdf, n)` to deliberately share one object.
   adaptation transitions.
 * `target_acceptance_rate=0.8`, `max_tree_depth=10` — standard NUTS knobs.
 * `max_reflections=$(_DEFAULT_MAX_REFLECTIONS)` — the most Householder reflections each window's
-  `:adaptive` metric fit may add. Each reflection rotates the coordinates that
-  are still badly fitted, so storing and applying the metric costs
+  `:adaptive` metric fit may add, including its collective position reflection.
+  Storing and applying the metric costs
   O(d · max_reflections). Raise it for a target with many strongly correlated
   blocks of parameters (one reflection decorrelates roughly one direction);
   `typemax(Int)` removes the bound.
@@ -3394,7 +3420,9 @@ independent adaptation, or `fill(lpdf, n)` to deliberately share one object.
   two square roots of the same metric can restart differently. The same factor
   bounds the shape test: a window also restarts when the metric its halo would
   select is of another shape, fits the halo this many times better, and differs
-  from the active metric by this relative condition number.
+  from the active metric by this relative condition number. After a mean-score
+  improvement factor above 1.1 by an adaptive candidate, the worst-coordinate score
+  improvement can also meet the shape test's threshold.
 * `max_divergent_fraction=0.5` — the divergence gate on the window that reaches
   `n_draws`: when more than this fraction of the retained draws diverged, warm-up
   restarts instead of returning them (at most twice per run, see above). `1.0`

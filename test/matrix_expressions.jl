@@ -66,7 +66,9 @@
     for matrix in (Float32[1 2; 3 4], [1 2; 3 4], view([1.0 2; 3 4], :, :))
         B = WH._initial_supplied_scale(matrix, 2)
         @test B * x[1:2] ≈ matrix * x[1:2]
-        @test B' \ x[1:2] ≈ matrix' \ x[1:2]
+        # The cached LU retains the factor's precision; the dense reference
+        # promotes to Float64 before factoring when its right-hand side does.
+        @test B' \ x[1:2] ≈ matrix' \ x[1:2] rtol=16eps(float(eltype(matrix)))
     end
 end
 

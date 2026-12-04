@@ -8,7 +8,8 @@
     reflections = WH.SuccessiveReflections(2)
     push!(reflections.idxs, [1, 2])
     push!(reflections.reflections, normalize([1.0, 2.0]))
-    L = WH.MatrixFactorization(reflections, Diagonal([0.6, 1.4]))
+    structured = WH.MatrixFactorization(reflections, Diagonal([0.6, 1.4]))
+    @testset "factor $(typeof(L))" for L in (structured, [0.6 0.2; -0.1 1.4])
     initial = (; position=[0.4, -0.2], scale=L)
     # Native expressions deliberately have no element indexing. These runs
     # would fail if initialization formed a dense factor or covariance.
@@ -20,7 +21,8 @@
     original_reflections = deepcopy(reflections.reflections)
 
     @testset "structure, ownership, windows and retained epoch" begin
-        for scale in (Diagonal([0.6, 1.4]), L, WH.MatrixFactorization(L, Diagonal([0.8, 1.2])))
+        for scale in (Diagonal([0.6, 1.4]), L,
+                WH.MatrixFactorization(WH._initial_supplied_scale(L, 2), Diagonal([0.8, 1.2])))
             seen = NamedTuple[]
             result = adaptive_warmup_mcmc(Xoshiro(123), Banana(); config...,
                 adaptation=:stepsize, init=(; initial.position, scale), variance_cond_target=1.0,
@@ -44,7 +46,7 @@
         @test initial.position == original_position
         @test reflections.reflections == original_reflections
         @test action(L) == expected
-        @test L.m2.diag == [0.6, 1.4]
+        @test structured.m2.diag == [0.6, 1.4]
         @test_throws DimensionMismatch WH.initialize_mcmc(Banana(), (; initial.position, scale=ones(3)))
         @test_throws ArgumentError WH.initialize_mcmc(Banana(), (; initial.position, scale=[1.0, 0.0]))
     end
@@ -216,6 +218,56 @@
             @test_throws ArgumentError WH.restore_state(old, Banana(), nothing; adaptation=:stepsize)
         end
     end
+    end # initial factor testset
+end
+
+@testitem "Portable dense factors in completion warm-up" setup=[WarmupHMCSharedFixtures] begin
+    using Test, WarmupHMC, Random, LinearAlgebra, LogDensityProblems
+    struct DenseGaussian end
+    LogDensityProblems.dimension(::DenseGaussian) = 3
+    LogDensityProblems.capabilities(::Type{DenseGaussian}) = LogDensityProblems.LogDensityOrder{1}()
+    LogDensityProblems.logdensity(::DenseGaussian, x) = -sum(abs2, x) / 2
+    LogDensityProblems.logdensity_and_gradient(p::DenseGaussian, x) =
+        (LogDensityProblems.logdensity(p, x), -x)
+    # The portable representation stores columns, including both triangles.
+    columns = [[-1.0, 0.4, 0.6], [0.2, 2.0, 0.7], [0.3, 0.5, 3.0]]
+    L = hcat(columns...)
+    q = [0.3, -0.2, 0.4]
+    initial = (; position=q, scale=L)
+    owned = WarmupHMC.initialize_mcmc(DenseGaussian(), initial)
+    @test owned.position == q && owned.position !== q
+    @test owned.scale * [0.7, -0.2, 0.5] == L * [0.7, -0.2, 0.5]
+    # The historical covariance choice is still authoritative with both keys.
+    both = WarmupHMC.initialize_mcmc(DenseGaussian(), merge(initial, (; squared_scale=ones(3))))
+    @test both.squared_scale == Diagonal(ones(3))
+    basis = Matrix{Float64}(I, 3, 3)
+    action(A) = hcat((A * e for e in eachcol(basis))...)
+    seen = Matrix{Float64}[]
+    # Completion invokes callbacks concurrently, so keep observations protected.
+    guard = ReentrantLock()
+    callback = (s, stage) -> begin
+        lock(guard) do
+            push!(seen, action(s.scale_options[s.active_transformation]))
+        end
+        false
+    end
+    result = completion_warmup_mcmc([Xoshiro(123), Xoshiro(124)], DenseGaussian();
+        init=[initial, initial], adaptation=:stepsize, n_draws=60, n_evaluations=16,
+        recording_target=32, stepsize_adaptation_limit=12, max_tree_depth=5,
+        monitor_ess=true, callback)
+    @test result.completion.quorum_met
+    @test result.completion.completed_chain_indices == [1, 2]
+    @test result.completion.gradient_calls > 0
+    @test length(seen) > 2
+    @test all(==(L), seen)
+    for chain in result.results
+        @test size(chain.posterior_position, 2) == 60
+        @test any(x -> x != q, eachcol(chain.posterior_position))
+        @test isempty(chain.scale_changes)
+        @test action(chain.scale_options[chain.active_transformation]) == L
+    end
+    @test L == hcat(columns...)
+    @test q == [0.3, -0.2, 0.4]
 end
 
 @testitem "Step-size-only warm-up freezes nonlinear controls" setup=[WarmupHMCSharedFixtures] begin

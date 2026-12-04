@@ -5,6 +5,14 @@ Notable changes to WarmupHMC.jl. The public compatibility boundary is in
 Released entries describe the version that shipped; historical paths below
 refer to that version's tree.
 
+## 0.3.35
+
+- Adaptive and completion warm-up accept a finite, nonsingular real dense
+  matrix in `init=(; position=q, scale=L)`. Initialization preserves the full
+  action of `L`, including both triangles, and owns a copy with a cached LU
+  factorization for solves. Use `adaptation=:stepsize` to retain that factor
+  through calibration, recovery and checkpoint resume.
+
 ## 0.3.34
 
 - `Reparametrization` converts real-valued centering controls to floating point

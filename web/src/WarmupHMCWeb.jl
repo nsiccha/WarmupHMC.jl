@@ -13,6 +13,7 @@ using DifferentiationInterface
 import Enzyme
 using Random
 using LinearAlgebra
+using PrecompileTools: @setup_workload, @compile_workload
 
 include("posteriordb_reparametrizations.jl")
 
@@ -282,13 +283,15 @@ benchmark_load(key) = BenchmarkEvidence.benchmark_load(key)
 
             # Reparam-specific composed card: result html + centering line,
             # or a "Run" button when unstarted, or "" when no spec exists.
+            # The run answers with this section alone, so it replaces only
+            # this section, not the detail around it.
             section(root) = if no_spec
                 ""
             elseif (@cache_status value) == :unstarted
                 h.section(
                     h.p(h.strong("Reparam: "),
-                        h.a("Run"; hx_post=root/"posteriors/$name/result/reparam/run",
-                            hx_target="closest div", hx_swap="outerHTML")))
+                        h.a("Run"; href="#", hx_post=root/"posteriors/$name/result/reparam/run",
+                            hx_target="closest section", hx_swap="outerHTML")))
             else
                 centering_info = !isempty(centering) ?
                     h.p(h.strong("Final centering: "),
@@ -298,9 +301,6 @@ benchmark_load(key) = BenchmarkEvidence.benchmark_load(key)
             end
         end
 
-        detail_id = "detail-$name"
-        toggle    = "on click toggle [@hidden] on #$detail_id"
-
         # === Rendering ===
 
         @struct result(method::Symbol) = begin
@@ -309,7 +309,9 @@ benchmark_load(key) = BenchmarkEvidence.benchmark_load(key)
             label  = m.label
             run_url(root) = root/"posteriors/$name/result/$method/run"
 
-            ess_vals      = MCMCDiagnosticTools.ess(reshape(m.draws', (:, 1, dimension)))
+            # The draws carry the dimension. `dimension` would build the Stan
+            # model, which the table's summary cells must never need.
+            ess_vals      = MCMCDiagnosticTools.ess(reshape(m.draws', (:, 1, size(m.draws, 1))))
             median_ess    = median(ess_vals)
             min_ess       = minimum(ess_vals)
             elapsed       = m.elapsed
@@ -323,37 +325,29 @@ benchmark_load(key) = BenchmarkEvidence.benchmark_load(key)
                 status == :ready   ? "$(round(getproperty(__self__, name); digits))$suffix" :
                 status == :started ? "FAIL" : "-"
 
-            # Cells in the body row. Cells whose `data-status` is anything
-            # other than `success` carry a click→run handler; PASS cells just
-            # toggle the detail row. The batch-runner (search Enter handler)
-            # picks them up via `td[data-status]:not([data-status="success"])`,
-            # so no separate marker class is needed.
-            run_handler = "on htmx:afterOnLoad if me.hasAttribute('data-batch') is false then remove [@hidden] from #$detail_id end remove [@data-batch] from me"
+            # A cell that has not passed holds a run link. A link is a control
+            # of the row's own, so clicking it runs this method instead of
+            # toggling the row's detail. The run answers with the row's update
+            # (`posterior_table` with `update_rows`), which replaces the row
+            # in place and reloads its detail if open; a slow run shows its
+            # progress in this cell meanwhile. The batch runner (search Enter
+            # handler) clicks the same links, found through
+            # `td[data-status]:not([data-status="success"]) a[hx-post]`.
+            run_cell(text, root, data_status) = h.td(
+                h.a(text; href="#", hx_post=run_url(root), hx_target="closest td");
+                data_status)
 
             # Compile-status cell (PASS/FAIL/-) for the "Compiles" column.
             status_cell(root) =
-                status == :ready ?
-                    h.td("PASS"; data_status="success", _=toggle) :
-                status == :started ?
-                    h.td("FAIL"; data_status="error",
-                         hx_post=run_url(root), hx_target="#$detail_id", hx_swap="innerHTML",
-                         _=run_handler) :
-                    h.td("-"; data_status="muted",
-                         hx_post=run_url(root), hx_target="#$detail_id", hx_swap="innerHTML",
-                         _=run_handler)
+                status == :ready   ? h.td("PASS"; data_status="success") :
+                status == :started ? run_cell("FAIL", root, "error") :
+                                     run_cell("-", root, "muted")
 
-            # Per-sampler metric cell. On `:ready` the cell toggles the detail
-            # row; otherwise clicking posts the run URL.
+            # Per-sampler metric cell: the value once ready, else a run link.
             metric_cell(text, root) =
-                status == :ready ?
-                    h.td(text; _=toggle) :
-                status == :started ?
-                    h.td(text; data_status="error",
-                         hx_post=run_url(root), hx_target="#$detail_id", hx_swap="innerHTML",
-                         _=run_handler) :
-                    h.td(text; data_status="muted",
-                         hx_post=run_url(root), hx_target="#$detail_id", hx_swap="innerHTML",
-                         _=run_handler)
+                status == :ready   ? h.td(text) :
+                status == :started ? run_cell(text, root, "error") :
+                                     run_cell(text, root, "muted")
 
             # The 3 metric cells (min ESS, # grad, time) for a sampler row.
             metric_cells(root) = (
@@ -398,26 +392,21 @@ benchmark_load(key) = BenchmarkEvidence.benchmark_load(key)
             end
         end
 
-        # Per-row cells used by `summary_row` (and re-rendered into the
-        # OOB-swap response shape `summary_row => "row-$name"` by routes).
+        # The master row's cells in `AppContext.posterior_table`.
         # Layout: Posterior | Compiles | (ESS, # Grad, Time) × 2 samplers = 8 cols.
-        # ESS/Time cells double as the per-sampler trigger: when status is
-        # `:ready` the cell toggles the detail row; otherwise it `hx_post`s
-        # the corresponding `/posteriors/<name>/result/<m>/run` to (re-)run.
+        # A cell whose method has not passed is that method's run link
+        # (`result(method).run_cell`); the rest of the row toggles the detail.
         row_cells(root) = [
-            h.td(name; _=toggle),
+            h.td(name),
             result(:compile).status_cell(root),
             result(:sample).metric_cells(root)...,
             result(:dynamichmc).metric_cells(root)...,
         ]
 
-        # The bare row; the table wraps it together with a hidden sibling
-        # for the expanded detail card. Routes that need to OOB-swap this
-        # row return `summary_row => "row-$name"` (HTMX.jl's Pair handling
-        # auto-adds hx_swap_oob and templates around table elements).
-        summary_row(root) = h.tr(row_cells(root)...; id="row-$name")
-
-        detail_content(root) = begin
+        # The expanded detail: one posterior's results, loaded on demand
+        # (`/posteriors/<name>/detail`) because it builds the Stan model
+        # (`reparam.section` and the compile card need `dimension`).
+        detail_body(root) = begin
             r_compile     = result(:compile)
             r_sample      = result(:sample)
             r_dynamichmc  = result(:dynamichmc)
@@ -427,19 +416,17 @@ benchmark_load(key) = BenchmarkEvidence.benchmark_load(key)
             banner_status = any_fail ? "error" :
                             all_pass_or_unstarted ? "success" :
                             "neutral"
-            h.td(; colspan="8")(
-                h.div(; class="htmxo-status-banner", data_status=banner_status)(
-                    h.h4(name),
-                    r_compile.html,
-                    r_sample.html,
-                    reparam.section(root),
-                    r_dynamichmc.html,
-                )
+            h.div(; class="htmxo-status-banner", data_status=banner_status)(
+                h.h4(name),
+                r_compile.html,
+                r_sample.html,
+                reparam.section(root),
+                r_dynamichmc.html,
             )
         end
 
         # True iff any per-method `value` cache file exists for this posterior.
-        # Used by `overview` to float touched posteriors to the top of the table.
+        # Used by `posterior_table` to float touched posteriors to the top.
         any_cached = @is_cached(compile.value) || @is_cached(sample.value) ||
                      @is_cached(dynamichmc.value)
 
@@ -466,7 +453,17 @@ benchmark_load(key) = BenchmarkEvidence.benchmark_load(key)
     end
 end
 
-const APPDATA = WhmcAppData()
+# The live app data. It is made when the package loads (`__init__`), never
+# while the package image is written: the precompile workload at the end of
+# this module memoizes on an instance of its own (the cache directory, every
+# status it reads), and an image keeps whatever a module-level object holds.
+const APPDATA = Ref{Union{Nothing,WhmcAppData}}(nothing)
+function appdata()
+    data = APPDATA[]
+    data === nothing &&
+        error("WarmupHMCWeb has no app data: `__init__` makes it when the package loads")
+    data
+end
 
 # ============================================================
 # AppContext — ephemeral per-request DO. Holds rendering / page chrome
@@ -474,7 +471,7 @@ const APPDATA = WhmcAppData()
 # ============================================================
 
 @htmx struct AppContext
-    __appdata__ = APPDATA
+    __appdata__ = appdata()
 
     # NOTE: deliberately NOT destructuring `(; posterior, posterior_names) =
     # __appdata__` — that would bind the names as AppContext properties and
@@ -497,52 +494,66 @@ const APPDATA = WhmcAppData()
     # === Routes ===
     # ============================================================
 
-    @get index() = h.div(
-        h.h2("WarmupHMC PosteriorDB Dashboard ($(length(__appdata__.posterior_names)) posteriors)"),
-        h.p(
-            # Examples link disabled — example routes commented out during refactor.
-            # hx_link("/examples")("Examples (progress demo)"),
-            # " | ",
-            h.a(href=__self__/"tests")("Tests"),
-        ),
-        sortable_table(
-            ["Posterior", "Compiles", "Min ESS", "# Grad", "Time", "Min ESS", "# Grad", "Time"],
-            reduce(vcat, [begin
-                                      p = __appdata__.posterior(name)
-                                      detail = __appdata__.static_recording ?
-                                          h.td(; colspan="8")(
-                                              h.em("Per-posterior details are available in the live dashboard."),
-                                          ) : p.detail_content(__self__)
-                                      [p.summary_row(__self__), h.tr(; id="detail-$name", hidden="")(detail)]
-                                  end
-                                  for name in sort(__appdata__.posterior_names;
-                                                  by=name -> !__appdata__.posterior(name).any_cached)];
-                            init=[]);
-            id="posterior-table",
-            header_groups=["WarmupHMC" => 3:5, "DynamicHMC" => 6:8],
-            searchable=true,
-            column_menu=false,
-        ),
-        # Keep the existing Enter-to-run action; shared table search owns which
-        # master/detail pairs are visible and never starts inference itself.
-        _="""
-        on keydown[key is 'Enter' and target.type is 'search']
-            halt the event
-            for row in <tr[id^='row-']/> in #posterior-table
-                if row matches ':not([hidden])'
-                    set nextCell to null
-                    for cell in <td[data-status]:not([data-status='success'])/> in row
-                        if nextCell is null set nextCell to cell end
-                    end
-                    if nextCell is not null
-                        set nextCell's @data-batch to ''
-                        send click to nextCell
+    # The posterior master/detail table. A row's detail loads on first
+    # expand (`detail_url`), because building it compiles that posterior's
+    # Stan model; rendering every detail up front made `/` compile the whole
+    # PosteriorDB before its first byte. The rows themselves read only cache
+    # status and cached results. `update_rows` names the posterior whose row a
+    # run action returns in place of the table.
+    posterior_table(update_rows) = master_detail_table(
+        ["Posterior", "Compiles", "Min ESS", "# Grad", "Time", "Min ESS", "# Grad", "Time"],
+        sort(__appdata__.posterior_names;
+             by=name -> !__appdata__.posterior(name).any_cached);
+        key=name -> String(name),
+        master=name -> __appdata__.posterior(name).row_cells(__self__),
+        detail=__appdata__.static_recording ?
+            (_ -> h.em("Per-posterior details are available in the live dashboard.")) :
+            nothing,
+        detail_url=__appdata__.static_recording ? nothing :
+            (name -> string(__self__/"posteriors/$name/detail")),
+        update_rows,
+        id="posterior-table",
+        header_groups=["WarmupHMC" => 3:5, "DynamicHMC" => 6:8],
+        searchable=true,
+        column_menu=false,
+    )
+
+    # The table's sort key `any_cached` is memoized, and a run keeps it so
+    # its row updates in place (a row whose sort position changed would move,
+    # see `posterior_table`). Each page load reads it from disk again, so
+    # the posteriors run since the last load float to the top.
+    @get index() = begin
+        for name in __appdata__.posterior_names
+            DynamicObjects.clear_cache!(__appdata__.posterior(name), :any_cached)
+        end
+        h.div(
+            h.h2("WarmupHMC PosteriorDB Dashboard ($(length(__appdata__.posterior_names)) posteriors)"),
+            h.p(
+                # Examples link disabled — example routes commented out during refactor.
+                # hx_link("/examples")("Examples (progress demo)"),
+                # " | ",
+                h.a(href=__self__/"tests")("Tests"),
+            ),
+            posterior_table(nothing),
+            # Enter in the table search runs the first method that has not passed
+            # in every visible row, by clicking its run link; the shared table
+            # search owns which rows are visible and never starts inference itself.
+            _="""
+            on keydown[key is 'Enter' and target.type is 'search']
+                halt the event
+                for row in <tr[id^='row-']/> in #posterior-table
+                    if row matches ':not([hidden])'
+                        set nextLink to null
+                        for link in <td[data-status]:not([data-status='success']) a[hx-post]/> in row
+                            if nextLink is null set nextLink to link end
+                        end
+                        if nextLink is not null send click to nextLink end
                     end
                 end
             end
-        end
-        """,
-    )
+            """,
+        )
+    end
 
     # Card-grid view. Same posteriors as `/`, just laid out as compact
     # cards with status pills + deep-links instead of a sortable table.
@@ -607,25 +618,45 @@ const APPDATA = WhmcAppData()
     @delete cache() = (clear_mem_caches!(__appdata__); "ok")
 
     # Per-posterior view: routes mounted under /posteriors/<name>/…
+    # `__parent__` is the app root here; every link inside a posterior's
+    # detail is built from it, as on `/`.
     @include posteriors(name::Symbol) = begin
         @get index() = h.div(
             htmxo_breadcrumb([
                 ("Table", string(__parent__), string(__parent__)),
                 (name, nothing, nothing),
             ]),
-            __appdata__.posterior(name).detail_content(__self__),
+            __appdata__.posterior(name).detail_body(__parent__),
         )
+
+        # GET /posteriors/<name>/detail — the table row's lazily loaded detail.
+        @get detail() = __appdata__.posterior(name).detail_body(__parent__)
 
         # Per-(name, method) actions: /posteriors/<name>/result/<method>/{run,cache}
         @include result(method::Symbol) = begin
             # POST /posteriors/<name>/result/<method>/run — (re)compute that result.
-            # `:reparam` returns its own section; the four samplers return
-            # the shared (detail_content, OOB-row-swap) tuple.
+            # `:reparam` returns its own section (its link sits in the detail);
+            # the table's run links get their row back, which replaces the
+            # row in place and reloads its detail if open.
+            # A posterior's statuses, and everything rendered from them, are
+            # memoized; the run changed what is on disk, so drop them before
+            # answering, also when the run fails: `result` with what renders
+            # from it, and the reparam section, which reads its own status.
+            # The sampler values themselves are kept, so another method's run
+            # still in flight stores its result. The sort key `any_cached` is
+            # kept too: the row updates where it is instead of jumping away
+            # from the reader; the next page load re-reads it (`index`).
             @post run() = begin
+                root = __parent__.__parent__
                 p = __appdata__.posterior(name)
-                p.result(method).force!()
-                method == :reparam ? p.reparam.section(__self__) :
-                    [p.detail_content(__self__), p.summary_row(__self__) => "row-$name"]
+                try
+                    p.result(method).force!()
+                finally
+                    DynamicObjects.clear_cache!(p, :result)
+                    DynamicObjects.clear_cache!(p.reparam, :section)
+                end
+                method == :reparam ? p.reparam.section(root) :
+                    root.posterior_table(String(name))
             end
             @delete cache() = __appdata__.posterior(name).result(method).clear!()
         end
@@ -677,7 +708,29 @@ const APPDATA = WhmcAppData()
 end
 
 function __init__()
+    APPDATA[] = WhmcAppData()
     route!(AppContext())
+end
+
+# Compile what a page load needs while the package image is written, so the
+# first `/` after a restart does not spend about 40 s compiling. The workload
+# serves app data of its own over an empty temporary result cache and drops
+# it afterwards, so the image holds no app data and the live cache is never
+# touched.
+@setup_workload begin
+    @compile_workload begin
+        mktempdir() do cache_dir
+            withenv("WHMC_CACHE_DIR" => cache_dir) do
+                APPDATA[] = WhmcAppData()
+                try
+                    route!(AppContext())
+                    prewarm_workload!(AppContext; routes=["/"])
+                finally
+                    APPDATA[] = nothing
+                end
+            end
+        end
+    end
 end
 
 end # module WarmupHMCWeb

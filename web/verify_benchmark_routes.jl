@@ -58,7 +58,7 @@ end
 
 # --- Every file is scheduled for static recording into the docs ---
 println("\nRecording coverage:")
-paths = WarmupHMCWeb.APPDATA.recording_paths
+paths = WarmupHMCWeb.appdata().recording_paths
 check("/benchmarks is recorded", "/benchmarks" in paths)
 for key in keys
     check("/benchmark/$key is recorded", "/benchmark/$key" in paths)

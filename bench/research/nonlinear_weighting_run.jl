@@ -24,6 +24,10 @@
 # schema and the artifact upload still work; the numbers worth quoting come
 # from a deliberate quiet-host run with its SHA recorded. See README.md.
 include(joinpath(@__DIR__, "common.jl"))
+# This historical comparison driver reproduces checked-in Enzyme-versus-
+# ForwardDiff records, so it loads its ForwardDiff arm itself; the shared
+# harness takes its gradients with Enzyme only.
+using ForwardDiff
 
 using WarmupHMC: adaptive_warmup_mcmc
 import JSON
@@ -107,8 +111,8 @@ function build(key)
     spec_info = TARGET_SPECS[key]
     problem, dim, jdata = stan_problem(spec_info.pdb)
     # `AutoForwardDiff()`, NOT the harness's `AD_BACKEND` — the backend is
-    # ENCODED here rather than inherited, so `WHMC_BENCH_AD` does not reach this
-    # driver. Every target in this study is pinned to the backend its measured
+    # ENCODED here rather than inherited, so the harness's backend (selectable by
+    # the former `WHMC_BENCH_AD`) does not reach this driver. Every target in this study is pinned to the backend its measured
     # construction used; a study whose backend comes from the environment is not
     # a study, because the environment is not in the artifact.
     #

@@ -51,6 +51,10 @@
 # Kept as its own script because it explains a result rather than producing one,
 # and because it must run in a process that has not sampled (see README).
 include(joinpath(@__DIR__, "common.jl"))
+# This historical comparison driver reproduces checked-in Enzyme-versus-
+# ForwardDiff records, so it loads its ForwardDiff arm itself; the shared
+# harness takes its gradients with Enzyme only.
+using ForwardDiff
 
 const OUT_DIR = env_dir("WHMC_BENCH_OUT", joinpath(@__DIR__, "results"))
 mkpath(OUT_DIR)

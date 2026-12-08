@@ -303,8 +303,9 @@ const BACKEND_RE = r"\"ad_backend\"\s*:\s*\"([A-Za-z]+)\""
 """Why a driver run directory's NAME disagrees with what its artifact recorded,
 or `nothing`.
 
-`run_reparam_benchmark.jl` takes its backend from `WHMC_BENCH_AD` and its
-output directory from `WHMC_BENCH_OUT`, and nothing ties the two together. A
+`run_reparam_benchmark.jl` took its backend from `WHMC_BENCH_AD` (until the
+Enzyme adoption removed that option) and its output directory from
+`WHMC_BENCH_OUT`, and nothing tied the two together. A
 run with `WHMC_BENCH_OUT=.../forwarddiff-<sha>` and `WHMC_BENCH_AD` unset
 measured Enzyme, recorded `"ad_backend": "enzyme"` correctly, and was filed
 under the ForwardDiff name; `backend_bands.jl` and `quoted_figures.jl` pick the

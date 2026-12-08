@@ -1,11 +1,11 @@
 # The behavioural gate that used to abort `ad_backend.jl` at load time.
 #
 # Everything else in that file was scaffolding for a problem this suite no longer
-# has: with no test `Project.toml`, the suite ran under `--project=.` where
-# ForwardDiff is not a direct dependency, so it had to be pulled in with
-# `Base.require(Base.PkgId(UUID(...), "ForwardDiff"))`. There is a real test
-# environment now (`web/src/test/Project.toml`) and `using ForwardDiff` is all it
-# takes — see the `ADBackend` snippet in `setup.jl`.
+# has: with no test `Project.toml`, the suite ran under `--project=.` where the
+# AD backend was not a direct dependency and had to be pulled in with
+# `Base.require` by UUID. There is a real test environment now
+# (`web/src/test/Project.toml`), and the `ADBackend` snippet in `setup.jl` loads
+# Enzyme with a plain `using`.
 #
 # The gate itself is worth keeping, so here it is as a test rather than as a
 # side effect of loading a file.
@@ -46,7 +46,7 @@
                 WarmupHMC.PartiallyCentered(1.0), WarmupHMC.PartiallyCentered(0.5),
                 0.0, x -> x[1] / 2),
         ]),
-        ADGateTarget(), AutoForwardDiff())
+        ADGateTarget(), AutoEnzyme())
 
     lp, g = LogDensityProblems.logdensity_and_gradient(rp, [0.3, -0.2])
     @test isfinite(lp)

@@ -30,14 +30,14 @@
                                          0.0, x -> x[1] / 2)
             for i in 1:k
         ]),
-        Funnel(k), AutoForwardDiff(),
+        Funnel(k), AutoEnzyme(),
     )
 
     # Centered eight schools wrapped in the PosteriorDB spec (which starts every
     # coordinate at c = 1.0, i.e. fully centered).
     eight_schools_rp() = ReparametrizedProblem(
         reparametrization("eight_schools-eight_schools_centered", 10, nothing),
-        EightSchools(true), AutoForwardDiff(),
+        EightSchools(true), AutoEnzyme(),
     )
 
     @testset "reparametrized end to end" begin

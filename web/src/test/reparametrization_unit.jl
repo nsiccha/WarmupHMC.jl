@@ -1,6 +1,10 @@
 @testitem "Reparametrizations" setup=[Targets, ADBackend, Determinism] tags=[:reparametrization] begin
     using WarmupHMC, Random, LinearAlgebra, LogDensityProblems, Statistics
     using InverseFunctions: inverse
+    # Reference derivatives that share nothing with the Enzyme path under test:
+    # adaptive high-order central differences from an established package.
+    import FiniteDifferences
+    const FDM = FiniteDifferences.central_fdm(5, 1)
     using WarmupHMC: IndexedReparametrization, Reparametrization, PartiallyCentered,
                      ReparametrizedProblem, reparam, reparametrizer, optimize!,
                      reparam_sources, restore_reparam_sources!, find_reparametrization!
@@ -30,7 +34,7 @@
         for (i, c) in enumerate(sources)
     ])
     funnel_problem(sources) =
-        ReparametrizedProblem(funnel_ir(sources), Funnel(length(sources)), AutoForwardDiff())
+        ReparametrizedProblem(funnel_ir(sources), Funnel(length(sources)), AutoEnzyme())
 
     # A three-level funnel: `v` (log-scale) → `mu` (location) → `theta[1:k]`.
     #
@@ -291,7 +295,7 @@
             for _ in 1:10
                 x = randn(rng, 4)
                 ljac, _ = ir(x)
-                J = ForwardDiff.jacobian(z -> ir(z)[2], x)
+                J = only(FiniteDifferences.jacobian(FDM, z -> ir(z)[2], x))
                 @test ljac ≈ log(abs(det(J)))
             end
         end
@@ -326,8 +330,10 @@
                     # the chain rule is assembled correctly.
                     ref = fd_gradient(z -> LogDensityProblems.logdensity(rp, z), x)
                     @test g ≈ ref rtol = 1e-5
-                    # Cross-check against full AD through the composed density.
-                    @test g ≈ ForwardDiff.gradient(z -> LogDensityProblems.logdensity(rp, z), x) rtol = 1e-9
+                    # Tighter cross-check against fifth-order central differences of
+                    # the composed density (FiniteDifferences.jl), no AD system at all.
+                    fdm = only(FiniteDifferences.grad(FDM, z -> LogDensityProblems.logdensity(rp, z), x))
+                    @test g ≈ fdm rtol = 1e-9
                 end
             end
         end
@@ -511,7 +517,7 @@
                                              x -> x[2], x -> x[1] / 2)
                 for (i, c) in enumerate(cs)
             ])
-            prob_of(cs) = ReparametrizedProblem(ir_of(cs), NestedFunnel(k), AutoForwardDiff())
+            prob_of(cs) = ReparametrizedProblem(ir_of(cs), NestedFunnel(k), AutoEnzyme())
 
             rp = prob_of(ones(k))
             n = 400
@@ -550,7 +556,7 @@
                                               loc_accessor(2), log_scale)
                  for (i, c) in enumerate(cs[2:end])]))
             coupled_problem(cs) =
-                ReparametrizedProblem(coupled_ir(cs), NestedFunnel(k), AutoForwardDiff())
+                ReparametrizedProblem(coupled_ir(cs), NestedFunnel(k), AutoEnzyme())
 
             # Both invariants the sampler needs out of the seam: the MODEL point each
             # column denotes must not move, and the stored gradient must be the one

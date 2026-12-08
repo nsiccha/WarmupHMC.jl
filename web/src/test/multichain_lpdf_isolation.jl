@@ -19,7 +19,7 @@
     # satisfied by a target that happens to adapt to the same answer on every chain.
 
     # Ill-conditioned diagonal Gaussian — supplies its own gradient, so nothing here
-    # needs ForwardDiff / DifferentiationInterface.
+    # needs an AD backend or DifferentiationInterface.
     struct _IsoGauss{V}
         sigma::V
     end

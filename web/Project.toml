@@ -34,7 +34,8 @@ Treebars = "e1e568c4-3a56-40a4-95fa-9b9c6c16fccb"
 WarmupHMC = "60658175-6863-4866-a322-ab51a11c0cfe"
 
 [compat]
-HTMXObjects = "0.1.1"
+DynamicObjects = "0.5.26"
+HTMXObjects = "0.1.218"
 
 [sources.WarmupHMC]
 path = ".."

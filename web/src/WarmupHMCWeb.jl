@@ -484,33 +484,42 @@ const APPDATA = WhmcAppData()
         column_menu=false,
     )
 
-    @get index() = h.div(
-        h.h2("WarmupHMC PosteriorDB Dashboard ($(length(__appdata__.posterior_names)) posteriors)"),
-        h.p(
-            # Examples link disabled — example routes commented out during refactor.
-            # hx_link("/examples")("Examples (progress demo)"),
-            # " | ",
-            h.a(href=__self__/"tests")("Tests"),
-        ),
-        posterior_table(nothing),
-        # Enter in the table search runs the first method that has not passed
-        # in every visible row, by clicking its run link; the shared table
-        # search owns which rows are visible and never starts inference itself.
-        _="""
-        on keydown[key is 'Enter' and target.type is 'search']
-            halt the event
-            for row in <tr[id^='row-']/> in #posterior-table
-                if row matches ':not([hidden])'
-                    set nextLink to null
-                    for link in <td[data-status]:not([data-status='success']) a[hx-post]/> in row
-                        if nextLink is null set nextLink to link end
+    # The table's sort key `any_cached` is memoized, and a run keeps it so
+    # its row updates in place (a row whose sort position changed would move,
+    # see `posterior_table`). Each page load reads it from disk again, so
+    # the posteriors run since the last load float to the top.
+    @get index() = begin
+        for name in __appdata__.posterior_names
+            DynamicObjects.clear_cache!(__appdata__.posterior(name), :any_cached)
+        end
+        h.div(
+            h.h2("WarmupHMC PosteriorDB Dashboard ($(length(__appdata__.posterior_names)) posteriors)"),
+            h.p(
+                # Examples link disabled — example routes commented out during refactor.
+                # hx_link("/examples")("Examples (progress demo)"),
+                # " | ",
+                h.a(href=__self__/"tests")("Tests"),
+            ),
+            posterior_table(nothing),
+            # Enter in the table search runs the first method that has not passed
+            # in every visible row, by clicking its run link; the shared table
+            # search owns which rows are visible and never starts inference itself.
+            _="""
+            on keydown[key is 'Enter' and target.type is 'search']
+                halt the event
+                for row in <tr[id^='row-']/> in #posterior-table
+                    if row matches ':not([hidden])'
+                        set nextLink to null
+                        for link in <td[data-status]:not([data-status='success']) a[hx-post]/> in row
+                            if nextLink is null set nextLink to link end
+                        end
+                        if nextLink is not null send click to nextLink end
                     end
-                    if nextLink is not null send click to nextLink end
                 end
             end
-        end
-        """,
-    )
+            """,
+        )
+    end
 
     # Card-grid view. Same posteriors as `/`, just laid out as compact
     # cards with status pills + deep-links instead of a sortable table.
@@ -602,7 +611,7 @@ const APPDATA = WhmcAppData()
             # The sampler values themselves are kept, so another method's run
             # still in flight stores its result. The sort key `any_cached` is
             # kept too: the row updates where it is instead of jumping away
-            # from the reader.
+            # from the reader; the next page load re-reads it (`index`).
             @post run() = begin
                 root = __parent__.__parent__
                 p = __appdata__.posterior(name)

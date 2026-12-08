@@ -11,12 +11,19 @@
     #
     # `.github/scripts/instantiate.jl` relies on the pair too: in its CI modes it
     # develops both packages from one clone, or replaces both with the registered
-    # release, and refuses a pair that does not come from one commit.
+    # release, and refuses a pair that does not come from one commit. Those modes
+    # (`WARMUPHMC_ENZYME` set) rewrite the two sources of the environment they set
+    # up for the rest of the job, so there the committed file is the one checked.
 
     root = pkgdir(WarmupHMC)
-    environments = ["test", joinpath("web", "src", "test"), joinpath("web", "app")]
+    function pinned_project(environment)
+        isempty(get(ENV, "WARMUPHMC_ENZYME", "")) &&
+            return TOML.parsefile(joinpath(root, environment, "Project.toml"))
+        TOML.parse(read(`git -C $root show HEAD:$environment/Project.toml`, String))
+    end
+    environments = ["test", "web/src/test", "web/app"]
     pins = map(environments) do environment
-        project = TOML.parsefile(joinpath(root, environment, "Project.toml"))
+        project = pinned_project(environment)
         sources = get(project, "sources", Dict())
         enzyme = get(sources, "Enzyme", nothing)
         core = get(sources, "EnzymeCore", nothing)

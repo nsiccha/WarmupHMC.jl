@@ -12,6 +12,7 @@ using BridgeStan, StanLogDensityProblems, JSON
 using DifferentiationInterface
 using Random
 using LinearAlgebra
+using PrecompileTools: @setup_workload, @compile_workload
 
 include("posteriordb_reparametrizations.jl")
 include(joinpath(@__DIR__, "..", "..", "bench", "research", "evidence_semantics.jl"))
@@ -429,7 +430,17 @@ benchmark_load(key) = BenchmarkEvidence.benchmark_load(key)
     end
 end
 
-const APPDATA = WhmcAppData()
+# The live app data. It is made when the package loads (`__init__`), never
+# while the package image is written: the precompile workload at the end of
+# this module memoizes on an instance of its own (the cache directory, every
+# status it reads), and an image keeps whatever a module-level object holds.
+const APPDATA = Ref{Union{Nothing,WhmcAppData}}(nothing)
+function appdata()
+    data = APPDATA[]
+    data === nothing &&
+        error("WarmupHMCWeb has no app data: `__init__` makes it when the package loads")
+    data
+end
 
 # ============================================================
 # AppContext — ephemeral per-request DO. Holds rendering / page chrome
@@ -437,7 +448,7 @@ const APPDATA = WhmcAppData()
 # ============================================================
 
 @htmx struct AppContext
-    __appdata__ = APPDATA
+    __appdata__ = appdata()
 
     # NOTE: deliberately NOT destructuring `(; posterior, posterior_names) =
     # __appdata__` — that would bind the names as AppContext properties and
@@ -674,7 +685,29 @@ const APPDATA = WhmcAppData()
 end
 
 function __init__()
+    APPDATA[] = WhmcAppData()
     route!(AppContext())
+end
+
+# Compile what a page load needs while the package image is written, so the
+# first `/` after a restart does not spend about 40 s compiling. The workload
+# serves app data of its own over an empty temporary result cache and drops
+# it afterwards, so the image holds no app data and the live cache is never
+# touched.
+@setup_workload begin
+    @compile_workload begin
+        mktempdir() do cache_dir
+            withenv("WHMC_CACHE_DIR" => cache_dir) do
+                APPDATA[] = WhmcAppData()
+                try
+                    route!(AppContext())
+                    prewarm_workload!(AppContext; routes=["/"])
+                finally
+                    APPDATA[] = nothing
+                end
+            end
+        end
+    end
 end
 
 end # module WarmupHMCWeb

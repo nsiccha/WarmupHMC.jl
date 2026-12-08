@@ -46,3 +46,6 @@ path = ".."
 [sources.PosteriorDB]
 url = "https://github.com/nsiccha/PosteriorDB.jl.git"
 rev = "baad98f128b7605de5222b60d58e003349365918"
+
+[extras]
+Enzyme_jll = "7cc45869-7501-5eee-bdea-0790c847d4ef"

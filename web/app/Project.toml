@@ -28,11 +28,11 @@ rev = "baad98f128b7605de5222b60d58e003349365918"
 # The same commit as `test/Project.toml`; `Enzyme_jll` in [extras] lets the
 # commit's native build, written as `Enzyme_jll` preferences, take effect.
 [sources.Enzyme]
-url = "https://github.com/nsiccha/Enzyme.jl"
+url = "https://github.com/nsiccha/Enzyme.jl.git"
 rev = "c04728b3c26c185c5f709e48006e9f81b382ea2f"
 
 [sources.EnzymeCore]
-url = "https://github.com/nsiccha/Enzyme.jl"
+url = "https://github.com/nsiccha/Enzyme.jl.git"
 rev = "c04728b3c26c185c5f709e48006e9f81b382ea2f"
 subdir = "lib/EnzymeCore"
 

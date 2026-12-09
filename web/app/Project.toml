@@ -9,7 +9,7 @@ WarmupHMCWeb = "e35b0f4b-5542-4005-80b0-02919d7e754a"
 
 [compat]
 DynamicObjects = "0.5.26"
-HTMXObjects = "0.1.218"
+HTMXObjects = "0.1.255"
 
 [sources.WarmupHMC]
 path = "../.."

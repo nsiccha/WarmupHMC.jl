@@ -10,11 +10,37 @@ using MCMCDiagnosticTools
 using Statistics
 using BridgeStan, StanLogDensityProblems, JSON
 using DifferentiationInterface
+import Enzyme
 using Random
 using LinearAlgebra
 using PrecompileTools: @setup_workload, @compile_workload
 
 include("posteriordb_reparametrizations.jl")
+
+"""
+    reparam_backend() -> AutoEnzyme
+
+The AD backend of the dashboard's reparametrized sampling: a bare `AutoEnzyme()`,
+the backend the `ReparametrizedProblem` docstring recommends.
+
+The dashboard serves requests on several threads, so a gradient can run while
+another thread allocates. It therefore first requires the Enzyme repairs that keep
+reverse gradients sound beside other threads and first derivative compiles free of
+deadlocks (`concurrent_gc_safepoints`, `concurrent_compile`; enzyme-use, "Reverse
+gradients beside other threads"). They are on Enzyme's `dogfood` line, which
+`web/app/Project.toml` pins; registered Enzyme lacks them and is refused here.
+"""
+function reparam_backend()
+    isdefined(Enzyme, :require_dogfood_repairs) || error(
+        "The WarmupHMC dashboard takes Enzyme gradients beside other threads and needs " *
+        "Enzyme's dogfood line (https://github.com/nsiccha/Enzyme.jl, branch `dogfood`, " *
+        "pinned in web/app/Project.toml). This Enzyme $(pkgversion(Enzyme)), loaded from " *
+        "$(pkgdir(Enzyme)), has no dogfood repair checks.")
+    Enzyme.require_dogfood_repairs(:concurrent_gc_safepoints, :concurrent_compile;
+        requester = "the WarmupHMC dashboard's reparametrized sampling")
+    AutoEnzyme()
+end
+
 include(joinpath(@__DIR__, "..", "..", "bench", "research", "evidence_semantics.jl"))
 const BenchmarkEvidence = WarmupHMCBenchmarkEvidence
 
@@ -237,13 +263,10 @@ benchmark_load(key) = BenchmarkEvidence.benchmark_load(key)
                                      PosteriorDB.load(PosteriorDB.dataset(pdb_posterior)))
             no_spec = isempty(spec.pairs)
 
-            @cached v"1" value = begin
-                # Harness choice, NOT a recommendation: ForwardDiff is already
-                # here transitively via Pathfinder, while loading Enzyme would
-                # add its compile cost to this interactive app. The documented
-                # production backend is a bare `AutoEnzyme()`; this route uses
-                # ForwardDiff only to keep the web harness lightweight.
-                rp   = ReparametrizedProblem(spec, problem, AutoForwardDiff())
+            # v"2": results cached before v"2" were sampled with ForwardDiff
+            # gradients.
+            @cached v"2" value = begin
+                rp   = ReparametrizedProblem(spec, problem, reparam_backend())
                 init = WarmupHMC.initialize_mcmc(problem, missing; rng, progress=nothing)
                 WarmupHMC.count_and_time(rp) do cp
                     adaptive_warmup_mcmc(rng, cp; n_draws, init)

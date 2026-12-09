@@ -24,24 +24,22 @@ end
 
 # --- AD backend --------------------------------------------------------------
 @testsnippet ADBackend begin
-    using ForwardDiff, DifferentiationInterface
+    using Enzyme, DifferentiationInterface
 
     # `ReparametrizedProblem` computes gradients through DifferentiationInterface,
     # which IS a direct dependency of WarmupHMC. The *backend* is not: WarmupHMC
     # is backend-agnostic and the caller supplies one.
     #
-    # `AutoForwardDiff` is pinned across this suite because it is what the FROZEN
-    # GOLDEN BASELINES in `golden_awm.jl` were recorded against. That is the only
-    # reason — it is NOT a recommendation. New code should use a reverse-mode
-    # backend; see the `ReparametrizedProblem` docstring, and `enzyme.jl` for what
-    # that actually requires in practice.
+    # The suite uses `AutoEnzyme()`, the backend the `ReparametrizedProblem`
+    # docstring recommends, from the Enzyme `dogfood` line that
+    # `web/src/test/Project.toml` pins. It used `AutoForwardDiff()` until the
+    # Enzyme adoption (todo `0e1dlis`): WarmupHMC's own code takes its gradients
+    # with Enzyme. `enzyme.jl` covers the other accepted Enzyme spellings.
     #
-    # This snippet replaces `ad_backend.jl`, whose entire `Base.require`-by-UUID
-    # loader existed only because there was no test `Project.toml`: ForwardDiff is
-    # not a direct dependency of WarmupHMC (it arrives transitively via
-    # Pathfinder), so a plain `using ForwardDiff` failed under `--project=.`.
-    # There is a test environment now and a plain `using` is all it takes. That
-    # file's behavioural gate survives as its own item in `ad_backend_gate.jl`.
+    # Loading Enzyme is what makes `AutoEnzyme()` usable: it is a backend handle,
+    # and DifferentiationInterface differentiates through it only once Enzyme is
+    # loaded in the session. The behavioural gate of the old `ad_backend.jl`
+    # survives as its own item in `ad_backend_gate.jl`.
 end
 
 # --- Targets -----------------------------------------------------------------

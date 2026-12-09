@@ -1,5 +1,7 @@
 [deps]
 DynamicObjects = "23d02862-63fe-4c6e-8fdb-1d52cbbd39d5"
+Enzyme = "7da242da-08ed-463a-9acd-ee780be4f1d9"
+EnzymeCore = "f151be2c-9106-41f4-ab19-57ee4f262869"
 HTMX = "27f3e1ef-6ef8-44dc-9e9a-2fb23ed44e83"
 HTMXObjects = "b12ef442-5798-4353-80f3-9562b03a0cb6"
 PosteriorDB = "1c4bc282-d2f5-44f9-b6d1-8c4424a23ad4"
@@ -20,3 +22,19 @@ path = ".."
 [sources.PosteriorDB]
 url = "https://github.com/nsiccha/PosteriorDB.jl.git"
 rev = "baad98f128b7605de5222b60d58e003349365918"
+
+# The dashboard takes Enzyme gradients beside its server threads and requires
+# the dogfood line's thread-safety repairs (`WarmupHMCWeb.reparam_backend`).
+# The same commit as `test/Project.toml`; `Enzyme_jll` in [extras] lets the
+# commit's native build, written as `Enzyme_jll` preferences, take effect.
+[sources.Enzyme]
+url = "https://github.com/nsiccha/Enzyme.jl.git"
+rev = "c04728b3c26c185c5f709e48006e9f81b382ea2f"
+
+[sources.EnzymeCore]
+url = "https://github.com/nsiccha/Enzyme.jl.git"
+rev = "c04728b3c26c185c5f709e48006e9f81b382ea2f"
+subdir = "lib/EnzymeCore"
+
+[extras]
+Enzyme_jll = "7cc45869-7501-5eee-bdea-0790c847d4ef"

@@ -15,7 +15,7 @@
 # old `check` mode is gone: it duplicated what the test item asserts, and the
 # item reports the same diffs.
 
-using ForwardDiff, DifferentiationInterface
+using Enzyme, DifferentiationInterface
 using LinearAlgebra: BLAS
 
 # Same pin as the suite's `Determinism` snippet — a baseline captured under

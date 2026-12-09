@@ -54,13 +54,13 @@ using LinearAlgebra
 BLAS.set_num_threads(1)   # required for run-to-run reproducibility at a fixed seed
 
 using WarmupHMC, PosteriorDB, LogDensityProblems, StanLogDensityProblems, BridgeStan
-using DifferentiationInterface, ForwardDiff, Enzyme
+using DifferentiationInterface, Enzyme
 
 """
-    bench_ad_backend()
+    AD_BACKEND
 
 The DifferentiationInterface backend the `ReparametrizedProblem` wrapper
-differentiates the transform with, from `WHMC_BENCH_AD`.
+differentiates the transform with: Enzyme in reverse mode.
 
 Reverse mode is the rule. The objective is `x -> ljac(x) + dot(g_y, y(x))` —
 scalar in the *full* parameter vector, with the inner gradient `g_y` frozen — so
@@ -68,28 +68,20 @@ forward mode costs `ceil(d / chunksize)` sweeps of the transform per gradient
 where reverse mode costs one, and the gap opens exactly on the high-dimensional
 hierarchical models this benchmark targets.
 
-`forwarddiff` is kept ONLY so the two can be measured against each other on one
-base. It is not a supported configuration; it is the control that shows how much
-of the wrapper's cost was the backend rather than the method. Note the backend
-package must be loaded for the ADTypes object to work at all, which is why both
-are `using`ed above.
+It keeps `function_annotation = Enzyme.Const` to reproduce this driver's
+historical configuration. Current package use accepts a bare `AutoEnzyme()`; see
+`docs/src/guides/reparametrization.md`. A result from this driver must state the
+backend configuration actually measured, and records it as `ad_backend`.
 
-The Enzyme branch retains `function_annotation = Enzyme.Const` to reproduce
-this driver's historical configuration. Current package use accepts a bare
-`AutoEnzyme()`; see `docs/src/guides/reparametrization.md`. A result from this
-driver must state the backend configuration actually measured. Historical
-benchmark dumps and their prose timings are no longer part of the manual.
-
+Until the Enzyme adoption (todo `0e1dlis`), `WHMC_BENCH_AD=forwarddiff` selected
+`AutoForwardDiff()` here, only as a control for measuring the two against each
+other. That option is gone: WarmupHMC's own code takes its gradients with Enzyme.
+The checked-in records it produced (`forwarddiff-<sha>` result directories,
+`RESULTS.md`, `backend_bands.jl`) stay readable as history; their `ad_backend`
+field says which backend each measured.
 """
-function bench_ad_backend()
-    name = lowercase(get(ENV, "WHMC_BENCH_AD", "enzyme"))
-    name == "enzyme"      && return AutoEnzyme(; function_annotation = Enzyme.Const)
-    name == "forwarddiff" && return AutoForwardDiff()
-    error("WHMC_BENCH_AD must be \"enzyme\" or \"forwarddiff\", got $(repr(name))")
-end
-
-const AD_BACKEND = bench_ad_backend()
-const AD_BACKEND_NAME = lowercase(get(ENV, "WHMC_BENCH_AD", "enzyme"))
+const AD_BACKEND = AutoEnzyme(; function_annotation = Enzyme.Const)
+const AD_BACKEND_NAME = "enzyme"
 
 using WarmupHMC: ReparametrizedProblem, IndexedReparametrization, PartiallyCentered,
                  Reparametrization

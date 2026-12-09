@@ -32,7 +32,7 @@
         IndexedReparametrization([
             2 => Reparametrization(PartiallyCentered(1.0), PartiallyCentered(0.0), 1000.0, 0.0),
         ]),
-        _CpProbe(), AutoForwardDiff(),
+        _CpProbe(), AutoEnzyme(),
     )
 
     cfg = (; n_draws=200, monitor_ess=false, progress=nothing,
@@ -170,7 +170,7 @@
                     1 => Reparametrization(PartiallyCentered(1.0), PartiallyCentered(0.0),
                                            1000.0, 0.0),
                 ]),
-                _CpProbe(), AutoForwardDiff(),
+                _CpProbe(), AutoEnzyme(),
             )
             @test_throws ArgumentError back_transform(payload, other_rp, raw)
 

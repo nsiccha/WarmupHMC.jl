@@ -36,7 +36,7 @@ WarmupHMC = "60658175-6863-4866-a322-ab51a11c0cfe"
 
 [compat]
 DynamicObjects = "0.5.26"
-HTMXObjects = "0.1.218"
+HTMXObjects = "0.1.255"
 PrecompileTools = "1"
 
 [sources.WarmupHMC]

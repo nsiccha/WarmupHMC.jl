@@ -306,12 +306,14 @@ benchmark_load(key) = BenchmarkEvidence.benchmark_load(key)
             # of the row's own, so clicking it runs this method instead of
             # toggling the row's detail. The run answers with the row's update
             # (`posterior_table` with `update_rows`), which replaces the row
-            # in place and reloads its detail if open; a slow run shows its
-            # progress in this cell meanwhile. The batch runner (search Enter
-            # handler) clicks the same links, found through
+            # in place and reloads its detail if open. The link targets its
+            # row, which `posterior_table` marks live: during a slow run the
+            # row keeps its cells, and the progress shows in a row of its own
+            # below the row's detail until the update lands. The batch runner
+            # (search Enter handler) clicks the same links, found through
             # `td[data-status]:not([data-status="success"]) a[hx-post]`.
             run_cell(text, root, data_status) = h.td(
-                h.a(text; href="#", hx_post=run_url(root), hx_target="closest td");
+                h.a(text; href="#", hx_post=run_url(root), hx_target="closest tr");
                 data_status)
 
             # Compile-status cell (PASS/FAIL/-) for the "Compiles" column.
@@ -476,13 +478,16 @@ end
     # Stan model; rendering every detail up front made `/` compile the whole
     # PosteriorDB before its first byte. The rows themselves read only cache
     # status and cached results. `update_rows` names the posterior whose row a
-    # run action returns in place of the table.
+    # run action returns in place of the table. Every master row is marked
+    # live (`data-htmxo-live`), the update's row included, so each run shows
+    # its progress in a row below the row's detail (HTMXObjects ≥ 0.1.255).
     posterior_table(update_rows) = master_detail_table(
         ["Posterior", "Compiles", "Min ESS", "# Grad", "Time", "Min ESS", "# Grad", "Time"],
         sort(__appdata__.posterior_names;
              by=name -> !__appdata__.posterior(name).any_cached);
         key=name -> String(name),
         master=name -> __appdata__.posterior(name).row_cells(__self__),
+        master_attrs=_ -> (data_htmxo_live="",),
         detail=__appdata__.static_recording ?
             (_ -> h.em("Per-posterior details are available in the live dashboard.")) :
             nothing,

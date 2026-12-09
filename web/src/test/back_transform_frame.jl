@@ -36,7 +36,7 @@
         IndexedReparametrization([
             2 => Reparametrization(PartiallyCentered(1.0), PartiallyCentered(0.0), 1000.0, 0.0),
         ]),
-        _FrameProbe(), AutoForwardDiff(),
+        _FrameProbe(), AutoEnzyme(),
     )
 
     @testset "finalizers report draws in the model frame regardless of nonlinear_adapt" begin

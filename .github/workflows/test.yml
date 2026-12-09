@@ -41,6 +41,15 @@ jobs:
         # restarted and ran BYTE-IDENTICAL to the plain sampler. The medians
         # stayed green throughout — the adapting seeds carried them. Relaxing
         # this back to `>= 3` restores exactly that blind spot.
+    env:
+      # Both test environments take their gradients with Enzyme and pin its
+      # `dogfood` line. Its native library has a public build for Linux x86_64
+      # with Julia 1.10 and 1.13 only, so those two rows use it (`public`); the
+      # other seven run the same items on the registered Enzyme release with its
+      # own library (`registered`, decision `018vwpu`). The setup step prints
+      # which Enzyme each row loaded (`WARMUPHMC_ENZYME ...`).
+      # `.github/scripts/instantiate.jl` documents both modes.
+      WARMUPHMC_ENZYME: ${{ (matrix.os == 'ubuntu-latest' && matrix.julia-version != 'pre') && 'public' || 'registered' }}
     steps:
       - uses: actions/checkout@v7
       - uses: julia-actions/setup-julia@v3
@@ -54,43 +63,40 @@ jobs:
         # at `web/src/test/runtests.jl`, alongside the package-level suite now
         # rooted at `test/runtests.jl`; invoke the web suite by its real path.
         #
-        # `--skip-tag=enzyme` is what keeps Enzyme out of all nine rows; the job
-        # below runs those items once. Skipping a tag is a no-op if no item
-        # carries it, so this stays correct if the Enzyme items are ever removed.
+        # `--skip-tag=enzyme` leaves `enzyme.jl`'s annotation-variant item to the
+        # dedicated job below. Skipping a tag is a no-op if no item carries it.
         run: julia --project=web/src/test -e 'include("web/src/test/runtests.jl")' -- --skip-tag=enzyme
       - name: Instantiate the package test environment
         run: julia --project=test .github/scripts/instantiate.jl
       - name: Run package tests
         run: julia --project=test -e 'include("test/runtests.jl")'
 
-  # Reverse-mode (Enzyme) coverage — ONE job, deliberately outside the matrix
-  # above.
+  # Every accepted Enzyme spelling (`web/src/test/enzyme.jl`, tag `:enzyme`) on
+  # the platforms where the pinned dogfood commit's native library has a public
+  # build: Linux x86_64 with Julia 1.10 (LLVM 15) and 1.13 (LLVM 20). The setup
+  # develops Enzyme and EnzymeCore from one clone of the pinned commit, installs
+  # that build with Enzyme.jl's `deps/dogfood-libenzyme/install.jl`, and runs
+  # Enzyme.jl's provenance canaries (loaded source paths, library SHA256s,
+  # `Enzyme.dogfood_libenzyme().matches`) before any test.
   #
-  # The rest of the suite pins `AutoForwardDiff()`, which is the one backend
-  # immune to the failures this job exists to catch: `dbde8d2` broke
-  # `Enzyme.Const` — the backend the `ReparametrizedProblem` docstring and both
-  # docs pages recommend — and landed fully green, because nothing committed
-  # here executed a reverse-mode backend.
-  #
-  # Not folded into the matrix: Enzyme's compile is heavy and the matrix is nine
-  # rows, so that would be nine Enzyme builds per push. Not added to the root
-  # `Project.toml` either — that would make WarmupHMC itself hard-depend on one
-  # specific AD backend, which is the opposite of the `ad_backend=nothing`,
-  # user-supplies-the-backend design.
-  #
-  # It is no longer a separate ENVIRONMENT, though. `web/src/test/enzyme/` had
-  # its own `Project.toml` to keep Enzyme out of the matrix; a `:enzyme` tag on
-  # the item does the same job with one manifest instead of two, so the two jobs
-  # can no longer drift apart in what they resolve.
+  # `dbde8d2` once broke `Enzyme.Const` at the joint-transport site and landed
+  # fully green, because nothing committed here then executed a reverse-mode
+  # backend; this job is what would catch that coming back.
   enzyme:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        julia-version: ['1.10', '1.13']
+    env:
+      WARMUPHMC_ENZYME: public
     steps:
       - uses: actions/checkout@v7
       - uses: julia-actions/setup-julia@v3
         with:
-          version: '1'
+          version: ${{ matrix.julia-version }}
       - uses: julia-actions/cache@v3
-      - name: Instantiate the test environment
+      - name: Instantiate the test environment and the dogfood native build
         run: julia --project=web/src/test .github/scripts/instantiate.jl
       - name: Run the Enzyme items
         # `--tag=enzyme` errors if it matches nothing, so deleting or retagging

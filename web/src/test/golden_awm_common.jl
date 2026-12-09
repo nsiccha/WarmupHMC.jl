@@ -5,9 +5,11 @@
 # cannot drift apart. It defines no testsets and asserts nothing.
 #
 # A caller must already have the `targets.jl` targets (`DiagGaussian`, `Funnel`)
-# and `AutoForwardDiff` in scope — the test item gets both from its
+# and Enzyme's `AutoEnzyme` in scope — the test item gets both from its
 # `setup=[Targets, ADBackend]`, the capture script `include`s/`using`s them
-# itself.
+# itself. A local `golden_awm.jls` captured before the Enzyme adoption was
+# recorded with `AutoForwardDiff()`; recapture it, since the reparametrized
+# funnel's draws now follow Enzyme's gradients.
 
 using WarmupHMC, Random, LogDensityProblems, LinearAlgebra, Serialization, Statistics
 using WarmupHMC: reparam_sources, reparametrizer
@@ -30,7 +32,7 @@ reparam_funnel(k=5) = ReparametrizedProblem(
         i => Reparametrization(PartiallyCentered(1.0), PartiallyCentered(1.0), x -> 0.0, x -> x[1] / 2)
         for i in 2:(k + 1)
     ]),
-    Funnel(k), AutoForwardDiff(),
+    Funnel(k), AutoEnzyme(),
 )
 
 function run_sampler(lpdf)

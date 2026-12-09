@@ -5,6 +5,10 @@
 # SOURCE centering, since WarmupHMC and I measured different ratios (22x vs 8.8x)
 # on the same target with different `c`. Both are varied below.
 include(joinpath(@__DIR__, "common.jl"))
+# This historical comparison driver reproduces checked-in Enzyme-versus-
+# ForwardDiff records, so it loads its ForwardDiff arm itself; the shared
+# harness takes its gradients with Enzyme only.
+using ForwardDiff
 
 # Same knob as the driver, for the same reason: these scripts overwrite their
 # JSON unconditionally, so a quick low-round smoke run silently replaces the

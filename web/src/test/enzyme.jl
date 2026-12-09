@@ -1,19 +1,21 @@
 # Reverse-mode (Enzyme) coverage for `ReparametrizedProblem`.
 #
-# WHY IT EXISTS: every other item in this suite pins `AutoForwardDiff()`, which is
-# the one backend immune to the failure modes below. `dbde8d2` broke
-# `Enzyme.Const` at the joint-transport site — the backend the
-# `ReparametrizedProblem` docstring and both docs pages tell people to use — and
-# landed fully green, because nothing committed here executed a reverse-mode
-# backend. `aac6489` has since made that site exact and provable; this item is
+# WHY IT EXISTS: the rest of this suite takes its gradients with a bare
+# `AutoEnzyme()`, the documented backend. This item checks every ACCEPTED Enzyme
+# spelling (bare, `Const`, `Duplicated`, runtime activity) against a closed form.
+# `dbde8d2` once broke `Enzyme.Const` at the joint-transport site and landed fully
+# green, because nothing committed here executed a reverse-mode backend then
+# (every other item used `AutoForwardDiff()` until the Enzyme adoption, todo
+# `0e1dlis`). `aac6489` has since made that site exact and provable; this item is
 # what made the break visible and is what would catch it coming back.
 #
-# WHY IT IS TAGGED: Enzyme's compile is heavy and the CI matrix is nine rows, so
-# `--skip-tag=enzyme` keeps it out of all nine and one `ubuntu-latest` job runs
-# `--tag=enzyme`. Before the TestItemRunner migration this was a whole separate
-# environment (`web/src/test/enzyme/` with its own `Project.toml` and CI job); a
-# tag is the same isolation without the second manifest to keep resolved. This is
-# the arrangement StanBlocks uses for its `:bridgestan` items.
+# WHY IT IS TAGGED: the dedicated `enzyme` CI job runs `--tag=enzyme` on Linux
+# x86_64 with Julia 1.10 and 1.13, the platforms with a public build of the
+# dogfood line's native library, after Enzyme.jl's own provenance canaries.
+# The nine-row matrix passes `--skip-tag=enzyme`. Before the TestItemRunner
+# migration this was a whole separate environment (`web/src/test/enzyme/` with
+# its own `Project.toml` and CI job); a tag is the same isolation without the
+# second manifest to keep resolved.
 #
 # THE REFERENCE IS A CLOSED FORM, not a second AD system: two AD backends
 # agreeing does not establish that the objective is right, and the objective —

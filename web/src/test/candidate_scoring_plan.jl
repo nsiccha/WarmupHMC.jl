@@ -174,7 +174,7 @@
         plan = invariant_plan()
         ir = make_ir([0.2, 0.6, 0.9])
         rp = ReparametrizedProblem(
-            ir, Funnel(K), AutoForwardDiff(); scoring_plan=plan,
+            ir, Funnel(K), AutoEnzyme(); scoring_plan=plan,
         )
         online = WarmupHMC.NonlinearRecorder(rp; mode=:linear_pool)
         @test WarmupHMC._effective_nonlinear_evidence(online, rp) === :all_good_leaves
@@ -191,7 +191,7 @@
         @test all(candidates -> all(loss -> loss.weight == 3, last.(candidates.pairs)),
                   last.(online.online.pairs))
 
-        ordinary = ReparametrizedProblem(make_ir([0.2, 0.6, 0.9]), Funnel(K), AutoForwardDiff())
+        ordinary = ReparametrizedProblem(make_ir([0.2, 0.6, 0.9]), Funnel(K), AutoEnzyme())
         retained_halo = WarmupHMC.NonlinearRecorder(ordinary; mode=:linear_pool)
         WarmupHMC.record_nonlinear!(retained_halo, ordinary, leaves, 0.25)
         @test all(candidates -> all(loss -> iszero(loss.weight), last.(candidates.pairs)),
@@ -204,7 +204,7 @@
             ) for idx in 2:(1 + groups * K)
         ])
         many_rp = ReparametrizedProblem(
-            many_ir, Funnel(groups * K), AutoForwardDiff();
+            many_ir, Funnel(groups * K), AutoEnzyme();
             scoring_plan=CandidateScoringPlan((args...) -> nothing, (args...) -> nothing),
         )
         many = WarmupHMC.NonlinearRecorder(many_rp; mode=:linear_pool)
@@ -233,7 +233,7 @@
         @test isnothing(WarmupHMC._check_candidate_scoring_compatible(
             (; custom_candidate_scoring=true), rp,
         ))
-        ordinary = ReparametrizedProblem(make_ir([0.2, 0.6, 0.9]), Funnel(K), AutoForwardDiff())
+        ordinary = ReparametrizedProblem(make_ir([0.2, 0.6, 0.9]), Funnel(K), AutoEnzyme())
         @test_throws ArgumentError WarmupHMC._check_candidate_scoring_compatible(
             (; custom_candidate_scoring=true), ordinary,
         )
@@ -255,7 +255,7 @@
             synchronize! = sync!,
         )
         ir = make_ir(fill(1.0, K))
-        rp = ReparametrizedProblem(ir, Funnel(K), AutoForwardDiff(); scoring_plan=plan)
+        rp = ReparametrizedProblem(ir, Funnel(K), AutoEnzyme(); scoring_plan=plan)
         @test synchronized == ones(K)
         @test calls[] == 1
 

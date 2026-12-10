@@ -179,22 +179,17 @@ example above, are not affected. The limitation is tracked upstream as
 
 ## Markov chains
 
-A latent random walk, AR(1) series or discretely observed Ornstein–Uhlenbeck
-process has no single good frame: centred, it mixes badly through unobserved
-stretches; non-centred, its step size falls with the series' length where
-observations pin its slow modes.
-`MarkovChain(states; log_scale, coefficient, drift, initial)` lets warm-up choose
-per time step.
+`MarkovChain(states; log_scale, coefficient, drift, initial)` adapts random
+walks, AR(1) series and discretely observed Ornstein–Uhlenbeck processes per
+time step, from observed states towards innovations in unobserved stretches.
 
 The model is written in the states `w_t`. State `t`'s location `m_t` is
 `initial` for the first state and `coefficient * w[t-1] + drift` for every later
-one, the previous state read in the model's frame. The sampler coordinate is
-`(w_t - phi_t * m_t) * exp((c_t - 1) * log_scale)`, starting at
-`(phi_t, c_t) = (0, 1)`, the model as written. At every restarting window,
-`phi_t` is refitted by regressing `w_t` on `m_t`, and `c_t` is chosen on the
-centering grid in the frame of the new `phi`, so a stretch without observations
-moves towards the innovation, `(1, 0)`. As starting controls, `(1, 0)` maps
-standardized innovations to a random walk:
+one, reading model states. The sampler uses
+`(w_t - phi_t * m_t) * exp((c_t - 1) * log_scale)`, initially `(phi_t, c_t) = (0, 1)`.
+Each restarting window regresses `w_t` on `m_t` to fit `phi_t`, then selects
+`c_t` on the centering grid. Starting at `(1, 0)` maps standardized innovations
+to a random walk:
 
 ```@example coordinates
 walk = MarkovChain(1:3; log_scale = x -> x[4], phi = 1.0, c = 0.0)
@@ -203,11 +198,18 @@ z = [0.5, -1.0, 2.0, log(0.5)]
 (; states = last(innovations(z))[1:3], walk = 0.5 .* cumsum(z[1:3]))
 ```
 
+For absolute readings `base + w_t`, pass `offset = x -> x[base_index]`.
+The sampler uses `(w_t + base - phi_t * (m_t + base)) * exp((c_t - 1) * log_scale)`:
+the default `(0, 1)` gives the observed levels, and `(1, 0)` gives the original
+innovations. Adaptation regresses the level on `m_t + base`; the prior's
+`initial` and `drift`, the model and returned draws stay in the original states.
+`offset` also accepts a constant or an accessor returning one value per state.
+
 When readings see a chain only as `level_t + (w_t - w_r)`, relative to its state
 `r` plus an offset, pass `reference = r` and `level`. Every other state then
 gets a third control `psi_t`, its share of `w_r - level_t`; the
 [`MarkovChain`](@ref) docstring describes the walk. At `psi = 1` the sampler
-coordinates are what the readings see:
+coordinates are what the readings see. This declaration cannot take `offset`:
 
 ```@example coordinates
 anchored = MarkovChain(1:3; log_scale = 0.0, reference = 1, level = x -> x[4],
@@ -218,13 +220,10 @@ _, x = WarmupHMC._inverse_with_logabsdet_jacobian(
 (; sampler = x[2:3], readings = w[4] .+ (w[2:3] .- w[1]))
 ```
 
-Chains go into `IndexedReparametrization(pairs; chains = [...])` and take part
-in everything pairs do: the adaptive and cooperative samplers,
-`nonlinear_adapt=false`, checkpoints and `WarmupHMC.back_transform`; each path
-is one pass over each chain. Accessors may return one value per state, read
-only coordinates no chain or pair transforms, and share one evaluation when they
-are `SharedAccessor`s of one function. A pair's accessor should not read a
-chain's states, whose sampler coordinates change meaning when the chain adapts.
+Pass chains to `IndexedReparametrization(pairs; chains = [...])`. Samplers,
+`nonlinear_adapt=false`, checkpoints and `WarmupHMC.back_transform` support them.
+Accessors read only coordinates no chain or pair transforms; `SharedAccessor`s
+of one function share its evaluation. Pair accessors must not read chain states.
 
 Under a streaming `nonlinear_evidence` mode or a `CandidateScoringPlan`, a chain
 is selected on a per-window sample of `recording_target` leaves, the memory of

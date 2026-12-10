@@ -12,7 +12,8 @@
 
 """
     MarkovChain(states; log_scale, coefficient = 1.0, drift = 0.0, initial = 0.0,
-                reference = nothing, level = 0.0, phi = 0.0, c = 1.0, psi = 0.0)
+                reference = nothing, level = nothing, offset = nothing,
+                phi = 0.0, c = 1.0, psi = 0.0)
 
 A latent Markov chain, such as a random walk, an AR(1) series or a discretely
 observed Ornstein–Uhlenbeck process, whose states warm-up centres adaptively,
@@ -42,6 +43,23 @@ the default criterion of
 with the gradients taken in the frame of the new `phi`. A chain thus ends up
 centred where observations pin its states and close to the innovation where they
 do not, such as in an unobserved stretch.
+
+# Absolute readings with an offset
+
+When readings see `b_t + w_t`, pass `offset = b`, a constant or accessor.
+The model stays written in `w_t`, with `initial` and `drift` still describing
+its prior. The sampler instead uses
+
+```
+x_t = (w_t + b_t - phi_t * (m_t + b_t)) * exp((c_t - 1) * log_scale_t)
+```
+
+Now `(phi_t, c_t) = (0, 1)` is the absolute reading `b_t + w_t`, and `(1, 0)`
+is the original standardized innovation. Regression fits `w_t + b_t` on
+`m_t + b_t`; the Jacobian and scale selection are unchanged. Returned draws
+are still the model's states `w_t`. The offset may read only coordinates no
+chain or pair transforms. It cannot be combined with `reference` or `level`,
+which describe relative readings instead.
 
 # Readings relative to one of the chain's states
 
@@ -80,12 +98,12 @@ consumer knows it from its likelihood.
 
 # Arguments
 
-`log_scale`, `coefficient`, `drift`, `initial` and `level` are each a `Real`
+`log_scale`, `coefficient`, `drift`, `initial`, `level` and `offset` are each a `Real`
 constant or a callable applied to the whole source position vector, as a
 [`Reparametrization`](@ref)'s location and log-scale are. A callable may return
 one number for every state, or a vector with one entry per state: a `log_scale`
 whose first entry is the stationary scale of an AR(1) series, a `coefficient`
-and `log_scale` for an OU process on an irregular time grid, or a `level` that
+and `log_scale` for an OU process on an irregular time grid, or a reading offset that
 varies over time. The first entries of `coefficient` and `drift` are not read,
 nor is `level` at the reference; `initial` is a number.
 
@@ -102,7 +120,8 @@ once per chain on every path, not once per accessor. One accessor object passed
 for two of them is shared the same way.
 
 `phi`, `c` and `psi` are the starting controls, one number for every state or a
-vector with one entry per state; the default is the identity. `psi` needs a
+vector with one entry per state; the default is the state, shifted by `offset`
+when supplied. `psi` needs a
 reference and is zero there. `nonlinear_adapt = false` keeps them fixed.
 Adaptation writes the controls in place: after an adaptive run, `chain.phi`,
 `chain.c` and `chain.psi` hold them, and checkpoints record them under
@@ -129,8 +148,14 @@ at coordinate 602:
 anchored = MarkovChain(1:600; log_scale = x -> x[601], reference = 67,
                        level = x -> x[602])
 ```
+
+For absolute readings `base + w_t`, use `offset` instead:
+
+```julia
+absolute = MarkovChain(1:600; log_scale = x -> x[601], offset = x -> x[602])
+```
 """
-struct MarkovChain{L,R,D,I,V}
+struct MarkovChain{L,R,D,I,V,B}
     states::Vector{Int}
     log_scale::L
     coefficient::R
@@ -140,17 +165,21 @@ struct MarkovChain{L,R,D,I,V}
     # `level` is `nothing` and `psi` is zero.
     reference::Int
     level::V
+    offset::B
     phi::Vector{Float64}
     c::Vector{Float64}
     psi::Vector{Float64}
 end
 
 function MarkovChain(states; log_scale, coefficient=1.0, drift=0.0, initial=0.0,
-                     reference=nothing, level=nothing, phi=0.0, c=1.0, psi=0.0)
+                     reference=nothing, level=nothing, offset=nothing, phi=0.0, c=1.0, psi=0.0)
     s = collect(Int, states)
     isempty(s) && throw(ArgumentError("a MarkovChain needs at least one state"))
     allunique(s) || throw(ArgumentError(
         "a MarkovChain's states must be distinct coordinates; got a repeated one in $s"))
+    isnothing(offset) || (isnothing(reference) && isnothing(level)) || throw(ArgumentError(
+        "MarkovChain: `offset` describes absolute readings `offset_t + w_t`; " *
+        "it cannot be combined with `reference` or `level` for relative readings"))
     if isnothing(reference)
         isnothing(level) || throw(ArgumentError(
             "MarkovChain: `level` is the offset of readings relative to the `reference` " *
@@ -166,7 +195,9 @@ function MarkovChain(states; log_scale, coefficient=1.0, drift=0.0, initial=0.0,
     end
     accessors = ((:log_scale, log_scale), (:coefficient, coefficient),
                  (:drift, drift), (:initial, initial))
-    for (name, a) in (r == 0 ? accessors : (accessors..., (:level, level)))
+    r == 0 || (accessors = (accessors..., (:level, level)))
+    isnothing(offset) || (accessors = (accessors..., (:offset, offset)))
+    for (name, a) in accessors
         _is_accessor(a) || throw(ArgumentError(
             "MarkovChain: `$name` is a $(typeof(a)), which is neither a Real constant " *
             "nor callable. Pass a Real or a callable applied to the whole source " *
@@ -178,7 +209,7 @@ function MarkovChain(states; log_scale, coefficient=1.0, drift=0.0, initial=0.0,
         "pass `reference` with it"))
     r == 0 || iszero(psi[r]) || throw(ArgumentError(
         "MarkovChain: `psi` must be zero at the reference state $r"))
-    MarkovChain(s, log_scale, coefficient, drift, initial, r, level,
+    MarkovChain(s, log_scale, coefficient, drift, initial, r, level, offset,
                 _chain_controls(phi, length(s), :phi), _chain_controls(c, length(s), :c), psi)
 end
 
@@ -191,7 +222,7 @@ function _chain_controls(value, n, name)
 end
 
 Base.copy(chain::MarkovChain) = MarkovChain(chain.states, chain.log_scale,
-    chain.coefficient, chain.drift, chain.initial, chain.reference, chain.level,
+    chain.coefficient, chain.drift, chain.initial, chain.reference, chain.level, chain.offset,
     copy(chain.phi), copy(chain.c), copy(chain.psi))
 
 _has_reference(chain::MarkovChain) = chain.reference != 0
@@ -238,14 +269,19 @@ end
 # is state 1 and the walk is the time order, the chain as it was before
 # references, operation for operation.
 
-# A chain's accessors in the order of its frames, `level` only with a reference
-# (without one it is `nothing` and its frame is `nothing`).
+# Optional reading accessors take part in the same shared evaluation as the
+# prior accessors. Their absent frames stay `nothing` on every path.
+@inline _optional_accessor(::Nothing) = ()
+@inline _optional_accessor(a) = (a,)
 @inline _chain_accessors(chain::MarkovChain) =
-    (chain.log_scale, chain.coefficient, chain.drift, chain.initial, chain.level)
-@inline _chain_accessors(chain::MarkovChain{<:Any,<:Any,<:Any,<:Any,Nothing}) =
-    (chain.log_scale, chain.coefficient, chain.drift, chain.initial)
-@inline _chain_values(args::NTuple{4,Any}, frames) = (map(_read_frame, args, frames)..., nothing)
-@inline _chain_values(args::NTuple{5,Any}, frames) = map(_read_frame, args, frames)
+    (chain.log_scale, chain.coefficient, chain.drift, chain.initial,
+     _optional_accessor(chain.level)..., _optional_accessor(chain.offset)...)
+@inline function _chain_values(chain, args, frames)
+    values = map(_read_frame, args, frames)
+    (values[1], values[2], values[3], values[4],
+     isnothing(chain.level) ? nothing : values[5],
+     isnothing(chain.offset) ? nothing : values[5])
+end
 # The accessors' values at `x`. Accessors that compute the same thing (the same
 # object, or `SharedAccessor`s over one `f` at one stage) share one evaluation,
 # as a pair's location and log-scale do (`_collect_frames`): a chain whose
@@ -254,18 +290,19 @@ end
 # `markovchain-acce-da401817`).
 @inline function _chain_frames(chain::MarkovChain, x)
     args = _chain_accessors(chain)
-    _chain_values(args, _collect_frames(args, x, (), ()))
+    _chain_values(chain, args, _collect_frames(args, x, (), ()))
 end
 # The same from a sharing pattern decided beforehand (`_share_pattern`), for the
 # Enzyme extension, which keeps the comparisons out of its objectives as it does
 # for the pairs' runs.
 @inline function _chain_frames(chain::MarkovChain, x, pattern::Val)
     args = _chain_accessors(chain)
-    _chain_values(args, _frames_by(args, x, pattern))
+    _chain_values(chain, args, _frames_by(args, x, pattern))
 end
 _chain_share_pattern(chain::MarkovChain) = Val(_share_pattern(_chain_accessors(chain)))
 @inline _per_state(value::Real, t) = value
 @inline _per_state(value::AbstractVector, t) = value[t]
+@inline _per_state(::Nothing, t) = nothing
 
 @inline _chain_root(chain::MarkovChain) = max(chain.reference, 1)
 # The `j`-th state after the root in the walk order, `j` in `1:T-1`.
@@ -284,15 +321,19 @@ _chain_share_pattern(chain::MarkovChain) = Val(_share_pattern(_chain_accessors(c
 @inline _reference_term(level, wr, t) = wr - _per_state(level, t)
 @inline _shift(phi, location, psi, ::Nothing) = phi * location
 @inline _shift(phi, location, psi, reference) = phi * location + psi * reference
+# x = (w + b - phi * (m + b)) / scale, keeping m in the model's frame.
+@inline _shift(phi, location, psi, reference, ::Nothing) = _shift(phi, location, psi, reference)
+@inline _shift(phi, location, psi, reference, offset) =
+    _shift(phi, location, psi, reference) - (1 - phi) * offset
 # The model value of a state and its log-Jacobian term.
-@inline function _chain_step(phi, psi, c, location, log_scale, reference, xt)
+@inline function _chain_step(phi, psi, c, location, log_scale, reference, xt, offset)
     log_step = (1 - c) * log_scale
-    log_step, _shift(phi, location, psi, reference) + xt * exp(log_step)
+    log_step, _shift(phi, location, psi, reference, offset) + xt * exp(log_step)
 end
 # The source value of a state and its inverse log-Jacobian term.
-@inline function _chain_unstep(phi, psi, c, location, log_scale, reference, yt)
+@inline function _chain_unstep(phi, psi, c, location, log_scale, reference, yt, offset)
     log_step = (1 - c) * log_scale
-    -log_step, (yt - _shift(phi, location, psi, reference)) * exp(-log_step)
+    -log_step, (yt - _shift(phi, location, psi, reference, offset)) * exp(-log_step)
 end
 
 # Where the walks write their values (`nothing`: nowhere) and what they add to
@@ -311,7 +352,7 @@ function _chain_walk!(y, seed, chain, phi, psi, c, x, frames)
     T = length(states)
     r = _chain_root(chain)
     log_step, wr = _chain_step(phi[r], psi[r], c[r], frames[4], _per_state(frames[1], r),
-                               nothing, x[states[r]])
+                               nothing, x[states[r]], _per_state(frames[6], r))
     _record!(y, states[r], wr)
     total = zero(eltype(x)) + (log_step + _seeded(seed, states[r], wr))
     previous = wr
@@ -321,7 +362,7 @@ function _chain_walk!(y, seed, chain, phi, psi, c, x, frames)
         neighbour = t == r - 1 ? wr : previous
         log_step, yt = _chain_step(phi[t], psi[t], c[t], _transition_location(frames, k, neighbour),
                                    _per_state(frames[1], k), _reference_term(frames[5], wr, t),
-                                   x[states[t]])
+                                   x[states[t]], _per_state(frames[6], t))
         _record!(y, states[t], yt)
         total += log_step + _seeded(seed, states[t], yt)
         previous = yt
@@ -338,7 +379,7 @@ function _chain_unwalk!(source, seed, chain, phi, psi, c, target, frames)
     r = _chain_root(chain)
     wr = target[states[r]]
     log_step, sr = _chain_unstep(phi[r], psi[r], c[r], frames[4], _per_state(frames[1], r),
-                                 nothing, wr)
+                                 nothing, wr, _per_state(frames[6], r))
     _record!(source, states[r], sr)
     total = zero(eltype(target)) + (log_step + _seeded(seed, states[r], sr))
     for j in 1:T-1
@@ -346,7 +387,8 @@ function _chain_unwalk!(source, seed, chain, phi, psi, c, target, frames)
         k = _walk_transition(r, t)
         location = _transition_location(frames, k, target[states[_walk_neighbour(r, t)]])
         log_step, st = _chain_unstep(phi[t], psi[t], c[t], location, _per_state(frames[1], k),
-                                     _reference_term(frames[5], wr, t), target[states[t]])
+                                     _reference_term(frames[5], wr, t), target[states[t]],
+                                     _per_state(frames[6], t))
         _record!(source, states[t], st)
         total += log_step + _seeded(seed, states[t], st)
     end
@@ -354,7 +396,7 @@ function _chain_unwalk!(source, seed, chain, phi, psi, c, target, frames)
 end
 
 _is_identity(chain::MarkovChain) =
-    all(iszero, chain.phi) && all(isone, chain.c) && all(iszero, chain.psi)
+    isnothing(chain.offset) && all(iszero, chain.phi) && all(isone, chain.c) && all(iszero, chain.psi)
 
 # Chains of different types come as a tuple. Every path that walks them goes
 # through a tuple element by element (recursion, or `map`, unrolled at compile
@@ -407,11 +449,13 @@ end
 # --- Controls --------------------------------------------------------------------
 #
 # `(; phi, c)` per chain, and `(; reference, phi, c, psi)` for a chain with a
-# reference, whose `phi` is relative to the walk that starts there.
+# reference, whose `phi` is relative to the walk that starts there. Absolute
+# readings carry `offset=true`; older controls without it remain unshifted.
 
 _chain_controls(chain::MarkovChain) = _has_reference(chain) ?
     (; reference=chain.reference, phi=copy(chain.phi), c=copy(chain.c), psi=copy(chain.psi)) :
-    (; phi=copy(chain.phi), c=copy(chain.c))
+    isnothing(chain.offset) ? (; phi=copy(chain.phi), c=copy(chain.c)) :
+    (; offset=true, phi=copy(chain.phi), c=copy(chain.c))
 function _restore_chain_controls!(chain::MarkovChain, controls, n)
     length(controls.phi) == length(controls.c) == length(chain.states) ||
         throw(ArgumentError(
@@ -423,6 +467,9 @@ function _restore_chain_controls!(chain::MarkovChain, controls, n)
         " but the controls were recorded " *
         (recorded == 0 ? "without one" : "with reference state $recorded") *
         "; build the chains exactly as the run was given them"))
+    get(controls, :offset, false) == !isnothing(chain.offset) || throw(ArgumentError(
+        "chain $n and its recorded controls disagree on the absolute-reading `offset`; " *
+        "build the chains exactly as the run was given them"))
     chain.phi .= controls.phi
     chain.c .= controls.c
     _has_reference(chain) && (chain.psi .= controls.psi)
@@ -460,7 +507,8 @@ _column_weight(weights, k) = Float64(weights[k])
 
 # Model values `w`, locations `m` and reference values `R` (zero without a
 # reference) of one column under `(phi0, psi0, c0)`, and the derivative `a` in
-# `w` through every state the walk reaches under `(phi, psi)`.
+# `w` through every state the walk reaches under `(phi, psi)`. With an offset,
+# the returned `w` and `m` are shifted into the reading's frame after the walk.
 function _chain_column!(w, m, R, a, chain, phi0, psi0, c0, phi, psi, x, g, frames)
     states = chain.states
     T = length(states)
@@ -468,7 +516,7 @@ function _chain_column!(w, m, R, a, chain, phi0, psi0, c0, phi, psi, x, g, frame
     m[r] = frames[4]
     R[r] = 0.0
     _, w[r] = _chain_step(phi0[r], psi0[r], c0[r], m[r], _per_state(frames[1], r), nothing,
-                          x[states[r]])
+                          x[states[r]], _per_state(frames[6], r))
     for j in 1:T-1
         t = _walk_state(r, T, j)
         k = _walk_transition(r, t)
@@ -476,7 +524,7 @@ function _chain_column!(w, m, R, a, chain, phi0, psi0, c0, phi, psi, x, g, frame
         reference = _reference_term(frames[5], w[r], t)
         R[t] = something(reference, 0.0)
         _, w[t] = _chain_step(phi0[t], psi0[t], c0[t], m[t], _per_state(frames[1], k),
-                              reference, x[states[t]])
+                              reference, x[states[t]], _per_state(frames[6], t))
     end
     # The reverse of the walk: each state after the one it locates.
     shares = 0.0
@@ -496,6 +544,20 @@ function _chain_column!(w, m, R, a, chain, phi0, psi0, c0, phi, psi, x, g, frame
                    phi[child] * a[child]) * _per_state(frames[2], _walk_transition(r, child))
     end
     a[r] = _has_reference(chain) ? a_root - shares : a_root
+    _offset_column!(w, m, frames[6])
+    nothing
+end
+
+# Fit and score in the reading's frame: L = w + b, M = m + b. Reconstruct
+# all model states first so later transitions still read w, not L. The state
+# adjoints are unchanged because the offset reads only untouched coordinates.
+_offset_column!(w, m, ::Nothing) = nothing
+function _offset_column!(w, m, offset)
+    for t in eachindex(w, m)
+        b = _per_state(offset, t)
+        w[t] += b
+        m[t] += b
+    end
     nothing
 end
 

@@ -5,6 +5,15 @@ Notable changes to WarmupHMC.jl. The public compatibility boundary is in
 Released entries describe the version that shipped; historical paths below
 refer to that version's tree.
 
+## 0.3.37
+
+- `MarkovChain(...; offset=...)` adapts absolute readings `offset_t + w_t`
+  between their observed levels and the original innovations. Offsets accept
+  scalar or per-state accessors, including shared accessors. The model and
+  returned draws remain in the original states; checkpoints record whether
+  the chain has an offset and reject a mismatched declaration on restore.
+  `reference` and `level` retain their relative-reading meaning.
+
 ## 0.3.36
 
 - The adaptive metric also tries a collective position direction, allowing a

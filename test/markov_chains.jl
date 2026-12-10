@@ -786,24 +786,24 @@ end
 
     pairs() = [13 => Reparametrization(PartiallyCentered(1.0), PartiallyCentered(0.4),
                                        x -> x[11], x -> x[9])]
-    function build(read; reference=false, seed=10)
+    function build(read; reference=false, offset=false, seed=10)
         accessors = (; log_scale=read(1), coefficient=read(2), drift=read(3),
                        initial=read(CartesianIndex(4, 1)))
         controls = (; phi=rand(Xoshiro(seed), 8), c=rand(Xoshiro(seed + 1), 8))
         chain = reference ?
             MarkovChain(1:8; accessors..., controls..., reference=4, level=read(5),
                         psi=(p = rand(Xoshiro(seed + 2), 8); p[4] = 0; p)) :
-            MarkovChain(1:8; accessors..., controls...)
+            MarkovChain(1:8; accessors..., controls..., offset=offset ? read(5) : nothing)
         IndexedReparametrization(pairs(); chains=[chain])
     end
     x = 0.5 .* randn(Xoshiro(4), 13)
     problem = Smooth(13)
     rp(ir) = ReparametrizedProblem(ir, problem, AutoEnzyme())
 
-    for reference in (false, true)
-        n = reference ? 5 : 4    # accessors that read the kernel
-        ir, own = build(shared; reference), build(Own; reference)
-        @testset "reference = $reference: the map and its inverse" begin
+    for (reference, offset) in ((false, false), (true, false), (false, true))
+        n = reference || offset ? 5 : 4    # accessors that read the kernel
+        ir, own = build(shared; reference, offset), build(Own; reference, offset)
+        @testset "reference = $reference, offset = $offset: the map and its inverse" begin
             @test counted(() -> ir(x)) == 1
             @test counted(() -> own(x)) == n
             @test ir(x) == own(x)
@@ -814,7 +814,7 @@ end
             @test last(inverse(ir)) ≈ x atol = 1e-12
             @test counted(() -> LDP.logdensity(rp(ir), x)) == 1
         end
-        @testset "reference = $reference: the gradient" begin
+        @testset "reference = $reference, offset = $offset: the gradient" begin
             # One evaluation for the map's value, one in the Enzyme objective.
             @test counted(() -> LDP.logdensity_and_gradient(rp(ir), x)) <= 2
             @test counted(() -> LDP.logdensity_and_gradient(rp(own), x)) >= 2n
@@ -829,7 +829,7 @@ end
                              AutoEnzyme(), ir, x, y, g_y)
             @test W._reparam_gradient(AutoEnzyme(), ir, x, y, g_y) ≈ generic atol = 1e-12
         end
-        @testset "reference = $reference: selection and transport" begin
+        @testset "reference = $reference, offset = $offset: selection and transport" begin
             P = x .+ 0.3 .* randn(Xoshiro(5), 13, 6)
             G = randn(Xoshiro(6), 13, 6)
             losses(ir) = candidate_scoring_losses(rp(ir), P, G)
@@ -842,14 +842,14 @@ end
                 W._jointly_transport_halo!(rp(new), old, P, G, P2, G2)
                 P2, G2
             end
-            shared_moved, own_moved = transport(ir, build(shared; reference, seed=20)),
-                                      transport(own, build(Own; reference, seed=20))
+            shared_moved, own_moved = transport(ir, build(shared; reference, offset, seed=20)),
+                                      transport(own, build(Own; reference, offset, seed=20))
             @test shared_moved[1] == own_moved[1]
             @test shared_moved[2] ≈ own_moved[2] rtol = 1e-12
-            @test n * counted(() -> transport(ir, build(shared; reference, seed=20))) <=
-                  counted(() -> transport(own, build(Own; reference, seed=20)))
+            @test n * counted(() -> transport(ir, build(shared; reference, offset, seed=20))) <=
+                  counted(() -> transport(own, build(Own; reference, offset, seed=20)))
             # The selection's own move of a column agrees with the transport.
-            new = build(shared; reference, seed=20)
+            new = build(shared; reference, offset, seed=20)
             positions, gradients = copy(P), copy(G)
             old_chain = ir.chains[1]
             @test counted(() -> W._move_chain_columns!(new.chains[1], old_chain.phi, old_chain.psi,

@@ -27,9 +27,85 @@ WarmupHMC.ScaleCentered
 WarmupHMC.Reparametrization
 WarmupHMC.SharedAccessor
 WarmupHMC.IndexedReparametrization
+WarmupHMC.ComposedReparametrization
 WarmupHMC.MarkovChain
 WarmupHMC.ReparametrizedProblem
 ```
+
+## Fixed model maps
+
+`ComposedReparametrization(F, A)` applies the adaptive indexed map `A` first,
+then the fixed map `F`. Define `A`'s accessors in its output coordinates, before
+`F`. Wrap the original model target once. Returned draws, checkpoint
+back-transforms and reported densities then use the original model coordinates.
+
+This example mixes two intermediate coordinates and adds a sampled intercept.
+The mixing matrix stays fixed; its map depends on the sampled intercept.
+The fixed-map protocol supplies the forward map, inverse, and a serializable
+description identifying its definition on resume:
+
+```@example composition
+using WarmupHMC, LinearAlgebra, LogDensityProblems
+struct MixedLevels <: WarmupHMC.AbstractReparametrization
+    Q::Matrix{Float64}
+    Qi::Matrix{Float64}
+    logdet::Float64
+    forward::Bool
+end
+function WarmupHMC.with_logabsdet_jacobian!(y::AbstractVector, f::MixedLevels, x::AbstractVector)
+    if f.forward
+        y[2:3] = f.Q * x[2:3] .+ x[1]
+        return f.logdet, y
+    end
+    y[2:3] = f.Qi * (x[2:3] .- x[1])
+    -f.logdet, y
+end
+WarmupHMC.InverseFunctions.inverse(f::MixedLevels) = MixedLevels(f.Q, f.Qi, f.logdet, !f.forward)
+WarmupHMC.reparam_controls(f::MixedLevels) =
+    (; definition=:mixed_levels_v1, Q=copy(f.Q), forward=f.forward)
+
+struct ModelLevels end
+LogDensityProblems.dimension(::ModelLevels) = 3
+LogDensityProblems.capabilities(::Type{ModelLevels}) = LogDensityProblems.LogDensityOrder{1}()
+LogDensityProblems.logdensity(::ModelLevels, y) = -sum(abs2, y)/2
+LogDensityProblems.logdensity_and_gradient(p::ModelLevels, y) =
+    (LogDensityProblems.logdensity(p, y), -y)
+
+Q = [1.0 0.4; -0.3 1.0]
+F = MixedLevels(Q, inv(Q), first(logabsdet(Q)), true)
+A = IndexedReparametrization([i => Reparametrization(
+    PartiallyCentered(1.0), PartiallyCentered(0.0), 0.0, log(0.5)) for i in 2:3])
+R = ComposedReparametrization(F, A)
+problem = ReparametrizedProblem(R, ModelLevels())
+x = [0.2, -0.4, 0.7]
+ljac, y = R(x)
+invjac, back = WarmupHMC.InverseFunctions.inverse(R)(y)
+@assert back ≈ x && isapprox(ljac + invjac, 0; atol=1e-12)
+@assert LogDensityProblems.logdensity(problem, x) ≈
+    LogDensityProblems.logdensity(ModelLevels(), y) + ljac
+(; sampler=x, model=y, roundtrip=back)
+```
+
+Precompute fixed matrix factorizations and determinants when constructing the
+map, as above. Its forward operations must support the chosen derivative backend.
+
+For sampling, supply the derivative backend to `ReparametrizedProblem` as in
+the [guide](../guides/reparametrization.md#Derivatives). No selection plan
+is needed: WarmupHMC selects the indexed pairs and chains using its existing
+evidence and arbitration rules. A `CandidateScoringPlan` prepares observations
+from `A`; its synchronization callback receives the complete `R`.
+`WindowSelectionPlan` also receives `R` and may change its indexed controls.
+
+Keep `F`'s definition fixed throughout a run. Include its coordinate layout and
+fixed parameters in `reparam_controls(F)`, and rebuild the same model and
+callable semantics on resume. The checkpoint checks that description and the
+indexed coordinate layout before restoring any adaptive controls. It does not
+serialize or compare executable code. The default fixed-map snapshot is a deep
+copy; a custom snapshot must also isolate mutable scratch storage.
+
+An empty `A` still applies `F`. With `nonlinear_adapt=false`, both maps still
+apply and the indexed controls stay fixed. Chains retain their window-schedule
+restriction; eligible scalar pairs also support online and continuous centering.
 
 ## Adaptation rules
 

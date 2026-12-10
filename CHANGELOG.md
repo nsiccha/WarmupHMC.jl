@@ -5,6 +5,14 @@ Notable changes to WarmupHMC.jl. The public compatibility boundary is in
 Released entries describe the version that shipped; historical paths below
 refer to that version's tree.
 
+## 0.3.38
+
+- `ComposedReparametrization(fixed, indexed)` combines a fixed model-coordinate
+  map with the existing adaptive pairs and Markov chains. Selection retains
+  the indexed policy; gradients, transport, returned draws and checkpoints
+  use the full composition. Checkpoint restore validates the fixed-map
+  description and indexed layout before changing any adaptive controls.
+
 ## 0.3.37
 
 - `MarkovChain(...; offset=...)` adapts absolute readings `offset_t + w_t`

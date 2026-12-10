@@ -16,9 +16,7 @@ vector. Pass the logarithm of the scale, not the scale itself.
 target endpoint stays fixed; adaptation changes the source endpoint. Equal
 endpoints give the identity initially, even if adaptation will later move them.
 
-This records a non-centered sampler coordinate for a centered model coordinate
-with a fixed scale; inspecting the object verifies the direction without
-sampling:
+This example maps a non-centered sampler coordinate to a centered model coordinate:
 
 ```@example coordinates
 using WarmupHMC
@@ -33,6 +31,9 @@ indexed = IndexedReparametrization([1 => transform])
 existing floating-point types. Adaptation grids retain the source type,
 allowing integer inputs to adapt. Standalone `PartiallyCentered(c)` still
 stores `c` unchanged.
+
+For a fixed model map after adaptive pairs or chains, use
+[`ComposedReparametrization`](../reference/transformations.md#Fixed-model-maps).
 
 ## Nested hierarchies
 

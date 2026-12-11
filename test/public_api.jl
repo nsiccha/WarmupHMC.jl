@@ -67,6 +67,7 @@ const PUBLIC_EXPORTS = [
     :candidate_scoring_losses,
     :WindowSelectionPlan,
     :IndexedReparametrization,
+    :ComposedReparametrization,
     :PartiallyCentered,
     :ScaleCentered,             # opt-in scale-dependent centering (snag nested-centering-3858d508)
     :Reparametrization,

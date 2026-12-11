@@ -38,8 +38,8 @@ end
 
 function _check_online_target(lpdf, adapt, evidence)
     ir = reparametrizer(lpdf)
-    adapt && ir isa IndexedReparametrization && !isempty(ir.pairs) && isempty(ir.chains) &&
-        all(p -> last(p) isa Reparametrization && last(p).source isa PartiallyCentered, ir.pairs) ||
+    adapt && _indexed_map(ir) isa IndexedReparametrization && !isempty(_indexed_map(ir).pairs) && isempty(_indexed_map(ir).chains) &&
+        all(p -> last(p) isa Reparametrization && last(p).source isa PartiallyCentered, _indexed_map(ir).pairs) ||
         throw(ArgumentError("online centering requires nonlinear_adapt=true and indexed constant centering pairs without Markov-chain controls"))
     candidate_scoring_plan(lpdf) isa WindowSelectionPlan && throw(ArgumentError(
         "WindowSelectionPlan selects at a window boundary; use centering_schedule=:window"))
@@ -85,7 +85,7 @@ function _centering_leaves(lpdf, recorder, linear_source, schedule, persistence,
     end
     # Only a caller selecting a buffered *linear* evidence source needs the raw nodes.
     linear = linear_source === :halo ? nothing : NUTSLeaves(d)
-    summaries = ntuple(_ -> OnlineReparametrizer(reparametrizer(lpdf)), 2)
+    summaries = ntuple(_ -> OnlineReparametrizer(_indexed_map(reparametrizer(lpdf))), 2)
     _CenteringLeaves(policy, summaries..., linear, 0, 1, -Inf, -Inf)
 end
 
@@ -202,7 +202,7 @@ end
 # Only stable, finite winners propose changes. Compute them against one frame,
 # then validate all proposed controls in a single transaction.
 function _stable_centering_pairs!(s, ir, online)
-    proposed = copy(ir.pairs)
+    proposed = copy(_indexed_map(ir).pairs)
     for (k, (index, candidates)) in enumerate(online.pairs)
         OnlineStatsBase.nobs(candidates) > 2 || continue
         best = minimizer(candidates)
@@ -210,7 +210,7 @@ function _stable_centering_pairs!(s, ir, online)
         s.streaks[k] = c == s.winners[k] ? s.streaks[k] + 1 : 1
         s.winners[k] = c
         if !isnothing(best) && s.streaks[k] >= s.persistence
-            _, rule = ir.pairs[k]
+            _, rule = _indexed_map(ir).pairs[k]
             proposed[k] = index => Reparametrization(rule.target, first(best), rule.args...)
         end
     end
@@ -226,18 +226,18 @@ function _update_centering!(state, leaves::_CenteringLeaves)
     lpdf = parent(recording)
     ir = reparametrizer(lpdf)
     proposed = _stable_centering_pairs!(s, ir, state.nonlinear_recorder.online)
-    proposed == ir.pairs && return
+    proposed == _indexed_map(ir).pairs && return
     old = snapshot_reparametrization(ir)
     positions, gradients = recording.halo_position, recording.halo_gradient
     new_positions, new_gradients = similar(positions), similar(gradients)
     try
-        ir.pairs .= proposed
+        _indexed_map(ir).pairs .= proposed
         _arbitrate_blocks!(lpdf, old, positions, gradients)
-        ir.pairs == old.pairs && return
+        _indexed_map(ir).pairs == _indexed_map(old).pairs && return
         _synchronize_scoring!(lpdf)
         point = _validated_transport!(lpdf, old, positions, gradients, new_positions,
                                       new_gradients, state.position_and_gradient)
-        ir.pairs == old.pairs && return  # rejected; old-frame evidence remains usable
+        _indexed_map(ir).pairs == _indexed_map(old).pairs && return  # rejected; old-frame evidence remains usable
         copyto!(positions, new_positions)
         copyto!(gradients, new_gradients)
         state.position_and_gradient = point

@@ -69,11 +69,11 @@ function _check_continuous_input(lpdf, schedule, adapt, evidence, ensemble)
         "continuous adaptation uses NUTS proposal weights"))
     ir = reparametrizer(lpdf)
     if adapt && has_reparametrization(ir)
-        ir isa IndexedReparametrization && isempty(ir.chains) &&
+        _indexed_map(ir) isa IndexedReparametrization && isempty(_indexed_map(ir).chains) &&
             all(p -> first(p) isa Integer && last(p) isa Reparametrization &&
-                     last(p).source isa PartiallyCentered, ir.pairs) || throw(ArgumentError(
+                     last(p).source isa PartiallyCentered, _indexed_map(ir).pairs) || throw(ArgumentError(
                 "continuous centering adapts indexed scalar constant controls; use nonlinear_adapt=false for a fixed frame"))
-        all(p -> last(p).source.c isa AbstractFloat && 0 <= last(p).source.c <= 1, ir.pairs) ||
+        all(p -> last(p).source.c isa AbstractFloat && 0 <= last(p).source.c <= 1, _indexed_map(ir).pairs) ||
             throw(ArgumentError("continuous centering needs floating-point source controls in [0, 1]"))
         candidate_scoring_plan(lpdf) isa WindowSelectionPlan && throw(ArgumentError(
             "continuous centering requires a per-node scorer"))
@@ -87,13 +87,13 @@ function _check_continuous_input(lpdf, schedule, adapt, evidence, ensemble)
         size(P) == size(G) && size(P, 1) == d && size(P, 2) > 0 ||
         throw(DimensionMismatch("initializer positions and gradients must be matching dimension × draws matrices"))
     all(isfinite, P) && all(isfinite, G) || throw(ArgumentError("nonfinite initializer ensemble"))
-    ir isa IndexedReparametrization && isempty(ir.chains) &&
-        all(p -> last(p) isa Reparametrization && last(p).source isa PartiallyCentered, ir.pairs) ||
+    _indexed_map(ir) isa IndexedReparametrization && isempty(_indexed_map(ir).chains) &&
+        all(p -> last(p) isa Reparametrization && last(p).source isa PartiallyCentered, _indexed_map(ir).pairs) ||
         throw(ArgumentError("supply cached rows for a plain or indexed constant source frame"))
-    collect(ensemble.source_controls) == [last(p).source.c for p in ir.pairs] ||
+    collect(ensemble.source_controls) == [last(p).source.c for p in _indexed_map(ir).pairs] ||
         throw(ArgumentError("initializer ensemble source_controls differ from the target's starting source frame"))
     if hasproperty(ensemble, :source_indices)
-        collect(ensemble.source_indices) == first.(ir.pairs) ||
+        collect(ensemble.source_indices) == first.(_indexed_map(ir).pairs) ||
             throw(ArgumentError("initializer ensemble source_indices differ from the target's ordered coordinate indices"))
     end
 end
@@ -101,12 +101,12 @@ end
 function _continuous_leaves(lpdf, adapt, linear_source, saved)
     d = LogDensityProblems.dimension(lpdf)
     ir = reparametrizer(lpdf)
-    n = adapt && has_reparametrization(ir) ? length(ir.pairs) : 0
+    n = adapt && has_reparametrization(ir) ? length(_indexed_map(ir).pairs) : 0
     policy = if isnothing(saved)
         p = zeros(4, n)
         H = zeros(4, 4, n)
         for j in 1:n
-            p[1,j] = last(ir.pairs[j]).source.c
+            p[1,j] = last(_indexed_map(ir).pairs[j]).source.c
             for k in 1:4
                 H[k,k,j] = 1
             end
@@ -165,9 +165,9 @@ end
 # The public plan may supply its own score for any real c, or defer to the
 # indexed map. Read the parent accessors in model coordinates for direct scores.
 _joint_frame(::DirectCandidateScoring, ir, q, g) = nothing
-_joint_frame(plan::CandidateScoringPlan, ir, q, g) = plan.prepare(ir, q, g)
+_joint_frame(plan::CandidateScoringPlan, ir, q, g) = plan.prepare(_indexed_map(ir), q, g)
 function _direct_joint_args(ir, model, rule, idx, q, g)
-    isnothing(model[]) && (model[] = last(ir(q)))
+    isnothing(model[]) && (model[] = last(_indexed_map(ir)(q)))
     _framed_rargs(rule, q[idx], g[idx], _pair_frames(rule, model[]))
 end
 
@@ -199,7 +199,7 @@ function _visit_joint_scores(visit, parameters, lpdf, q, g)
     ir, plan = reparametrizer(lpdf), candidate_scoring_plan(lpdf)
     frame = _joint_frame(plan, ir, q, g)
     model = Ref{Union{Nothing,Vector{Float64}}}(nothing)
-    for (j, (idx, rule)) in enumerate(ir.pairs)
+    for (j, (idx, rule)) in enumerate(_indexed_map(ir).pairs)
         visit(j, _joint_scores(plan, frame, j, idx, rule, parameters[1,j], q, g, ir, model))
     end
 end
@@ -337,7 +337,7 @@ function _installed_frame_cells(plan::CandidateScoringPlan, lpdf, point, cells)
     q, g = point.q, point.∇ℓq
     frame = _joint_frame(plan, ir, q, g)
     model = Ref{Union{Nothing,Vector{Float64}}}(nothing)
-    for (j, (idx, rule)) in enumerate(ir.pairs)
+    for (j, (idx, rule)) in enumerate(_indexed_map(ir).pairs)
         cells[j] || continue
         _, x, score = _joint_observation(plan, frame, j, idx, rule, rule.source.c, q, g, ir, model)
         installed[j] = _same_installed_value(x, q[idx]) && _same_installed_value(score, g[idx])
@@ -402,7 +402,7 @@ function _joint_fit!(s, tree, lpdf, point, scale; batch=nothing)
     balance = falses(size(next,2))
     moved = false
     model = Ref{Union{Nothing,Vector{Float64}}}(nothing)
-    for (j, (idx, rule)) in enumerate(ir.pairs)
+    for (j, (idx, rule)) in enumerate(_indexed_map(ir).pairs)
         H = @view information[:,:,j]
         h = @view tree.information[:,:,j]
         grad = @view tree.gradient[:,j]
@@ -437,8 +437,8 @@ function _joint_fit!(s, tree, lpdf, point, scale; batch=nothing)
         q, g, weights = _anchor_sample(s.anchors)
         previous_scores = _anchor_scores(next, lpdf, q, g)
         try
-            for (j, (idx, rule)) in enumerate(ir.pairs)
-                ir.pairs[j] = idx => Reparametrization(rule.target, PartiallyCentered(oftype(rule.source.c, next[1,j])), rule.args...)
+            for (j, (idx, rule)) in enumerate(_indexed_map(ir).pairs)
+                _indexed_map(ir).pairs[j] = idx => Reparametrization(rule.target, PartiallyCentered(oftype(rule.source.c, next[1,j])), rule.args...)
             end
             _synchronize_scoring!(lpdf)
             proposed_point, failure = _checked_centering_point(lpdf, old, point)
@@ -462,7 +462,7 @@ function _joint_fit!(s, tree, lpdf, point, scale; batch=nothing)
     moved && _continuous_scales!(next_scale, s.moments, s.initial_scale, prior_weight, scale)
     installed = isnothing(batch) ? _installed_frame_cells(candidate_scoring_plan(lpdf), lpdf, point, balance) :
                                    falses(length(balance))
-    for (j, (idx, _)) in enumerate(ir.pairs)
+    for (j, (idx, _)) in enumerate(_indexed_map(ir).pairs)
         balance[j] || continue
         # At the installed control the direct score is the source gradient, and
         # so is a custom scorer's that reports the chart's own coordinate.
@@ -486,7 +486,7 @@ end
 # only cached scores, then build the information matrix once at the fit.
 function _batch_profile(lpdf, j, P, G, c)
     ir, plan = reparametrizer(lpdf), candidate_scoring_plan(lpdf)
-    idx, rule = ir.pairs[j]
+    idx, rule = _indexed_map(ir).pairs[j]
     fit = WeightedReparametrizationLoss()
     for k in axes(P,2)
         q, g = view(P,:,k), view(G,:,k)
@@ -504,10 +504,10 @@ end
 # arguments during its search. A custom scorer keeps its transient frame API.
 _batch_model_positions(::CandidateScoringPlan, ir, P) = nothing
 _batch_model_positions(::DirectCandidateScoring, ir, P) =
-    [convert(Vector{Float64}, last(ir(q))) for q in eachcol(P)]
+    [convert(Vector{Float64}, last(_indexed_map(ir)(q))) for q in eachcol(P)]
 _batch_cell_profile(::Nothing, lpdf, j, P, G) = c -> _batch_profile(lpdf, j, P, G, c)
 function _batch_cell_profile(model_positions, lpdf, j, P, G)
-    idx, rule = reparametrizer(lpdf).pairs[j]
+    idx, rule = _indexed_map(reparametrizer(lpdf)).pairs[j]
     args = [_framed_rargs(rule, P[idx,k], G[idx,k], _pair_frames(rule, model_positions[k]))
             for k in axes(P,2)]
     function profile(c)
@@ -575,7 +575,7 @@ function _initialize_continuous!(leaves, lpdf, point, scale, ensemble)
     s.initial_scale .= scale
     ir = reparametrizer(lpdf)
     for j in axes(s.parameters, 2)
-        idx = first(ir.pairs[j])
+        idx = first(_indexed_map(ir).pairs[j])
         s.parameters[4,j] = 2log(scale[idx])
     end
     isnothing(ensemble) && return point
@@ -589,7 +589,7 @@ function _initialize_continuous!(leaves, lpdf, point, scale, ensemble)
     isempty(s.parameters) && return point
     batch = copy(s.parameters)
     model_positions = _batch_model_positions(candidate_scoring_plan(lpdf), ir, P)
-    for (j, (idx, rule)) in enumerate(ir.pairs)
+    for (j, (idx, rule)) in enumerate(_indexed_map(ir).pairs)
         profile = _batch_cell_profile(model_positions, lpdf, j, P, G)
         start = rule.source.c
         _batch_offsets!(s.parameters, j, profile(start), scale[idx])
@@ -681,13 +681,13 @@ function _centering_handoff(::_JointLeaves, state)
     point = state.position_and_gradient
     recorder = state.recording_lpdf
     frozen = !isnothing(recorder.leaves.schedule.frozen_after)
-    ensemble = if ir isa IndexedReparametrization && isempty(ir.chains) &&
-                  all(p -> first(p) isa Integer && last(p) isa Reparametrization && last(p).source isa PartiallyCentered, ir.pairs)
+    ensemble = if _indexed_map(ir) isa IndexedReparametrization && isempty(_indexed_map(ir).chains) &&
+                  all(p -> first(p) isa Integer && last(p) isa Reparametrization && last(p).source isa PartiallyCentered, _indexed_map(ir).pairs)
         retained = !isempty(recorder.posterior_position)
         positions = retained ? Matrix(recorder.posterior_position) : reshape(copy(point.q),:,1)
         gradients = retained ? Matrix(recorder.posterior_gradient) : reshape(copy(point.∇ℓq),:,1)
-        (; positions, gradients, source_indices=Int[first(p) for p in ir.pairs],
-           source_controls=[last(p).source.c for p in ir.pairs])
+        (; positions, gradients, source_indices=Int[first(p) for p in _indexed_map(ir).pairs],
+           source_controls=[last(p).source.c for p in _indexed_map(ir).pairs])
     end
     init = (; position=copy(point.q), squared_scale=abs2.(state.scale_options.diagonal.diag))
     (; centering_handoff=(; init, ensemble, stepsize=state.stepsize, frozen,

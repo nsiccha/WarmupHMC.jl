@@ -3777,15 +3777,15 @@ _scale_centering_problem(p::_CompletionTarget) =
     _CompletionTarget(_scale_centering_problem(parent(p)), p.cost)
 function _scale_centering_problem(p::ReparametrizedProblem)
     ir = p.reparametrizer
-    ir isa IndexedReparametrization || throw(ArgumentError(
-        "`scale_centering = true` needs an IndexedReparametrization; this problem has a " *
+    _indexed_map(ir) isa IndexedReparametrization || throw(ArgumentError(
+        "`scale_centering = true` needs an indexed map, directly or composed; this problem has a " *
         "$(nameof(typeof(ir)))"))
     p.scoring_plan isa DirectCandidateScoring || throw(ArgumentError(
         "`scale_centering = true` scores ScaleCentered candidates with the default " *
         "candidate scoring; this problem has a $(nameof(typeof(p.scoring_plan))), which " *
         "scores the constant centerings only"))
     widened = _scale_centering_reparametrizer(ir)
-    any(pair -> _admits_scale(last(pair)), widened.pairs) || throw(ArgumentError(
+    any(pair -> _admits_scale(last(pair)), _indexed_map(widened).pairs) || throw(ArgumentError(
         "`scale_centering = true` found no pair whose centering could follow a sampled " *
         "scale: every pair's log-scale is a constant. Only a pair that reads its " *
         "log-scale from a callable (a closure, a callable struct, a `SharedAccessor`) has one"))

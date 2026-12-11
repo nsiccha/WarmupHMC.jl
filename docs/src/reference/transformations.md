@@ -28,6 +28,8 @@ WarmupHMC.Reparametrization
 WarmupHMC.SharedAccessor
 WarmupHMC.IndexedReparametrization
 WarmupHMC.ComposedReparametrization
+WarmupHMC.OrderedReparametrization
+WarmupHMC.AdaptiveStage
 WarmupHMC.MarkovChain
 WarmupHMC.ReparametrizedProblem
 ```
@@ -106,6 +108,150 @@ copy; a custom snapshot must also isolate mutable scratch storage.
 An empty `A` still applies `F`. With `nonlinear_adapt=false`, both maps still
 apply and the indexed controls stay fixed. Chains retain their window-schedule
 restriction; eligible scalar pairs also support online and continuous centering.
+`A` may also be an [`OrderedReparametrization`](#Ordered-adaptive-stages).
+
+## Ordered adaptive stages
+
+Within one `IndexedReparametrization`, a chain reads only coordinates that no
+pair or chain transforms. When a chain's location depends on a random walk
+whose pairs also adapt, put the walk and the chain in successive stages of an
+`OrderedReparametrization`: a later stage reads an earlier stage's coordinates
+at their model values. Here the walk `z` (coordinates 2:3) has the sampled
+log-scale `x[1]`, and two paths (4:6 and 7:8) read projections of it:
+
+```@example ordered
+using WarmupHMC, LogDensityProblems
+walk = [t => Reparametrization(PartiallyCentered(1.0), PartiallyCentered(0.3),
+                               x -> t == 2 ? zero(eltype(x)) : x[t-1], x -> x[1]) for t in 2:3]
+paths = (MarkovChain(4:6; coefficient=0.6, log_scale=log(0.5),
+                     offset=x -> exp(x[1]) * (2/3 * x[2] + 1/3 * x[3]), phi=0.4, c=0.5),
+         MarkovChain(7:8; coefficient=0.6, log_scale=log(0.5),
+                     offset=x -> exp(x[1]) * x[2] / 2, phi=0.4, c=0.5))
+A = OrderedReparametrization(IndexedReparametrization(walk),
+                             IndexedReparametrization(walk[1:0]; chains=paths))
+x = [-0.3, 0.4, -0.6, 0.2, -0.1, 0.5, 0.3, -0.2]
+ljac, y = A(x)
+invjac, back = WarmupHMC.InverseFunctions.inverse(A)(y)
+@assert back ≈ x && isapprox(ljac + invjac, 0; atol=1e-12)
+(; stages=length(A.stages), coordinates=A.coordinates)
+```
+
+Pass `A` to `ReparametrizedProblem`, or compose it with a fixed model map as
+`ComposedReparametrization(F, A)`. Do not attach a `scoring_plan`: indexed
+stages use WarmupHMC's candidate rule, and each `AdaptiveStage` carries its
+own.
+
+### Consumer-defined stages
+
+An [`AdaptiveStage`](@ref) wraps a map that implements the protocol of
+[`WindowSelectionPlan`](@ref) with the plan that selects its controls. It
+declares the coordinates it writes. At each restarting window its plan's
+`select!(map, positions, gradients)` receives the evidence in the stage's
+source coordinates: earlier stages' coordinates hold their model values, and
+the gradients are those of the log density in those coordinates. WarmupHMC
+converts both. A return value other than `true` keeps the stage's previous
+controls. The plan's `synchronize!(map)` runs after construction, after an
+installation or rollback and after a checkpoint restore.
+
+```@example ordered
+mutable struct LocatedScale <: WarmupHMC.AbstractReparametrization
+    theta::Float64
+    forward::Bool
+end
+function WarmupHMC.with_logabsdet_jacobian!(y::AbstractVector, f::LocatedScale, x::AbstractVector)
+    if f.forward
+        y[9] = 0.5 * x[6] + exp(f.theta) * x[9]
+        return f.theta, y
+    end
+    y[9] = (x[9] - 0.5 * x[6]) * exp(-f.theta)
+    -f.theta, y
+end
+WarmupHMC.InverseFunctions.inverse(f::LocatedScale) = LocatedScale(f.theta, !f.forward)
+WarmupHMC.reparam_controls(f::LocatedScale) = (; theta=f.theta)
+WarmupHMC.restore_reparam_controls!(f::LocatedScale, c) = (f.theta = c.theta; f)
+
+# Fit the scale to the spread of coordinate 9 about its location, read in the
+# stage's own coordinates: coordinate 6 at its model value.
+fit! = (f, Z, G) -> (f.theta = log(sqrt(sum(abs2, Z[9, :] .- 0.5 .* Z[6, :]) / size(Z, 2))); true)
+stage = AdaptiveStage(LocatedScale(0.0, true); coordinates=[9],
+                      selection_plan=WindowSelectionPlan(fit!))
+B = OrderedReparametrization(A.stages..., stage)
+x9 = [x; 0.7]
+@assert last(WarmupHMC.InverseFunctions.inverse(B)(last(B(x9)))) ≈ x9
+B.coordinates
+```
+
+The stage's map must leave every coordinate outside `coordinates` unchanged,
+read only earlier stages' coordinates and coordinates no stage writes, and have
+an inverse that reads the model point. At each window WarmupHMC checks the
+first two conditions on the current point and refuses an adaptation that
+violates them.
+
+### Selection, transport and checkpoints
+
+Each indexed stage selects its pairs and chains, with every evidence mode, as
+it would alone on the evidence in its own coordinates. Block arbitration then
+re-decides indexed stages' blocks against the whole map. The selected controls
+of all stages are installed together: the retained pool and the current point
+are transported through the complete map, and a failed transport restores every
+stage. `candidate_scoring_losses` reports each indexed stage's rows on its own
+coordinates, with a `stage_number`.
+
+Adaptation runs at restarting windows. The `:online` and `:continuous`
+schedules refuse ordered maps. `scale_centering = true` widens the indexed
+stages' pairs.
+
+Checkpoints record each stage's controls with the stage order, each stage's
+kind and its coordinates. Restore refuses a different layout before changing
+any control, and validates every stage's controls before installing them. Build
+the stages exactly as the run was given them on resume.
+
+The map's gradient is one reverse sweep over the stages. With the Enzyme
+extension, an indexed stage costs its own pairs' and chains' work. A custom
+stage is differentiated by the problem's backend over the whole vector, as any
+custom map, so prefer a few stages of many coordinates to many small ones.
+
+## Reading what a run selected
+
+The adaptive components are retained and readable:
+
+- `R.fixed` and `R.indexed` of a `ComposedReparametrization`;
+- `A.stages` and `A.coordinates` of an `OrderedReparametrization`, where
+  `A.coordinates[s]` lists the coordinates stage `s` writes;
+- an indexed map's `pairs`, each `index => Reparametrization` whose `source`
+  is the selected centering, and its `chains`, each `MarkovChain` with its
+  `states` and its selected `phi`, `c` and `psi`;
+- an `AdaptiveStage`'s `map`, `coordinates` and `selection_plan`.
+
+These are the live objects the sampler adapts. A single-chain
+`adaptive_warmup_mcmc(rng, problem)` adapts `problem`'s map in place, so after
+the run they hold its selected controls. Several chains, `cooperative_warmup_mcmc`
+and `completion_warmup_mcmc` adapt copies and leave the caller's map unchanged.
+To read a chain's selection then, restore the `reparam_sources` of its
+checkpoint payload into a map built as the run was given it. Here `B` stands in
+for a chain's adapted copy, its custom stage fitted to some draws, and its
+controls for that chain's checkpoint:
+
+```@example ordered
+Z = reshape(sin.(1:900), 9, 100)
+fit!(B.stages[3].map, Z, zero(Z))
+controls = WarmupHMC.reparam_controls(B)   # a checkpoint's `reparam_sources`
+fresh = OrderedReparametrization(IndexedReparametrization(walk),
+                                 IndexedReparametrization(walk[1:0]; chains=paths),
+                                 AdaptiveStage(LocatedScale(0.0, true); coordinates=[9],
+                                               selection_plan=WindowSelectionPlan(fit!)))
+WarmupHMC.restore_reparam_controls!(fresh, controls)
+@assert fresh.stages[3].map.theta == B.stages[3].map.theta != 0
+(; walk=[i => rule.source for (i, rule) in fresh.stages[1].pairs],
+   phi=fresh.stages[2].chains[1].phi, theta=fresh.stages[3].map.theta)
+```
+
+With `scale_centering = true` the run samples a widened copy of the map; its
+result's `selected_centering` holds the controls it selected, in the shape
+`WarmupHMC.reparam_controls` gives them: `(; ordered, layout, stages)` for an
+ordered map, `(; composed, fixed, layout, indexed)` for a composed one.
+
+Do not change the components while a sampler uses them.
 
 ## Adaptation rules
 

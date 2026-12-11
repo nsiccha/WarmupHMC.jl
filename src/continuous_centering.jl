@@ -69,6 +69,9 @@ function _check_continuous_input(lpdf, schedule, adapt, evidence, ensemble)
         "continuous adaptation uses NUTS proposal weights"))
     ir = reparametrizer(lpdf)
     if adapt && has_reparametrization(ir)
+        _has_ordered_stages(ir) && throw(ArgumentError(
+            "an OrderedReparametrization selects its stages at restarting windows; use " *
+            "centering_schedule=:window"))
         _indexed_map(ir) isa IndexedReparametrization && isempty(_indexed_map(ir).chains) &&
             all(p -> first(p) isa Integer && last(p) isa Reparametrization &&
                      last(p).source isa PartiallyCentered, _indexed_map(ir).pairs) || throw(ArgumentError(

@@ -33,7 +33,9 @@ allowing integer inputs to adapt. Standalone `PartiallyCentered(c)` still
 stores `c` unchanged.
 
 For a fixed model map after adaptive pairs or chains, use
-[`ComposedReparametrization`](../reference/transformations.md#Fixed-model-maps).
+[`ComposedReparametrization`](../reference/transformations.md#Fixed-model-maps);
+for adaptive maps that read each other's coordinates,
+[`OrderedReparametrization`](../reference/transformations.md#Ordered-adaptive-stages).
 
 ## Nested hierarchies
 

@@ -3,9 +3,11 @@
 The public interface comprises exported names, their documented behavior, the
 accepted keywords of `adaptive_warmup_mcmc`, and the names and order of its
 returned `NamedTuple` fields. The documented, qualified
-`WarmupHMC.rescore_warmup_checkpoint` operation and the documented
+`WarmupHMC.rescore_warmup_checkpoint` operation, the documented
 [fixed-map extension protocol](transformations.md#Fixed-model-maps) for
-`ComposedReparametrization` are also public. Changes to these
+`ComposedReparametrization`, the [stage protocol](transformations.md#Ordered-adaptive-stages)
+for `AdaptiveStage` and the documented inspection fields of composed and
+ordered maps are also public. Changes to these
 contracts require the package's
 breaking-change policy. `test/public_api.jl` checks the exported surface and the
 accepted keyword list.

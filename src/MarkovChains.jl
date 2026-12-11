@@ -108,7 +108,10 @@ varies over time. The first entries of `coefficient` and `drift` are not read,
 nor is `level` at the reference; `initial` is a number.
 
 They may read only coordinates that no chain or pair transforms, such as a log
-step size, an autoregression coefficient, a mean or a reading offset. They are
+step size, an autoregression coefficient, a mean or a reading offset. To read
+coordinates that pairs adapt, such as a random walk the readings are offset by,
+put the pairs in an earlier stage of an [`OrderedReparametrization`](@ref): the
+chain then reads them at their model values. Accessors are
 evaluated once per chain on every path, and they run under AD on every gradient
 evaluation, so keep them cheap and type-generic, as for a `Reparametrization`.
 Accessors that compute the same thing share one evaluation, as a pair's location

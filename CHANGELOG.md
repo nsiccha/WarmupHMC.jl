@@ -5,6 +5,17 @@ Notable changes to WarmupHMC.jl. The public compatibility boundary is in
 Released entries describe the version that shipped; historical paths below
 refer to that version's tree.
 
+## 0.3.40
+
+- `centering_schedule=:continuous` now estimates each control from weighted
+  position and gradient moments at eleven candidates, with interpolation
+  between them. This replaces the per-effect Gauss–Newton step. The memory
+  of the fit grows with warm-up. Custom scoring proxies select controls
+  while the diagonal uses actual source coordinates. Older continuous
+  checkpoints keep their controls and metric moments and start accumulating
+  candidate evidence on resume. Seeded runs can change. The default
+  `:window` schedule and `:online` are unchanged.
+
 ## 0.3.39
 
 - `OrderedReparametrization(stages...)` applies adaptive maps in order, so a

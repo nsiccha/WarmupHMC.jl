@@ -283,11 +283,10 @@ _autodiff_inverse_run(mode, objective, pairs, i, j, sd, m, dm, pattern) =
                     Enzyme.Const(i), Enzyme.Const(j), Enzyme.Const(sd),
                     Enzyme.Duplicated(m, dm), Enzyme.Const(pattern))
 
-function _transport_gradient!(g_new, m, dm, ds, sd, mode, new_ir, old_ir, x, g_old)
-    WarmupHMC._with_logabsdet_jacobian_into!(m, new_ir, x)
-    fill!(dm, 0)
-    copyto!(ds, g_old)
-    pairs = old_ir.pairs
+# Add into `dm` the old map's pairs' terms of the inverse's gradient in the model
+# point `m`, seeded by `ds` at the coordinates they recover (consumed there); what
+# their frames read of `m` is added to `dm`.
+function _accumulate_inverse_pairs!(dm, ds, sd, mode, pairs, m)
     j = lastindex(pairs)
     while j >= firstindex(pairs)
         i = _run_start(pairs, j)
@@ -324,8 +323,73 @@ function _transport_gradient!(g_new, m, dm, ds, sd, mode, new_ir, old_ir, x, g_o
         end
         j = i - 1
     end
-    _accumulate_inverse_chains!(dm, ds, sd, mode, old_ir.chains, m)
+    dm
+end
+
+# The gradient in `m` of `ljac(m) + dot(ds, inverse(ir)(m))`, the inverse's
+# share: the pairs' runs and the chains, each reading the model point, then the
+# rest of the seed passed through as the coordinates the inverse leaves alone.
+function _inverse_gradient!(dm, ds, sd, mode, ir, m)
+    fill!(dm, 0)
+    _accumulate_inverse_pairs!(dm, ds, sd, mode, ir.pairs, m)
+    _accumulate_inverse_chains!(dm, ds, sd, mode, ir.chains, m)
     dm .+= ds
+end
+
+# --- stages of an `OrderedReparametrization` ----------------------------------------
+#
+# An indexed stage's step of the ordered map's reverse sweep, in place on the
+# running adjoint `g`, at the cost of the stage's own pairs and chains. It is the
+# sweep above with `g` as `ybar`: the pairs' own-coordinate terms go to
+# `scratch.gx` (zero outside the call) and join `g` at the pairs' coordinates at
+# the end, which the sweep has consumed. A chain's seeds are moved to `sd` first,
+# so its derivative in the stage's input, at its states and wherever its
+# accessors read, is added to `g` itself.
+function WarmupHMC._stage_gradient!(g::Vector{<:AbstractFloat}, scratch, backend::AutoEnzyme,
+                                    ir::IndexedReparametrization,
+                                    lower::Vector{<:AbstractFloat}, upper::Vector{<:AbstractFloat})
+    mode = _reverse_mode(backend)
+    mode === nothing && return invoke(WarmupHMC._stage_gradient!, NTuple{6,Any},
+                                      g, scratch, backend, ir, lower, upper)
+    (; gx, sd) = scratch
+    _accumulate_pairs!(gx, g, sd, upper, mode, ir.pairs, lower)
+    _each_chain(chain -> _consume_chain!(g, sd, mode, chain, lower), ir.chains)
+    for (idx, _) in ir.pairs
+        g[idx] += gx[idx]
+        gx[idx] = 0
+    end
+    g
+end
+function _consume_chain!(g, sd, mode, chain, x)
+    # an identity chain's derivative at its states is their seed: `g` is unchanged
+    _is_identity(chain) && return nothing
+    for idx in chain.states
+        sd[idx] = g[idx]
+        g[idx] = 0
+    end
+    Enzyme.autodiff(mode, _chain_objective, Enzyme.Active, Enzyme.Const(chain),
+                    Enzyme.Const(sd), Enzyme.Duplicated(x, g),
+                    Enzyme.Const(_chain_share_pattern(chain)))
+    nothing
+end
+
+# An indexed stage's share of the ordered inverse's gradient: its pairs' and
+# chains' terms, each reading the model point.
+function WarmupHMC._accumulate_stage_inverse!(dm::Vector{<:AbstractFloat}, ds, scratch,
+                                              backend::AutoEnzyme, ir::IndexedReparametrization,
+                                              owned, m::Vector{<:AbstractFloat})
+    mode = _reverse_mode(backend)
+    mode === nothing && return invoke(WarmupHMC._accumulate_stage_inverse!, NTuple{7,Any},
+                                      dm, ds, scratch, backend, ir, owned, m)
+    _accumulate_inverse_pairs!(dm, ds, scratch.sd, mode, ir.pairs, m)
+    _accumulate_inverse_chains!(dm, ds, scratch.sd, mode, ir.chains, m)
+    dm
+end
+
+function _transport_gradient!(g_new, m, dm, ds, sd, mode, new_ir, old_ir, x, g_old)
+    WarmupHMC._with_logabsdet_jacobian_into!(m, new_ir, x)
+    copyto!(ds, g_old)
+    _inverse_gradient!(dm, ds, sd, mode, old_ir, m)
     fill!(g_new, 0)
     _accumulate_pairs!(g_new, dm, sd, m, mode, new_ir.pairs, x)
     _accumulate_chains!(g_new, dm, mode, new_ir.chains, x)

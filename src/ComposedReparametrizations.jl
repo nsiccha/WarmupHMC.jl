@@ -1,7 +1,8 @@
 """
-    ComposedReparametrization(fixed, indexed::IndexedReparametrization)
+    ComposedReparametrization(fixed, indexed)
 
-Compose a fixed, invertible model-coordinate map with an adaptive indexed map.
+Compose a fixed, invertible model-coordinate map with an adaptive map, an
+[`IndexedReparametrization`](@ref) or an [`OrderedReparametrization`](@ref).
 The order is `x -> indexed(x) -> fixed(indexed(x))`: pass the composition to
 [`ReparametrizedProblem`](@ref) around the ORIGINAL model target. Returned draws
 and checkpoint back-transforms are in that target's coordinates.
@@ -17,7 +18,8 @@ definition is fixed during adaptation. Its snapshot must be independent of
 mutable scratch storage (the default is `deepcopy`).
 
 Only `indexed` adapts, using the existing evidence, chain and pair selection,
-and whole-frame arbitration rules. No custom selection plan is needed.
+and whole-frame arbitration rules, and an ordered map's stages their own
+selection. No custom selection plan is needed.
 `CandidateScoringPlan`'s preparation callback receives `indexed`; its synchronization
 callback, and a custom `WindowSelectionPlan`, receive the complete composition.
 They must not change the fixed map's definition. Chains retain their existing
@@ -27,12 +29,16 @@ or `nonlinear_adapt=false`.
 The Jacobian determinants add, the inverse applies in reverse order, and
 gradients use successive first-order pullbacks without a dense Jacobian.
 `fixed` and `indexed` are retained by the constructor; give independent maps
-to independently managed samplers, as for an indexed map alone.
+to independently managed samplers, as for an indexed map alone. They are also
+the public inspection fields: `R.fixed` is the fixed map and `R.indexed` the
+adaptive component, the live objects the sampler adapts. Read the composition
+attached to the problem that was sampled (a sampler that copies its problem
+adapts the copies), and do not change either while it runs.
 """
-struct ComposedReparametrization{F<:AbstractReparametrization,I<:IndexedReparametrization} <: AbstractReparametrization
+struct ComposedReparametrization{F<:AbstractReparametrization,I<:_AdaptiveMap} <: AbstractReparametrization
     fixed::F
     indexed::I
-    function ComposedReparametrization(fixed::F, indexed::I) where {F<:AbstractReparametrization,I<:IndexedReparametrization}
+    function ComposedReparametrization(fixed::F, indexed::I) where {F<:AbstractReparametrization,I<:_AdaptiveMap}
         # Fail at construction, not after a long warm-up first checkpoints.
         applicable(reparam_controls, fixed) || throw(ArgumentError(
             "a composed fixed map must implement WarmupHMC.reparam_controls " *
@@ -72,6 +78,7 @@ end
 
 _composed_layout(ir::IndexedReparametrization) =
     (; pairs=first.(ir.pairs), chains=[copy(chain.states) for chain in ir.chains])
+_composed_layout(ir::OrderedReparametrization) = _ordered_layout(ir)
 reparam_controls(ir::ComposedReparametrization) =
     (; composed=true, fixed=deepcopy(reparam_controls(ir.fixed)),
        layout=_composed_layout(ir.indexed), indexed=reparam_controls(ir.indexed))
@@ -84,9 +91,7 @@ function restore_reparam_controls!(ir::ComposedReparametrization, controls)
         "the fixed map's compatibility description differs from the checkpoint"))
     isequal(controls.layout, _composed_layout(ir.indexed)) || throw(ArgumentError(
         "the composed indexed map's pair or chain coordinates differ from the checkpoint"))
-    pairs = controls.indexed isa NamedTuple ? controls.indexed.pairs : controls.indexed
-    isequal(first.(pairs), first.(ir.indexed.pairs)) || throw(ArgumentError(
-        "the recorded pair controls do not match the composed indexed layout"))
+    _check_composed_controls(ir.indexed, controls.indexed)
     # Validate in an independent copy: a late chain/pair mismatch cannot leave
     # earlier controls partly restored in the caller's live map.
     trial = snapshot_reparametrization(ir.indexed)
@@ -94,6 +99,14 @@ function restore_reparam_controls!(ir::ComposedReparametrization, controls)
     _restore_reparametrization!(ir.indexed, trial)
     ir
 end
+
+function _check_composed_controls(ir::IndexedReparametrization, controls)
+    pairs = controls isa NamedTuple ? controls.pairs : controls
+    isequal(first.(pairs), first.(ir.pairs)) || throw(ArgumentError(
+        "the recorded pair controls do not match the composed indexed layout"))
+end
+# An ordered map's restore compares its own recorded layout.
+_check_composed_controls(::OrderedReparametrization, controls) = nothing
 
 snapshot_reparametrization(ir::ComposedReparametrization) =
     ComposedReparametrization(snapshot_reparametrization(ir.fixed),
@@ -103,6 +116,7 @@ _scale_centering_reparametrizer(ir::ComposedReparametrization) =
                               _scale_centering_reparametrizer(ir.indexed))
 _endpoints_at(ir::ComposedReparametrization, x, coordinates) =
     _endpoints_at(ir.indexed, x, coordinates)
+_synchronize_stage_plans!(ir::ComposedReparametrization) = (_synchronize_stage_plans!(ir.indexed); ir)
 
 # The fixed map cancels in inverse(old) ∘ new. Retain the optimized indexed
 # pullback, including the chain adjoint, rather than differentiating F⁻¹ ∘ F.

@@ -68,6 +68,8 @@ const PUBLIC_EXPORTS = [
     :WindowSelectionPlan,
     :IndexedReparametrization,
     :ComposedReparametrization,
+    :OrderedReparametrization,  # dependent adaptive stages (snag markovchain-arou-955d28b1)
+    :AdaptiveStage,
     :PartiallyCentered,
     :ScaleCentered,             # opt-in scale-dependent centering (snag nested-centering-3858d508)
     :Reparametrization,

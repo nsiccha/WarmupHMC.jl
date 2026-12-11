@@ -38,6 +38,9 @@ end
 
 function _check_online_target(lpdf, adapt, evidence)
     ir = reparametrizer(lpdf)
+    adapt && _has_ordered_stages(ir) && throw(ArgumentError(
+        "an OrderedReparametrization selects its stages at restarting windows; use " *
+        "centering_schedule=:window"))
     adapt && _indexed_map(ir) isa IndexedReparametrization && !isempty(_indexed_map(ir).pairs) && isempty(_indexed_map(ir).chains) &&
         all(p -> last(p) isa Reparametrization && last(p).source isa PartiallyCentered, _indexed_map(ir).pairs) ||
         throw(ArgumentError("online centering requires nonlinear_adapt=true and indexed constant centering pairs without Markov-chain controls"))

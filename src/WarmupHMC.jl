@@ -29,7 +29,8 @@ using DifferentiationInterface: value_and_gradient, value_and_gradient!,
     prepare_gradient, Constant, Cache
 
 export adaptive_warmup_mcmc, resume_warmup_mcmc, cooperative_warmup_mcmc, FixedCoordinates,
-    ReparametrizedProblem, IndexedReparametrization, ComposedReparametrization, PartiallyCentered, ScaleCentered, Reparametrization,
+    ReparametrizedProblem, IndexedReparametrization, ComposedReparametrization,
+    OrderedReparametrization, AdaptiveStage, PartiallyCentered, ScaleCentered, Reparametrization,
     SharedAccessor, MarkovChain,
     CandidateScoringPlan, candidate_scoring_losses, WindowSelectionPlan,
     stream_mcmc, open_stream, close_stream, FixedKernelNUTSState, fixed_kernel_nuts_step,
@@ -45,6 +46,7 @@ include("kinetic_energy.jl")
 include("WrappedLogDensityProblems.jl")
 include("Reparametrizations.jl")
 include("MarkovChains.jl")
+include("OrderedReparametrizations.jl")
 include("ComposedReparametrizations.jl")
 include("nonlinear_pooling.jl")
 include("online_centering.jl")

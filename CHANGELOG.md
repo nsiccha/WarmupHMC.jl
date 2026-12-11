@@ -5,6 +5,23 @@ Notable changes to WarmupHMC.jl. The public compatibility boundary is in
 Released entries describe the version that shipped; historical paths below
 refer to that version's tree.
 
+## 0.3.39
+
+- `OrderedReparametrization(stages...)` applies adaptive maps in order, so a
+  map may read coordinates that an earlier stage adapts, at their model
+  values: a Markov chain located at a random walk that pairs adapt, through
+  projections and a fixed model map too. A stage is an
+  `IndexedReparametrization`, selected by WarmupHMC's own rules, or an
+  `AdaptiveStage(map; coordinates, selection_plan)`, a consumer-defined map
+  with its own `WindowSelectionPlan`. Each stage selects on evidence in its
+  own source coordinates; WarmupHMC converts frames and gradients, installs
+  and transports every stage's controls together and rolls all of them back
+  on a failed update. Checkpoints record each stage's controls with the stage
+  layout and refuse a different layout. `ComposedReparametrization` accepts an
+  ordered map as its adaptive component. Their stages and components are
+  documented for reading what a run selected. Adaptation runs at restarting
+  windows.
+
 ## 0.3.38
 
 - `ComposedReparametrization(fixed, indexed)` combines a fixed model-coordinate

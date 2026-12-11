@@ -84,9 +84,13 @@ end
 CandidateScoringPlan(prepare, score; synchronize! = identity) =
     CandidateScoringPlan(prepare, score, synchronize!)
 
-_synchronize_scoring!(::DirectCandidateScoring, ir) = ir
+# The default rule has no state of its own; an `OrderedReparametrization`'s
+# custom stages synchronize their own plans at the same points.
+_synchronize_scoring!(::DirectCandidateScoring, ir) = _synchronize_stage_plans!(ir)
 _synchronize_scoring!(plan::CandidateScoringPlan, ir) =
     (plan.synchronize!(ir); ir)
+_synchronize_stage_plans!(ir) = ir
+_has_ordered_stages(ir) = _indexed_map(ir) isa OrderedReparametrization
 
 """
     WindowSelectionPlan(select!; synchronize! = identity)
@@ -155,13 +159,24 @@ WindowSelectionPlan(select!; synchronize! = identity) =
 _synchronize_scoring!(plan::WindowSelectionPlan, ir) =
     (plan.synchronize!(ir); ir)
 
+# An ordered map selects every stage itself: its indexed stages by the default
+# rule, each `AdaptiveStage` by the plan it carries.
+_check_scoring_target(plan, ir) = nothing
+_check_scoring_target(plan::Union{CandidateScoringPlan,WindowSelectionPlan}, ir) =
+    _has_ordered_stages(ir) && throw(ArgumentError(
+        "an OrderedReparametrization selects its indexed stages with WarmupHMC's candidate " *
+        "rule and each AdaptiveStage with its own WindowSelectionPlan; attach no " *
+        "scoring_plan to its ReparametrizedProblem (got a $(nameof(typeof(plan))))"))
+
 """
     ReparametrizedProblem(reparametrizer, problem, ad_backend=nothing; scoring_plan=nothing)
 
 Wrap a LogDensityProblems target with a coordinate map from sampler coordinates
 (source) to the model's coordinates (target). The transformed density includes
-the map's log-Jacobian. Supply an [`IndexedReparametrization`](@ref), or a custom
-reparametrizer controlled by a [`WindowSelectionPlan`](@ref).
+the map's log-Jacobian. Supply an [`IndexedReparametrization`](@ref), an
+[`OrderedReparametrization`](@ref) of adaptive stages, either one composed with a
+fixed model map ([`ComposedReparametrization`](@ref)), or a custom reparametrizer
+controlled by a [`WindowSelectionPlan`](@ref).
 
 The inner target supplies its own gradient. `ad_backend` differentiates the map
 and Jacobian through DifferentiationInterface; load the implementing AD package
@@ -173,7 +188,8 @@ sampling gradient. An empty indexed map is the identity and has no controls to
 adapt.
 
 `scoring_plan` accepts a [`CandidateScoringPlan`](@ref) or
-[`WindowSelectionPlan`](@ref). The default uses WarmupHMC's candidate rule.
+[`WindowSelectionPlan`](@ref). The default uses WarmupHMC's candidate rule. An
+`OrderedReparametrization` takes none: its stages carry their own selection.
 A custom plan is not serialized; reconstruct the same strategy when resuming a
 checkpoint. Its presence is checked during restoration.
 
@@ -188,6 +204,7 @@ struct ReparametrizedProblem{R,P,B,S}
     ad_backend::B
     scoring_plan::S
     function ReparametrizedProblem(r::R, p::P, b::B, scoring::S) where {R,P,B,S}
+        _check_scoring_target(scoring, r)
         _synchronize_scoring!(scoring, r)
         new{R,P,B,S}(r, p, b, scoring)
     end
@@ -831,6 +848,13 @@ function _inverse_with_logabsdet_jacobian!(source::AbstractVector,
     # Recovering in place would overwrite the model values later runs read.
     Base.mightalias(source, target) && (target = copy(target))
     source .= target
+    _inverse_owned!(source, ir, target), source
+end
+# Write the map's own coordinates of `source`, its pairs' and chains', recovered
+# from the model point `target`; no other coordinate of `source` is read or
+# written. Returns the inverse's log-Jacobian.
+function _inverse_owned!(source::AbstractVector, ir::IndexedReparametrization,
+                         target::AbstractVector)
     ljac = zero(eltype(target))
     # The chains read only the target point too, so they need no order with the
     # pairs.
@@ -848,7 +872,7 @@ function _inverse_with_logabsdet_jacobian!(source::AbstractVector,
         end
         i = j + 1
     end
-    ljac, source
+    ljac
 end
 @inline function _inverse_run!(ljac, source, pairs, target, i, j, frames)
     for k in i:j
@@ -911,10 +935,11 @@ _restore_reparametrization!(ir::IndexedReparametrization, old) =
 _restore_reparametrization!(ir::AbstractReparametrization, old) =
     restore_reparam_controls!(ir, reparam_controls(old))
 
-_require_indexed(ir) = _indexed_map(ir) isa IndexedReparametrization || throw(ArgumentError(
+_require_indexed(ir) = _indexed_map(ir) isa _AdaptiveMap || throw(ArgumentError(
     "adapting a $(nameof(typeof(ir))) needs a WindowSelectionPlan; the candidate " *
-    "grid and CandidateScoringPlan need an IndexedReparametrization, directly or " *
-    "inside a ComposedReparametrization"))
+    "grid needs an IndexedReparametrization or an OrderedReparametrization, directly " *
+    "or inside a ComposedReparametrization (and CandidateScoringPlan an " *
+    "IndexedReparametrization)"))
 with_logabsdet_jacobian!(source::AbstractVector,
                          (;forward)::InverseIndexedReparametrization,
                          target::AbstractVector) =
@@ -1237,11 +1262,18 @@ function _fit_candidate_scoring!(::DirectCandidateScoring,
                                  position::AbstractVector,
                                  gradient::AbstractVector;
                                  weight::Real=1, count::Bool=true)
+    _fit_direct!(ir, ors, position, gradient, copy(position); weight, count)
+    ir
+end
+# The direct scorer's walk with `mapped` holding `position` on entry: it leaves
+# every run but the last mapped there, and touches no other coordinate.
+function _fit_direct!(ir::IndexedReparametrization, ors::OnlineReparametrizer,
+                      position::AbstractVector, gradient::AbstractVector,
+                      mapped::AbstractVector; weight::Real=1, count::Bool=true)
     pairs = ir.pairs
     stop = min(lastindex(pairs), lastindex(ors.pairs))
     # The map's own walk: each run's frames are read where the map reads them,
     # and the run is then mapped, so the runs after it read its model values.
-    mapped = copy(position)
     i = firstindex(pairs)
     while i <= stop
         j = _run_end(pairs, i, stop)
@@ -1428,6 +1460,8 @@ _nonlinear_accumulator(::WindowSelectionPlan, ir, dimension, capacity; chain_cap
 # (`ChainEvidence`).
 function _nonlinear_accumulator(plan, ir, dimension, capacity; chain_capacity=capacity)
     indexed = _indexed_map(ir)
+    indexed isa OrderedReparametrization &&
+        return _ordered_evidence(indexed, dimension, chain_capacity)
     indexed isa IndexedReparametrization ? _with_chain_evidence(
         OnlineReparametrizer(indexed; accumulator=WeightedReparametrizationLoss),
         indexed, dimension, chain_capacity) : nothing
@@ -1559,6 +1593,13 @@ function candidate_scoring_losses(lpdf,
     ir = _indexed_map(reparametrizer(lpdf))
     _require_indexed(ir)
     plan = candidate_scoring_plan(lpdf)
+    ir isa OrderedReparametrization &&
+        return _ordered_candidate_scoring_losses(ir, plan, positions, gradients, weights)
+    _indexed_candidate_scoring_losses(ir, plan, positions, gradients, weights)
+end
+
+function _indexed_candidate_scoring_losses(ir::IndexedReparametrization, plan, positions,
+                                           gradients, weights)
     # The direct scorer scores what the `:linear_pool` search scores on these
     # columns, `ScaleCentered` midpoints included; a plan scores its own
     # observations of the constant grid.
@@ -1976,22 +2017,28 @@ end
 # been made, on the pool `old_position`/`old_gradient` given in `old_ir`'s source
 # coordinates. Only the default candidate scoring is arbitrated: a
 # `CandidateScoringPlan` owns its criterion. Writes the decisions into the
-# reparametrizer's pairs; the caller synchronizes and transports.
+# reparametrizer's pairs; the caller synchronizes and transports. The indexed
+# stages of an `OrderedReparametrization` are arbitrated in stage order, each
+# block's midpoint grid placed on its stage's frame of the pool, each trial
+# transporting the whole map.
 function _arbitrate_blocks!(lpdf, old_ir, old_position, old_gradient)
     ir = reparametrizer(lpdf)
-    indexed = _indexed_map(ir)
-    indexed isa IndexedReparametrization && candidate_scoring_plan(lpdf) isa DirectCandidateScoring ||
-        return ir
+    candidate_scoring_plan(lpdf) isa DirectCandidateScoring || return ir
+    components = _native_components(_indexed_map(ir))
+    isempty(components) && return ir
     n = size(old_position, 2)
     n > 2 || return ir
-    blocks = _centering_blocks(indexed.pairs)
-    isempty(blocks) && return ir
+    component_blocks = map(c -> _centering_blocks(c.pairs), components)
+    all(isempty, component_blocks) && return ir
     columns = n <= _ARBITRATION_COLUMNS ? (1:n) :
         unique(round.(Int, range(1, n, _ARBITRATION_COLUMNS)))
     P = old_position[:, columns]
     G = old_gradient[:, columns]
-    grids = _scale_grids_on(_indexed_map(old_ir).pairs, P)
+    old_components = _native_components(_indexed_map(old_ir))
+    frames = _native_frames(_indexed_map(old_ir), P)
+    component_grids = map((c, F) -> _scale_grids_on(c.pairs, F), old_components, Tuple(frames))
     trial = snapshot_reparametrization(ir)
+    trial_components = _native_components(_indexed_map(trial))
     X, Gx = similar(P), similar(G)
     backend = _reparametrization_ad_backend(lpdf)
     model_position, x, g_old, g_new = ntuple(_ -> Vector{eltype(P)}(undef, size(P, 1)), 4)
@@ -2009,23 +2056,26 @@ function _arbitrate_blocks!(lpdf, old_ir, old_position, old_gradient)
         all(isfinite, X) && all(isfinite, Gx) || return Inf
         _frame_fit_loss(X, Gx)
     end
-    set_block!(block, sources) = for (k, source) in zip(block, sources)
-        idx, value = _indexed_map(trial).pairs[k]
-        _indexed_map(trial).pairs[k] = idx => Reparametrization(value.target, source, value.args...)
+    set_block!(pairs, block, sources) = for (k, source) in zip(block, sources)
+        idx, value = pairs[k]
+        pairs[k] = idx => Reparametrization(value.target, source, value.args...)
     end
-    for block in blocks
-        chosen = [last(_indexed_map(trial).pairs[k]).source for k in block]
-        chosen_loss = trial_loss()
-        best, best_loss = chosen, chosen_loss
-        for candidate in _block_candidates(grids[first(block)])
-            set_block!(block, Iterators.repeated(candidate))
-            loss = trial_loss()
-            loss < best_loss && ((best, best_loss) = (fill(candidate, length(block)), loss))
+    for (blocks, grids, component) in zip(component_blocks, component_grids, trial_components)
+        pairs = component.pairs
+        for block in blocks
+            chosen = [last(pairs[k]).source for k in block]
+            chosen_loss = trial_loss()
+            best, best_loss = chosen, chosen_loss
+            for candidate in _block_candidates(grids[first(block)])
+                set_block!(pairs, block, Iterators.repeated(candidate))
+                loss = trial_loss()
+                loss < best_loss && ((best, best_loss) = (fill(candidate, length(block)), loss))
+            end
+            best_loss * _BLOCK_ARBITRATION_MARGIN < chosen_loss || (best = chosen)
+            set_block!(pairs, block, best)
         end
-        best_loss * _BLOCK_ARBITRATION_MARGIN < chosen_loss || (best = chosen)
-        set_block!(block, best)
     end
-    indexed.pairs .= _indexed_map(trial).pairs
+    foreach((c, t) -> c.pairs .= t.pairs, components, trial_components)
     ir
 end
 
@@ -2033,6 +2083,8 @@ find_reparametrization!(lpdf, halo_position, halo_gradient, position_and_gradien
     ir = reparametrizer(lpdf)
     has_reparametrization(ir) || return position_and_gradient
     _require_indexed(ir)
+    _indexed_map(ir) isa OrderedReparametrization && return _find_ordered_reparametrization!(
+        lpdf, nothing, halo_position, halo_gradient, position_and_gradient)
     old_ir = snapshot_reparametrization(ir)
     old_position = copy(halo_position)
     old_gradient = copy(halo_gradient)
@@ -2057,6 +2109,8 @@ function find_reparametrization!(lpdf, recorder::NonlinearRecorder,
     ir = reparametrizer(lpdf)
     has_reparametrization(ir) || return position_and_gradient
     _require_indexed(ir)
+    _indexed_map(ir) isa OrderedReparametrization && return _find_ordered_reparametrization!(
+        lpdf, recorder, halo_position, halo_gradient, position_and_gradient)
     old_ir = snapshot_reparametrization(ir)
     old_position = copy(halo_position)
     old_gradient = copy(halo_gradient)

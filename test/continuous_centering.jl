@@ -49,7 +49,6 @@
         r = only(result.results)
         @test r.initializer_rows == size(P,2)
         @test r.adaptation_trees == r.centering_frozen_after == 23
-        @test !isempty(r.centering_installations)
         counter = only(result.completion.chains)
         @test counter.gradient_calls == live.problem.calls[]
         @test counter.gradient_calls == counter.initialization_gradient_calls + counter.total_evaluation_counter +
@@ -60,8 +59,15 @@
         cp0 = W.deserialize(joinpath(dir,"cp_init.jls"))
         h = cp0.continuous_centering
         @test h.trees == 0 && h.supplied == size(P,2)
-        @test h.parameters[1,:] != ensemble.source_controls
-        @test all(0 .<= h.parameters[1,:] .<= 1)
+        controls = [last(pair).c for pair in cp0.reparam_sources]
+        # The seed already selects the first effect's noncentred endpoint.
+        # At that endpoint the second scorer is identical at every c. No
+        # adapting tree should install another chart on this trajectory.
+        @test controls[1] == 0.
+        @test isempty(r.centering_installations)
+        @test r.centering_handoff.ensemble.source_controls == controls
+        @test all(0 .<= controls .<= 1)
+        @test !hasproperty(h, :information)
         newp = problem()
         W.restore_reparam_sources!(newp, cp0.reparam_sources)
         qnew, gnew = similar(P), similar(G)
@@ -70,25 +76,21 @@
         @test h.moments.gradient_m2[1] ≈ var(gnew[1,:]) * (size(P,2)-1)
         @test h.moments.gradient_m2[4] ≈ var(G[4,:]) * (size(P,2)-1)
         @test h.moments.position_m2[4] ≈ var(P[4,:]) * (size(P,2)-1)
-        # The second scorer reads the first child's installed control. Check its
-        # offsets and GN matrix against a batch calculation in the new chart.
-        c1, c2 = h.parameters[1,:]
-        x = qnew[3,:] .+ c2*c1 .* qnew[1,:]
-        g = gnew[3,:] .+ c2*c1 .* gnew[1,:]
-        x̄, ḡ = mean(x), mean(g)
-        @test h.parameters[2:3,2] ≈ [x̄, ḡ]
-        k = exp(-h.parameters[4,2]/2)
-        H = Matrix{Float64}(I,4,4)
-        for i in eachindex(x)
-            jx = [c1*qnew[1,i]*k, -k, 0., -(x[i]-x̄)*k/2]
-            jg = [c1*gnew[1,i]/k, 0., -1/k, (g[i]-ḡ)/(2k)]
-            H .+= jx*jx' + jg*jg'
+        # The second scorer reads the first child's installed control.
+        # All candidate moments must match a replay in that frame. Its
+        # proxy must never replace the actual diagonal metric evidence.
+        for (candidate, f) in last(h.candidates.pairs[2]).pairs
+            x = qnew[3,:] .+ candidate.c*controls[1] .* qnew[1,:]
+            g = gnew[3,:] .+ candidate.c*controls[1] .* gnew[1,:]
+            @test f.groups == h.supplied
+            @test f.mean_position ≈ mean(x)
+            @test f.mean_gradient ≈ mean(g)
+            @test W._continuous_loss(f) ≈ std(x)*std(g)*(h.supplied-1)
         end
-        @test h.information[:,:,2] ≈ H
+        @test cp0.scale_options.diagonal.diag[3] ≈ sqrt(std(qnew[3,:]) / std(gnew[3,:]))
         expected = sqrt(std(P[4,:]) / std(G[4,:]))
         @test cp0.scale_options.diagonal.diag[4] ≈ expected
         @test last(LDP.logdensity_and_gradient(newp, cp0.position_and_gradient.q)) ≈ cp0.position_and_gradient.∇ℓq
-        @test all(j -> isposdef(Symmetric(h.information[:,:,j])), 1:2)
         transferred = r.centering_handoff
         @test transferred.frozen && transferred.stepsize == r.stepsize
         @test transferred.ensemble.source_indices == [2,3]
@@ -108,10 +110,29 @@
         cp = latest(partial)
         @test 0 < cp.continuous_centering.trees < cfg.stepsize_adaptation_limit
         @test cp.stepsize_state.m == cp.current_transition_counter + 1
-        decay = exp2(-1/W._DEFAULT_CONTINUOUS_HALF_LIFE)
         nt = cp.continuous_centering.trees
-        @test cp.continuous_centering.moments.weight ≈ size(P,2)*decay^nt + sum(decay^i for i in 0:nt-1)
-        @test sum(cp.continuous_centering.anchors.weights[1:cp.continuous_centering.anchors.seeds]) ≈ size(P,2)*decay^nt
+        rows = size(P,2)
+        retained_seed_mass = rows^2/(rows+nt)
+        expected_weight = retained_seed_mass + sum(rows+1:rows+nt)/(rows+nt)
+        history = cp.continuous_centering
+        @test history.moments.weight ≈ expected_weight
+        @test sum(history.anchors.weights[1:history.anchors.seeds]) ≈ retained_seed_mass
+        for (_, curve) in history.candidates.pairs, (_, fit) in curve.pairs
+            @test fit.weight ≈ expected_weight
+            @test fit.weight2 ≈ history.moments.weight2
+            @test fit.groups == rows+nt
+        end
+        # Legacy checkpoints had the installed controls in reparam_sources
+        # and a normal-equation matrix, without any candidate observations.
+        legacy = merge(Base.structdiff(history, NamedTuple{(:candidates,)}),
+            (; parameters=zeros(4,2), information=zeros(4,4,2)))
+        prior = problem()
+        W.restore_reparam_sources!(prior, cp.reparam_sources)
+        recovered = W._continuous_leaves(prior, true, :halo, legacy).schedule
+        @test W.reparam_sources(prior) == cp.reparam_sources
+        @test recovered.moments.weight == history.moments.weight
+        @test recovered.trees == nt
+        @test W.OnlineStatsBase.nobs(recovered.candidates) == 0
         # Identical anchors, different historical sufficient statistics.
         # Shared-parent moments and the dependent cell must still distinguish
         # the two histories after an installation. The spectator is invariant.
@@ -120,22 +141,22 @@
             W.restore_reparam_sources!(oldp, cp.reparam_sources)
             s = W._continuous_leaves(oldp, true, :halo, deepcopy(cp.continuous_centering)).schedule
             s.moments.gradient_m2[1] *= factor
-            info = copy(s.information)
-            info[:,:,2] .*= factor
-            next = copy(s.parameters)
-            next[1,:] .= (0.73, 0.26)
+            f = last(last(s.candidates.pairs[2]).pairs[6])
+            f.m2_position *= factor
             q, g, w = W._anchor_sample(s.anchors)
-            previous = W._anchor_scores(next, oldp, q, g)
+            previous = W._anchor_scores(s.candidates, oldp, q, g)
             newp = problem()
-            W.restore_reparam_sources!(newp, [i=>PartiallyCentered(next[1,j]) for (j,(i,_)) in enumerate(cp.reparam_sources)])
-            @test W._transport_joint_history!(s, next, info, newp, W.reparametrizer(oldp), previous, q, g, w)
+            next = (0.73, 0.26)
+            W.restore_reparam_sources!(newp, [i=>PartiallyCentered(next[j]) for (j,(i,_)) in enumerate(cp.reparam_sources)])
+            @test W._transport_joint_history!(s, newp, W.reparametrizer(oldp), previous, q, g, w)
             @test s.moments.gradient_m2[4] == cp.continuous_centering.moments.gradient_m2[4]
-            s.moments.gradient_m2[1], info[:,:,2]
+            s.moments.gradient_m2[1], f.m2_position
         end
-        v1, H1 = transport_history(1.)
-        v3, H3 = transport_history(3.)
+        v1, m1 = transport_history(1.)
+        v3, m3 = transport_history(3.)
         @test v3 ≈ 3v1
-        @test H3 ≈ 3H1
+        @test m3 ≈ 3m1
+        @test !isapprox(m1, last(last(history.candidates.pairs[2]).pairs[6]).m2_position)
         @test_throws ArgumentError adaptive_warmup_mcmc(Xoshiro(8), problem(); cfg...,
             checkpoint_dir=partial, resume=true, nonlinear_evidence=:linear_pool)
         resumed = adaptive_warmup_mcmc(Xoshiro(8), problem(); cfg..., checkpoint_dir=partial, resume=true)
@@ -158,8 +179,9 @@
                              stop_requested=stop_after(10))
         cp = latest(fixed)
         fixed_nt = cp.continuous_centering.trees
-        @test cp.continuous_centering.moments.weight > size(P,2)*decay^fixed_nt
-        @test cp.continuous_centering.moments.weight != size(P,2)*decay^fixed_nt + sum(decay^i for i in 0:fixed_nt-1)
+        seed_mass = rows^2/(rows+fixed_nt)
+        @test cp.continuous_centering.moments.weight > seed_mass
+        @test cp.continuous_centering.moments.weight != seed_mass + sum(rows+1:rows+fixed_nt)/(rows+fixed_nt)
         fixed_resumed = adaptive_warmup_mcmc(Xoshiro(10), problem(); cfg..., checkpoint_dir=fixed, resume=true)
         @test isempty(fixed_resumed.centering_installations)
         @test fixed_resumed.posterior_position == fixed_full.posterior_position
@@ -170,12 +192,13 @@
             centering_initial_ensemble=ensemble, checkpoint_dir=rejectdir, stop_requested=stop_after(4))
         cp = latest(rejectdir)
         @test isempty(rejected.centering_installations) && !rejecting.problem.reject[]
-        @test cp.continuous_centering.parameters[1,:] == ensemble.source_controls
+        @test [last(pair).c for pair in cp.reparam_sources] == ensemble.source_controls
+        @test W.OnlineStatsBase.nobs(cp.continuous_centering.candidates) == rows + cp.continuous_centering.trees
         @test cp.position_and_gradient.∇ℓq ≈ last(LDP.logdensity_and_gradient(rejecting, cp.position_and_gradient.q))
         approx = W._map_joint_marginal([1.,2.,3.], [-1.,-3.,-5.], ones(3), 12., 17., false)
         @test approx.mean ≈ -23. && approx.m2 ≈ 68.
         # The direct scorer sees the actual source position and score at the
-        # installed control. A single-start chain must fit the offsets and
+        # installed control. A single-start chain must fit the means and
         # inverse mass to that evidence, even when both children share a parent.
         function fits_installed_moments(target, name)
             dir = joinpath(root, name)
@@ -188,8 +211,7 @@
                 m = live.moments
                 prior = live.initial_scale[idx]^2
                 mass = sqrt((m.position_m2[idx] + prior) / (m.gradient_m2[idx] + inv(prior)))
-                @test live.parameters[2:3,j] ≈ [m.position_mean[idx], m.gradient_mean[idx]]
-                @test exp(live.parameters[4,j]) ≈ mass
+                @test first(live.installations) >= 3
                 @test saved.scale_options.diagonal.diag[idx]^2 ≈ mass
             end
         end
@@ -202,80 +224,110 @@
         passthrough = CandidateScoringPlan((ir,q,g) -> nothing, (f,j,i,r,c) -> nothing)
         fits_installed_moments(ReparametrizedProblem(make_rules(), JointFunnel(Ref(0), Ref(false)), AutoEnzyme();
             scoring_plan=passthrough), "passthrough")
-        # A scorer that supplies another proxy for a cell keeps the
-        # four-parameter fit for that cell, and the generic map for the others.
-        proxy = problem()
-        at = (; q=cfg.init.position, ∇ℓq=last(LDP.logdensity_and_gradient(proxy, cfg.init.position)))
-        scorer = W.candidate_scoring_plan(proxy)
-        @test W._installed_frame_cells(scorer, proxy, at, trues(2)) == [true, false]
-        @test W._installed_frame_cells(scorer, proxy, at, [false, true]) == [false, false]
-        @test W._installed_frame_cells(W.candidate_scoring_plan(direct), direct, at, trues(2)) == trues(2)
-        # The control's bound cuts its step. The offsets and log mass then take
-        # the step that belongs to the control change actually made: they
-        # minimize the same quadratic model with the control held at the bound.
-        H = [4.0 1.5 -0.5 2.0; 1.5 3.0 0.2 0.4; -0.5 0.2 2.0 0.3; 2.0 0.4 0.3 5.0]
-        θ, slope = [0.1, 0.3, -0.2, 0.5], [3.0, 0.5, -0.4, 1.0]
-        model(d) = dot(slope, d) + dot(d, H*d)/2
-        uncut = -(H \ slope)
-        @test isposdef(H) && uncut[1] < -θ[1] && abs(uncut[4]) < 1
-        step = W._joint_step(θ, H, slope) .- θ
-        @test step[1] == -θ[1]
-        @test step[2:4] ≈ -(H[2:4,2:4] \ (slope[2:4] .+ H[2:4,1] .* step[1]))
-        # The rule before 0.3.29 kept the uncut step's offsets and log mass.
-        @test model(step) < model(vcat(step[1], uncut[2:4]))
-        @test W._joint_step([0.5, 0.3, -0.2, 0.5], H, 0.1 .* slope) ≈ [0.5, 0.3, -0.2, 0.5] .- H \ (0.1 .* slope)
+        fits_installed_moments(problem(), "proxy")
     end
 end
 
-@testitem "A continuous control moves only on evidence about it, by at most a unit chart change" begin
-    using WarmupHMC, LinearAlgebra
+@testitem "Continuous control selection interpolates finite evidence and limits chart changes" begin
+    using WarmupHMC
     const W = WarmupHMC
-    # Recorded on a 935-coordinate hierarchical model (BayesianRegressionModels,
-    # three HSGP terms): one high-frequency HSGP weight at tree 4 of a chain.
-    # Its log scale is ℓ = −122.18, at or below the scorer's floor, so the scorer
-    # scores every candidate in the non-centred frame. Trees 1 and 2, at a
-    # shorter length scale, left information that couples the control to the
-    # position offset. This tree's information on the control is 7e-20.
-    θ = [0.0, -0.16862013256192016, 0.1686201325619186, -4.464054451868629]
-    H = [171.59172111000044 -592.5821166501187 -0.0005464856281937407 1.1224110985806013;
-         -592.5821166501187 3148.708778213103 0.0 -257.8008643991172;
-         -0.0005464856281937407 0.0 1.0026698858481276 -0.00021810627309361833;
-         1.1224110985806013 -257.8008643991172 -0.00021810627309361833 60.45594952689142]
-    h = [7.041086270368066e-20 -5.226270500207542e-22 -6.934853296174165e-26 2.941810190145612e-22;
-         -5.226270500207542e-22 86.83888036681357 0.0 28.822753235488666;
-         -6.934853296174165e-26 0.0 0.01151557914814122 0.0038221438916369956;
-         2.941810190145612e-22 28.822753235488666 0.0038221438916369956 9.567848701808161]
-    grad = [-5.882059166473781e-22, -57.64550647097733, 0.007644287783273991, -19.130622961856876]
-    ℓ = -122.17775996561852
-    fitted = H + h
-    # Before 0.3.30 the fit took this step: the coupling moved the control by
-    # 0.80, a rescaling of the chart by e^−98, and the chain's step size fell
-    # to 1e-16 within 16 transitions.
-    unbounded = W._joint_step(θ, fitted, grad) .- θ
-    @test unbounded[1] ≈ 0.80 atol=1e-3
-    # The tree carries no evidence on the control, so the cell is left as it is.
-    @test W._uninformative_control(h, H)
-    @test W._uninformative_control(zero(h), H)
-    @test !W._uninformative_control(1e-6 .* H, H)
-    @test !W._uninformative_control(h, zero(H))
-    # A step on evidence rescales the chart by at most a factor e, along the
-    # same direction, and its log-mass change stays within the unit bound.
-    bounded = W._joint_step(θ, fitted, grad; chart_rate=abs(ℓ)) .- θ
-    @test abs(bounded[1] * ℓ) ≈ 1
-    @test bounded ≈ unbounded .* (bounded[1] / unbounded[1])
-    @test abs(bounded[4]) < 1
-    # A step inside both bounds is unchanged.
-    small = 1e-3 .* grad
-    @test abs((W._joint_step(θ, fitted, small) .- θ)[1] * ℓ) < 1
-    @test W._joint_step(θ, fitted, small; chart_rate=abs(ℓ)) == W._joint_step(θ, fitted, small)
+    function curve(loss, groups=3)
+        grid = W.OnlineReparametrizer(PartiallyCentered(0.45))
+        for (c, f) in grid.pairs
+            f.groups = groups
+            f.weight = f.weight2 = groups
+            f.m2_position = loss(c.c)^2
+            f.m2_gradient = 1.
+        end
+        grid
+    end
+    parabola(c) = 1 + (c - .37)^2
+    fit = curve(parabola)
+    choose(a, b=a) = W._continuous_control(a, b, .45)
+    @test choose(fit) ≈ .37
+    @test choose(curve(parabola, 2)) == .45
+    @test choose(curve(c -> 1+c)) == 0.
+    @test choose(curve(c -> 2-c)) == 1.
+    @test choose(curve(c -> 1.)) == .45
+    @test choose(curve(c -> 1+min(c, 1-c))) == .45
+    @test choose(curve(c -> NaN)) == .45
+    @test choose(curve(c -> c == .5 ? 1. : Inf)) == .45
+    @test choose(curve(c -> c == 0. ? NaN : parabola(c))) ≈ .37
+    @test choose(curve(c -> c == .3 ? Inf : parabola(c))) == .4
+    @test choose(curve(c -> c == 0. ? 0. : parabola(c))) ≈ .37
+    # A floored scorer cannot distinguish the candidates on the current
+    # tree. Earlier evidence must not carry a control across a steep chart.
+    @test choose(fit, curve(c -> 1. + 1e-12c, 1)) == .45
+    # Rounding an admissible Float64 target to Float32 can overshoot.
+    @test W._limited_control(0f0, .1, 10.) == prevfloat(.1f0)
+    rate = 122.17775996561852
+    for T in (Float32, Float64), (a,b) in ((0.,.8),(.95,.1))
+        limited = W._limited_control(T(a), b, rate)
+        @test limited isa T
+        @test abs(limited - T(a))*rate <= 1
+        @test abs(limited - T(a))*rate ≈ 1 atol=1e-5
+        @test W._limited_control(T(a), b, 0.) == T(b)
+        @test W._limited_control(T(a), b, Inf) == T(a)
+    end
 end
 
-@testitem "A cached direct batch evaluates each candidate in the original source frame" begin
+@testitem "Continuous moments match a weighted replay and the constant-scale covariance identity" begin
+    using WarmupHMC, Random, Statistics, LogDensityProblems
+    const W = WarmupHMC
+    struct Uncalled end
+    LogDensityProblems.dimension(::Uncalled) = 2
+    ir = IndexedReparametrization([2 => Reparametrization(
+        PartiallyCentered(1.), PartiallyCentered(0.), q -> q[1], 0.)])
+    p = ReparametrizedProblem(ir, Uncalled())
+    live = W._continuous_leaves(p, true, :halo, nothing)
+    acc = live.schedule.candidates
+    # Two equal-energy leaves per tree, followed by a failed doubling
+    # that must contribute neither its points nor its group count.
+    rng = Xoshiro(19)
+    m, noise, g = randn(rng, 12), randn(rng, 12), randn(rng, 12)
+    z = noise .- .34 .* m
+    for t in 1:6
+        W.reset!(live)
+        for k in (2t-1, 2t, 1, 2)
+            node = (; Q=(; q=[m[k],z[k]], ∇ℓq=[0.,g[k]]))
+            W._observe_trajectory_leaf!(live, p, node, 0.)
+        end
+        W.finalize_leaf_weights!(live, 1)
+        t > 1 && W._scale_mass!(acc, (t-1)/t)
+        W._mark_group!(live.prefix.candidates)
+        W._merge_nonlinear!(acc, live.prefix.candidates, nothing)
+    end
+    # DynamicHMC always switches to the second leaf at equal energies.
+    w = collect(1:6) ./ 6
+    m, z, g = m[2:2:end], z[2:2:end], g[2:2:end]
+    center(x) = x .- sum(w .* x)/sum(w)
+    scatter(x, y=x) = sum(w .* center(x) .* center(y))
+    for (c,f) in last(only(acc.pairs)).pairs
+        @test f.groups == 6
+        @test f.weight ≈ sum(w)
+        @test f.weight2 ≈ sum(abs2,w)
+        @test f.m2_position ≈ scatter(z) + 2 * c.c * scatter(z,m) + c.c^2*scatter(m)
+        @test f.m2_gradient ≈ scatter(g)
+        @test W._continuous_loss(f) ≈ sqrt(scatter(z .+ c.c .* m)*scatter(g))
+    end
+    # Unit scale, noise orthogonal to the location. The continuous minimum
+    # is exactly -cov(z,m)/var(m). Interpolation is applied to L, not L².
+    m0 = [-1., -1., 1., 1.]
+    e = [-1., 1., -1., 1.]
+    z0 = e .- .37 .* m0
+    P, G = stack([m0,z0]; dims=1), stack([zeros(4),e]; dims=1)
+    W.reset!(acc)
+    W._seed_candidates!(acc, p, P, G)
+    grid = last(only(acc.pairs))
+    optimum = -cov(z0,m0)/var(m0)
+    @test optimum ≈ .37
+    @test W._continuous_control(grid, grid, 0.) ≈ optimum atol=1e-4
+end
+
+@testitem "Continuous anchors score nested direct candidates in the model frame" begin
     using WarmupHMC, Random
     const W = WarmupHMC
-    # The second cell reads the first cell after it has been mapped to model space.
-    calls = Ref(0)
-    location(i) = q -> (calls[] += 1; q[i])
+    location(i) = q -> q[i]
     ir = IndexedReparametrization([
         2 => Reparametrization(PartiallyCentered(1.), PartiallyCentered(.25), location(1), 0.35),
         3 => Reparametrization(PartiallyCentered(1.), PartiallyCentered(.7), location(2), -0.2)])
@@ -283,15 +335,15 @@ end
     rng = Xoshiro(19)
     for T in (Float32, Float64)
         P, G = randn(rng, T, 3, 9), randn(rng, T, 3, 9)
-        rows = W._batch_model_positions(W.candidate_scoring_plan(problem), ir, P)
-        for j in eachindex(ir.pairs)
-            profile = W._batch_cell_profile(rows, problem, j, P, G)
-            for c in (0., .38, 1.)
-                reads = calls[]
-                cached = profile(c)
-                @test calls[] == reads
-                reference = W._batch_profile(problem, j, P, G, c)
-                @test all(k -> isequal(getfield(cached,k), getfield(reference,k)), fieldnames(typeof(cached)))
+        curves = W.OnlineReparametrizer(ir)
+        scores = W._anchor_scores(curves, problem, P, G)
+        for (j,(idx, rule)) in enumerate(ir.pairs), k in axes(P,2)
+            q, g = P[:,k], G[:,k]
+            parents = last(ir(q))
+            for (i,(c,_)) in enumerate(last(curves.pairs[j]).pairs)
+                _, x, s = W.reparam(c, rule.source, q[idx], g[idx], parents[idx-1], last(rule.args))
+                @test scores.x[k,i,j] ≈ x
+                @test scores.score[k,i,j] ≈ s
             end
         end
     end

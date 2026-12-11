@@ -271,53 +271,55 @@ in `[0, 1]`. A plain target, or a reparametrized target with
 `nonlinear_adapt=false`, goes directly through the diagonal update.
 The default schedule is `:window`.
 
-For an adjustable effect, write `x` and `g` for its candidate position and
-gradient, and `a` and `b` for their estimated means. A stochastic
-Gauss–Newton step fits the control, both means and the log inverse mass
-`r` to minimize the weighted mean of
-`((x-a)^2 * exp(-r) + (g-b)^2 * exp(r)) / 2`. The inverse mass entry is
-`exp(r)`. For the direct scalar map, once the control is installed, its
-candidate position and score equal the source position and gradient. The
-sampler updates both means from their accumulated moments in that frame and
-sets the inverse mass to the ratio of their standard deviations, regularized
-by the starting scale. A custom scoring plan gets the same update for every
-effect whose candidate position and score it reports as the source position
-and gradient at the installed control, checked at the current point after
-each tree. For an effect where the plan supplies another proxy, the sampler
-keeps the joint fit to those observations. Each step is shortened along its
-own direction until it changes `r` by at most 1 and rescales the effect's chart
-by at most a factor `e`: with `ℓ` the log scale of the effect's rule at the
-current point, a control change `Δc` rescales its source coordinate by
-`exp(Δc*ℓ)`, so `|Δc*ℓ| ≤ 1`. A tree whose information on the control is at
-rounding level next to the effect's accumulated information, as when the plan
-cannot tell the candidates apart, leaves the effect's control and joint fit
-unchanged for that tree. Dual averaging carries its count and acceptance history
-across updates. Its log step size and running average shift with the geometric
-mean change in the diagonal scale factor.
+For each effect the sampler estimates the spread of both the position
+`x(c)` and the gradient `g(c)` at eleven candidate controls
+`c = 0, 0.1, …, 1`. Every node contributes to each candidate with its
+NUTS proposal weight. A completed tree counts as one group. After three
+groups the sampler minimizes `SD(x(c)) * SD(g(c))` using the accumulated
+moments. It refines an interior minimum with a parabola through the best
+point and its two neighbours when both have usable losses. An endpoint
+minimum stays at the endpoint.
 
-A `CandidateScoringPlan` scores real-valued `PartiallyCentered(c)`. The
-direct scalar map has an analytic derivative. Every adapting tree discounts
-earlier observations with a 20-tree half-life. Each installation transports
-the current physical point and refreshes its full gradient. Shared-parent
-gradients include the Jacobian term. Invariant marginals keep their discounted
-moments. Changed marginals carry those moments through an affine map estimated
-from paired positions and gradients. Dependent cells carry their curvature
-through the corresponding old and new Cholesky factors. This transport is
-approximate after the first tree. Up to 16 initializer representatives and 16
-recent NUTS proposals calibrate it. All trees contribute to the running fit.
+Only finite losses with positive variances compete. A tie, fewer than two
+usable candidates or a tree whose scores cannot distinguish candidates
+leaves the control unchanged. Each move satisfies `|Δc * ℓ| ≤ 1`, where
+`ℓ` is the effect's log scale at the current point. This limits the
+rescaling to a factor of `e`.
+
+Before the next tree, the sampler multiplies past weights by `n/(n+1)`
+for `n > 0` previous trees and initializer rows. For example, with unit
+tree weights and no initializer, tree `i` has weight `i/t` after tree
+`t`. The amount of evidence grows even as early trees lose influence.
+
+A `CandidateScoringPlan` accepts real-valued `PartiallyCentered(c)`.
+Its proxy determines the control. The diagonal inverse mass always uses
+the actual source positions and gradients, with the ratio of their
+standard deviations regularized by the starting scale. Dual averaging
+carries its count and acceptance history across updates. Its log step
+size and running average shift with the geometric mean change in scale.
+
+An installation preserves the physical point and refreshes its gradient.
+Shared-parent gradients include the Jacobian term. Fixed-candidate
+moments are exact up to rounding when the scores are independent of
+the installed controls. When a score or metric coordinate changes,
+the sampler transports its moments with an approximate affine map
+estimated from up to 16 initializer representatives and 16 recent
+NUTS proposals. If the point or history fails the transport checks,
+the old chart keeps the completed tree's evidence.
 
 Pass `centering_initial_ensemble=(; positions, gradients, source_controls)`.
 Columns of both matrices are in starting source coordinates, shared with
 `init.position`. Supply full transformed log-density gradients and centeredness
-in `ir.pairs` order (empty for a plain target). Before tree 1 the sampler fits
-each control on all columns, profiles out both means and the diagonal scale,
-and transports every column into the installed frame. Reusing gradients costs
-no target calls. Each changed current point needs one fresh gradient.
+in `ir.pairs` order (empty for a plain target). Each column seeds one group.
+Before tree 1 an installation transports all columns and recomputes their
+moments in the new frame. Reusing the cached rows costs no target calls.
 
 With `stepsize_adaptation_limit=L`, trees 1 through `L-1` adapt and tree
 `L` finalizes step size. Retained draws use the frozen kernel. Results count
 `initializer_rows` and `adaptation_trees` separately. Completion counts actual
 `gradient_calls`. Checkpoints restore the fit without re-consuming cached rows.
+When resuming a checkpoint from before 0.3.40, the saved controls and
+metric moments carry over and candidate accumulation starts empty.
 
 Each chain returns `h = result.centering_handoff`. Rebuild the same model with
 `h.ensemble.source_controls` at `source_indices`. An initializer can use

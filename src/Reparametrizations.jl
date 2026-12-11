@@ -1030,8 +1030,12 @@ effective_n(loss::WeightedReparametrizationLoss) = loss.weight^2 / loss.weight2
 struct OnlineReparametrizer{P}
     pairs::P
 end
-OnlineStatsBase.fit!((;pairs)::OnlineReparametrizer, args...; kwargs...) = for (candidate, accumulator) in pairs
-    OnlineStatsBase.fit!(accumulator, reparam(candidate, args...); kwargs...)
+# Specialize on the number of forwarded arguments. Otherwise the direct
+# scorer can allocate a new argument tuple per candidate at every NUTS node.
+function OnlineStatsBase.fit!((;pairs)::OnlineReparametrizer, args::Vararg{Any,N}; kwargs...) where N
+    for (candidate, accumulator) in pairs
+        OnlineStatsBase.fit!(accumulator, reparam(candidate, args...); kwargs...)
+    end
 end
 OnlineStatsBase.nobs((;pairs)::OnlineReparametrizer) = length(pairs) == 0 ? 0 : OnlineStatsBase.nobs(pairs[1][2])
 # A nonfinite loss marks a candidate the scorer could not evaluate: an observation

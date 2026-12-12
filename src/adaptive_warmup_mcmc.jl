@@ -180,6 +180,14 @@ _stationary_start(gradient) = maximum(abs, gradient) <= Pathfinder.Optim.Options
 initialize_mcmc(lpdf, init::AbstractVector; kwargs...) =
     _pathfinder_from_start(lpdf, init; recover=true, kwargs...)
 
+# A large immutable target would be copied inline into the progress closure,
+# both optimizer callbacks and the Pathfinder result's input. LLVM can spend
+# minutes compiling those copies. Keep one typed reference for the whole start.
+mutable struct _PathfinderTarget{P} <: WrappedLogDensityProblem{P}
+    const posterior::P
+end
+Base.parent(p::_PathfinderTarget) = p.posterior
+
 """
     _pathfinder_from_start(lpdf, init; rng, progress, maxiters=100, recover, kwargs...)
 
@@ -189,7 +197,8 @@ retried from jittered starts and then falls back to a unit diagonal metric at
 `init` (the comment above); with `recover=false` such a start throws the
 `_empty_elbo_message` error.
 """
-_pathfinder_from_start(lpdf, init; rng, progress, maxiters=100, recover, kwargs...) =
+function _pathfinder_from_start(problem, init; rng, progress, maxiters=100, recover, kwargs...)
+    lpdf = _PathfinderTarget(problem)
     with_progress(progress, maxiters; description="Pathfinder", transient=true) do pprogress
         gradient = _check_finite_init(lpdf, init)
         callback = pathfinder_callback(pprogress)
@@ -222,6 +231,8 @@ _pathfinder_from_start(lpdf, init; rng, progress, maxiters=100, recover, kwargs.
         end
         initialize_mcmc(lpdf, result; progress=pprogress, maxiters, recorder, kwargs...)
     end
+end
+
 initialize_mcmc(lpdf, init::PathfinderResult; rng=init.rng, progress=nothing, maxiters=100,
         recorder=nothing, kwargs...) = begin
     _has_pathfinder_fit(init) || error(_empty_elbo_message(init))

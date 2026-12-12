@@ -63,6 +63,34 @@ no_progress = (state, args...) -> false
 targets = (DiagGaussian(zeros(20), exp.(range(-1.5, 1.5, length=20))), Funnel(10))
 starts(target, seed) = rand(Xoshiro(seed), LogDensityProblems.dimension(target)) .* 4 .- 2
 
+# An immutable sampler can hold many workspace pointers inline. Measure the
+# actual start closure and the optimizer callbacks without timing compilation.
+struct CachedTarget{P,N} <: WarmupHMC.WrappedLogDensityProblem{P}
+    posterior::P
+    workspace::NTuple{N,Vector{Float64}}
+end
+Base.parent(p::CachedTarget) = p.posterior
+struct CaptureStart end
+WarmupHMC.with_progress(f, ::CaptureStart, n; kwargs...) = f
+
+@testset "Pathfinder closures stay small as the target grows" begin
+    target = last(targets)
+    cached = CachedTarget(target, ntuple(_ -> Float64[], 64))
+    x = starts(target, 1)
+    start(p) = WarmupHMC.initialize_mcmc(p, x; rng=Xoshiro(1), progress=CaptureStart())
+    @test sizeof(cached) > sizeof(target)
+    @test sizeof(start(cached)) == sizeof(start(target))
+
+    ad = WarmupHMC.Pathfinder.SciMLBase.NoAD()
+    objective(p) = WarmupHMC._pathfinder_objective(WarmupHMC._PathfinderTarget(p), ad)
+    small, large = objective(target), objective(cached)
+    @test sizeof(large.f) == sizeof(small.f)
+    @test sizeof(large.grad) == sizeof(small.grad)
+    value, gradient = LogDensityProblems.logdensity_and_gradient(target, x)
+    @test large.f(x, nothing) == -value
+    @test large.grad(similar(x), x, nothing) == -gradient
+end
+
 @testset "the loaded Pathfinder drops its trace" begin
     # Project.toml's [sources] pins the fork; a Pathfinder release falls back to
     # the trace and every check below reads it.

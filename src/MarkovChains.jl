@@ -127,8 +127,8 @@ vector with one entry per state; the default is the state, shifted by `offset`
 when supplied. `psi` needs a
 reference and is zero there. `nonlinear_adapt = false` keeps them fixed.
 Adaptation writes the controls in place: after an adaptive run, `chain.phi`,
-`chain.c` and `chain.psi` hold them, and checkpoints record them under
-`reparam_sources`.
+`chain.c` and `chain.psi` hold them. Checkpoints record the controls and a copy
+of each chain's ordered `states` under `reparam_sources`.
 
 # Examples
 
@@ -451,19 +451,20 @@ end
 
 # --- Controls --------------------------------------------------------------------
 #
-# `(; phi, c)` per chain, and `(; reference, phi, c, psi)` for a chain with a
+# Record state indices alongside phi and c, and reference and psi for a chain with a
 # reference, whose `phi` is relative to the walk that starts there. Absolute
 # readings carry `offset=true`; older controls without it remain unshifted.
 
-_chain_controls(chain::MarkovChain) = _has_reference(chain) ?
-    (; reference=chain.reference, phi=copy(chain.phi), c=copy(chain.c), psi=copy(chain.psi)) :
-    isnothing(chain.offset) ? (; phi=copy(chain.phi), c=copy(chain.c)) :
-    (; offset=true, phi=copy(chain.phi), c=copy(chain.c))
+function _chain_controls(chain::MarkovChain)
+    controls = (; states=copy(chain.states), phi=copy(chain.phi), c=copy(chain.c))
+    _has_reference(chain) && return (; controls..., reference=chain.reference, psi=copy(chain.psi))
+    isnothing(chain.offset) ? controls : (; controls..., offset=true)
+end
 function _restore_chain_controls!(chain::MarkovChain, controls, n)
-    length(controls.phi) == length(controls.c) == length(chain.states) ||
-        throw(ArgumentError(
-            "chain $n has $(length(chain.states)) states but the controls recorded " *
-            "$(length(controls.phi)); build the chains exactly as the run was given them"))
+    controls isa NamedTuple || throw(ArgumentError("expected recorded controls for chain $n"))
+    # Older standalone indexed maps recorded only the length through phi and c.
+    isequal(get(controls, :states, chain.states), chain.states) || throw(ArgumentError(
+        "chain $n uses different state coordinates or a different order than the checkpoint"))
     recorded = haskey(controls, :reference) ? controls.reference : 0
     recorded == chain.reference || throw(ArgumentError(
         "chain $n has " * (_has_reference(chain) ? "reference state $(chain.reference)" : "no reference") *
@@ -473,6 +474,11 @@ function _restore_chain_controls!(chain::MarkovChain, controls, n)
     get(controls, :offset, false) == !isnothing(chain.offset) || throw(ArgumentError(
         "chain $n and its recorded controls disagree on the absolute-reading `offset`; " *
         "build the chains exactly as the run was given them"))
+    for key in (_has_reference(chain) ? (:phi, :c, :psi) : (:phi, :c))
+        values = get(controls, key, nothing)
+        values isa AbstractVector && length(values) == length(chain.states) ||
+            throw(ArgumentError("chain $n needs one $key control per state ($(length(chain.states)))"))
+    end
     chain.phi .= controls.phi
     chain.c .= controls.c
     _has_reference(chain) && (chain.psi .= controls.psi)

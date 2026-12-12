@@ -600,8 +600,8 @@ end
     @testset "controls, snapshots and restore" begin
         ir = moved(60)
         controls = W.reparam_controls(ir)
-        @test keys(controls.chains[1]) == (:reference, :phi, :c, :psi)
-        @test keys(controls.chains[2]) == (:phi, :c)
+        @test keys(controls.chains[1]) == (:states, :phi, :c, :reference, :psi)
+        @test keys(controls.chains[2]) == (:states, :phi, :c)
         @test controls.chains[1].psi == ir.chains[1].psi && controls.chains[1].reference == 4
         snap = W.snapshot_reparametrization(ir)
         snap.chains[1].psi .= 0.5

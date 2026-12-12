@@ -905,26 +905,46 @@ _with_logabsdet_jacobian_into!(y, t, x) = with_logabsdet_jacobian!(copyto!(y, x)
 has_reparametrization(ir::IndexedReparametrization) = !isempty(ir.pairs) || !isempty(ir.chains)
 has_reparametrization(::AbstractReparametrization) = true
 # With chains, the controls are `(; pairs, chains)`: the pairs' vector as without
-# them, and each chain's `(; phi, c)`. Without chains they stay the pairs' vector,
+# them, and each chain's states and controls. Without chains they stay a vector,
 # so such checkpoints are unchanged.
 reparam_controls(ir::IndexedReparametrization) = isempty(ir.chains) ?
     _pair_controls(ir) : (; pairs=_pair_controls(ir), chains=map(_chain_controls, collect(ir.chains)))
 _pair_controls(ir::IndexedReparametrization) =
     [idx => value.source for (idx, value) in ir.pairs]
-function restore_reparam_controls!(ir::IndexedReparametrization, controls)
-    isempty(ir.chains) || throw(ArgumentError(
-        "these controls were recorded without the $(length(ir.chains)) chain(s) this " *
-        "IndexedReparametrization has; build it exactly as the run was given it"))
-    isempty(controls) || (ir.pairs .= _reparam_pairs_with_sources(ir, controls))
-    ir
+# Resume, back-transformation and re-scoring must interpret a checkpoint
+# identically. Load into one private map, including all its stages, so a
+# failure in the last chain or a custom restore cannot change the live map.
+function _with_reparam_controls(ir, controls)
+    trial = snapshot_reparametrization(ir)
+    _load_reparam_controls!(trial, controls)
+    trial
 end
-function restore_reparam_controls!(ir::IndexedReparametrization, controls::NamedTuple)
-    length(ir.chains) == length(controls.chains) || throw(ArgumentError(
-        "the controls record $(length(controls.chains)) chain(s), this " *
-        "IndexedReparametrization has $(length(ir.chains)); build it exactly as the " *
-        "run was given it"))
-    foreach(_restore_chain_controls!, ir.chains, controls.chains, eachindex(controls.chains))
-    isempty(controls.pairs) || (ir.pairs .= _reparam_pairs_with_sources(ir, controls.pairs))
+_restore_checked_controls!(ir, controls) =
+    _restore_reparametrization!(ir, _with_reparam_controls(ir, controls))
+
+# Custom maps own their control representation and compatibility check.
+_load_reparam_controls!(ir, controls) = restore_reparam_controls!(ir, controls)
+function _load_reparam_controls!(ir::IndexedReparametrization, controls)
+    pairs, chains = if controls isa NamedTuple && haskey(controls, :pairs) && haskey(controls, :chains)
+        controls.pairs, controls.chains
+    else
+        controls, ()
+    end
+    pairs isa AbstractVector && chains isa Union{Tuple,AbstractVector} ||
+        throw(ArgumentError("expected indexed pair and chain controls for this reparametrization"))
+    length(pairs) == length(ir.pairs) || throw(ArgumentError(
+        "the checkpoint records $(length(pairs)) reparametrized coordinate(s), " *
+        "the supplied map has $(length(ir.pairs)). Build the same map used for sampling."))
+    length(chains) == length(ir.chains) || throw(ArgumentError(
+        "the checkpoint records $(length(chains)) Markov chain(s), the supplied map has $(length(ir.chains))"))
+    for i in eachindex(ir.pairs, pairs)
+        idx, rule = ir.pairs[i]
+        saved = pairs[i]
+        saved isa Pair && isequal(first(saved), idx) || throw(ArgumentError(
+            "checkpoint pair $i must refer to coordinate $idx. Supply the same coordinates in the same order."))
+        ir.pairs[i] = idx => Reparametrization(rule.target, last(saved), rule.args...)
+    end
+    foreach(_restore_chain_controls!, ir.chains, chains, eachindex(chains))
     ir
 end
 snapshot_reparametrization(ir::IndexedReparametrization) =

@@ -237,3 +237,117 @@ end
         end
     end
 end
+
+@testitem "Continuous checkpoint re-scoring visits occupied anchors" begin
+    using Random, Serialization, LogDensityProblems, DifferentiationInterface, Enzyme
+    include(joinpath(@__DIR__, "checkpoint_cases.jl"))
+    using .AdaptiveCheckpointCases: Banana, WatchingBanana, CONFIG, latest, stop_after, same, comparable
+    const W = WarmupHMC
+    target(model=Banana()) = ReparametrizedProblem(IndexedReparametrization([
+        2 => Reparametrization(PartiallyCentered(1.), PartiallyCentered(0.35),
+            q -> 0.4 * (q[1]^2 - 1), q -> q[1] / 4)]), model, AutoEnzyme())
+    cfg = merge(CONFIG, (; n_draws=12, monitor_ess=false, stepsize_adaptation_limit=12,
+        max_divergent_fraction=1.))
+    anchors(cp) = cp.continuous_centering.anchors
+    function refused(cp, col)
+        original = deepcopy(cp)
+        err = try
+            W.rescore_warmup_checkpoint(target(), cp)
+        catch e
+            e
+        end
+        @test err isa ArgumentError
+        if err isa ArgumentError
+            message = sprint(showerror, err)
+            @test occursin("continuous_anchor_gradient", message)
+            @test occursin("column = $col", message)
+            @test occursin("coordinate = 1", message)
+        end
+        @test same(comparable(cp), comparable(original))
+    end
+
+    mktempdir() do dir
+        full = adaptive_warmup_mcmc(Xoshiro(450), target(); cfg..., centering_schedule=:continuous)
+        adaptive_warmup_mcmc(Xoshiro(450), target(); cfg..., centering_schedule=:continuous,
+            checkpoint_dir=dir, stop_requested=stop_after(7))
+        cp = latest(dir)
+        a = anchors(cp)
+        @test a.seeds == 0 && a.seen == cp.continuous_centering.trees == 6
+        calls = Ref(0)
+        caller = target(WatchingBanana(() -> calls[] += 1))
+        controls = W.reparam_sources(caller)
+        original = deepcopy(cp)
+        clean = W.rescore_warmup_checkpoint(caller, cp)
+        @test only(clean.rescored).n_evaluations == calls[] == 7
+        @test W.reparam_sources(caller) == controls
+        @test same(comparable(cp), comparable(original))
+        @test anchors(clean).g !== a.g
+        @test same(clean.continuous_centering.moments, cp.continuous_centering.moments)
+        @test same(clean.continuous_centering.candidates, cp.continuous_centering.candidates)
+        @test anchors(clean).weights == a.weights
+        @test clean.total_evaluation_counter == cp.total_evaluation_counter
+        @test same(clean.rng, cp.rng)
+        live = deepcopy(cp)
+        live.position_and_gradient.∇ℓq[1] += 1
+        @test_throws ArgumentError W.rescore_warmup_checkpoint(target(), live)
+        for value in (a.g[1, 1] + 1, NaN)
+            bad = deepcopy(cp)
+            anchors(bad).g[1, 1] = value
+            refused(bad, 1)
+        end
+        duplicate = deepcopy(clean)
+        b = anchors(duplicate)
+        b.q[:, 6] .= b.q[:, 1]
+        b.g[:, 6] .= b.g[:, 1]
+        b.g[1, 6] += 1
+        refused(duplicate, 6)
+        b.g[1, 6] = b.g[1, 1] + 1e-12
+        b.q[:, 7:end] .= NaN
+        b.g[:, 7:end] .= NaN
+        saved = deepcopy(duplicate)
+        repaired = W.rescore_warmup_checkpoint(target(), duplicate)
+        audit = last(repaired.rescored)
+        @test audit.n_evaluations == 7
+        @test audit.changed_gradient_components == 1
+        @test audit.location == (; field=:continuous_anchor_gradient, column=6, coordinate=1)
+        @test anchors(repaired).g[:, 6] == b.g[:, 1]
+        @test all(isnan, anchors(repaired).g[:, 7:end])
+        @test same(comparable(saved), comparable(duplicate))
+        @test_throws ArgumentError W.rescore_warmup_checkpoint(target(), duplicate; rtol=0)
+
+        serialize(joinpath(dir, "cp_latest.jls"), clean)
+        replay = adaptive_warmup_mcmc(Xoshiro(999), target(); cfg..., checkpoint_dir=dir, resume=true)
+        @test replay.posterior_position == full.posterior_position
+        @test replay.posterior_log_density == full.posterior_log_density
+        @test replay.centering_installations == full.centering_installations
+        @test replay.total_evaluation_counter == full.total_evaluation_counter
+        @test latest(dir).rescored == clean.rescored
+    end
+
+    mktempdir() do dir
+        x = randn(Xoshiro(44), 2, 20)
+        p = target()
+        g = reduce(hcat, [last(LogDensityProblems.logdensity_and_gradient(p, collect(q)))
+            for q in eachcol(x)])
+        ensemble = (; positions=x, gradients=g, source_controls=[0.35])
+        adaptive_warmup_mcmc(Xoshiro(450), p; cfg..., stepsize_adaptation_limit=28,
+            centering_schedule=:continuous, centering_initial_ensemble=ensemble,
+            checkpoint_dir=dir, stop_requested=stop_after(21))
+        cp = latest(dir)
+        @test anchors(cp).seeds == 16 && anchors(cp).seen > 16
+        @test only(W.rescore_warmup_checkpoint(target(), cp).rescored).n_evaluations == 33
+        # Older continuous checkpoints have anchors but no candidate history.
+        history = Base.structdiff(cp.continuous_centering, (; candidates=nothing))
+        legacy = merge(cp, (; continuous_centering=merge(history,
+            (; parameters=zeros(4, 1), information=zeros(4, 4, 1)))))
+        @test only(W.rescore_warmup_checkpoint(target(), legacy).rescored).n_evaluations == 33
+        for col in (1, 16, 17, 32)
+            bad = deepcopy(legacy)
+            anchors(bad).g[1, col] += 1
+            refused(bad, col)
+        end
+        bad = deepcopy(cp)
+        anchors(bad).seen = -1
+        @test_throws ArgumentError W.rescore_warmup_checkpoint(target(), bad)
+    end
+end

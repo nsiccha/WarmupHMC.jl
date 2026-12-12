@@ -35,6 +35,14 @@ use a persistent directory for a real run.
 Checkpoints do not serialize the target's model definition or data. Reconstruct
 the same target before restoring. A dimension check cannot detect changed data
 or a changed likelihood, so keep that identity with the checkpoint yourself.
+Resume, back-transformation and re-scoring check the saved coordinate layout
+before applying controls. An empty pair vector still describes a frame.
+Match the pair order, chain states, ordered stages and any fixed map.
+Starting with 0.3.41, indexed chains record their ordered state indices.
+For older checkpoints the reader checks the available information, including
+chain lengths, references and offsets. Verify any unrecorded indices and
+all accessor functions yourself.
+
 The schema and sampler kind must be compatible. Reconstruct a custom scoring or
 selection plan when the original run used one; adding or removing a plan on
 restore is rejected. Omit `recording_target` to inherit the saved recorder
@@ -85,8 +93,12 @@ sampler's supported checkpoint interface.
 
 Supply the same target, data and reparametrization structure. Saved controls
 are restored on a private reparametrizer; the caller's controls are unchanged.
-The operation refreshes the live log density and gradient, retained posterior
-and halo gradients, and occupied nonlinear leaf-sample gradients. Every stored
+The operation refreshes the live and retained posterior log densities and
+gradients, halo gradients, and occupied nonlinear leaf-sample gradients.
+For continuous centering it also refreshes the gradient of every occupied
+anchor, up to 16 initializer points and 16 trajectory points. Each column
+costs one evaluation even when positions repeat. Unused slots are skipped.
+The audit identifies these gradients as `continuous_anchor_gradient`. Every stored
 value or component compared must satisfy
 `abs(new - old) <= rtol * max(abs(old), 1)`, and all evaluated positions,
 values and gradients must be finite. A finite nonnegative `rtol` is required;

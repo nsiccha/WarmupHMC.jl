@@ -446,6 +446,9 @@ end
     end
     target = ordered_map()
     b = W.reparam_controls(target)
+    @test_throws ArgumentError W.restore_reparam_controls!(target,
+        merge(controls, (; stages=controls.stages[1:2])))
+    @test W.reparam_controls(target) == b
     bad = merge(controls, (; stages=(controls.stages[1], merge(controls.stages[2],
         (; chains=[merge(controls.stages[2].chains[1], (; c=[0.1]))])), controls.stages[3])))
     @test_throws ArgumentError W.restore_reparam_controls!(target, bad)

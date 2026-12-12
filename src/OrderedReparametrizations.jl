@@ -318,22 +318,20 @@ _stage_controls(stage::AdaptiveStage) = reparam_controls(stage.map)
 reparam_controls(ir::OrderedReparametrization) =
     (; ordered=true, layout=_ordered_layout(ir), stages=map(_stage_controls, ir.stages))
 
-function restore_reparam_controls!(ir::OrderedReparametrization, controls)
+function _load_reparam_controls!(ir::OrderedReparametrization, controls)
     controls isa NamedTuple && keys(controls) == (:ordered, :layout, :stages) &&
         controls.ordered === true || throw(ArgumentError(
         "these controls were not recorded for an OrderedReparametrization"))
     isequal(controls.layout, _ordered_layout(ir)) || throw(ArgumentError(
         "the ordered stages differ from the checkpoint in their order, kind or coordinates; " *
         "build the OrderedReparametrization exactly as the run was given it"))
-    # Validate in an independent copy: a late stage's mismatch cannot leave the
-    # earlier stages partly restored in the caller's live map.
-    trial = snapshot_reparametrization(ir)
-    foreach(_restore_stage_controls!, trial.stages, controls.stages)
-    _restore_reparametrization!(ir, trial)
+    controls.stages isa Tuple && length(controls.stages) == length(ir.stages) ||
+        throw(ArgumentError("the checkpoint needs one set of controls per ordered stage"))
+    foreach(_restore_stage_controls!, ir.stages, controls.stages)
     ir
 end
 _restore_stage_controls!(stage::IndexedReparametrization, controls) =
-    restore_reparam_controls!(stage, controls)
+    _load_reparam_controls!(stage, controls)
 _restore_stage_controls!(stage::AdaptiveStage, controls) =
     restore_reparam_controls!(stage.map, controls)
 

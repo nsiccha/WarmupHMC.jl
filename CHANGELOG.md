@@ -5,6 +5,16 @@ Notable changes to WarmupHMC.jl. The public compatibility boundary is in
 Released entries describe the version that shipped; historical paths below
 refer to that version's tree.
 
+## 0.3.41
+
+- Checkpoint readers reject incompatible coordinate layouts before installing
+  controls. This prevents a different map from silently relabeling retained
+  draws on resume. New indexed Markov-chain checkpoints record the ordered
+  state indices. Older checkpoints use the layout information they contain.
+- Explicit checkpoint re-scoring now checks and refreshes each occupied
+  continuous-centering anchor gradient. The audit counts up to 32 additional
+  evaluations. Ordinary resume incurs no additional target evaluations.
+
 ## 0.3.40
 
 - `centering_schedule=:continuous` now estimates each control from weighted

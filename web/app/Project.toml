@@ -12,16 +12,13 @@ WarmupHMCWeb = "e35b0f4b-5542-4005-80b0-02919d7e754a"
 [compat]
 DynamicObjects = "0.5.26"
 HTMXObjects = "0.1.255"
+PosteriorDB = "0.7.2"
 
 [sources.WarmupHMC]
 path = "../.."
 
 [sources.WarmupHMCWeb]
 path = ".."
-
-[sources.PosteriorDB]
-url = "https://github.com/nsiccha/PosteriorDB.jl.git"
-rev = "baad98f128b7605de5222b60d58e003349365918"
 
 # The dashboard takes Enzyme gradients beside its server threads and requires
 # the dogfood line's thread-safety repairs (`WarmupHMCWeb.reparam_backend`).

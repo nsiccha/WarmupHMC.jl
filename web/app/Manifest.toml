@@ -2,7 +2,7 @@
 
 julia_version = "1.10.12"
 manifest_format = "2.0"
-project_hash = "01bf650151fb371fe6c6be0a33d151c86f1c4c67"
+project_hash = "2a7d40fc72f10b8d8ccf50da76a6f45cad4b24a2"
 
 [[deps.ADTypes]]
 deps = ["PrecompileTools"]
@@ -1137,9 +1137,7 @@ version = "0.2.4"
 
 [[deps.PosteriorDB]]
 deps = ["Artifacts", "JSON", "OrderedCollections", "ZipFile"]
-git-tree-sha1 = "1afd5a2b1b5631d527362341305cc463a81c91f5"
-repo-rev = "baad98f128b7605de5222b60d58e003349365918"
-repo-url = "https://github.com/nsiccha/PosteriorDB.jl.git"
+git-tree-sha1 = "48dcd96ad21b35a2f9a84e61d43de65db7237771"
 uuid = "1c4bc282-d2f5-44f9-b6d1-8c4424a23ad4"
 version = "0.7.2"
 
@@ -1812,7 +1810,7 @@ version = "0.4.1"
 deps = ["CRC32c", "Dates", "DifferentiationInterface", "Distributions", "DocStringExtensions", "DynamicHMC", "ElasticArrays", "FillArrays", "InverseFunctions", "JSON", "LinearAlgebra", "LogDensityProblems", "LogExpFunctions", "MCMCDiagnosticTools", "Mmap", "NearestNeighbors", "OnlineStatsBase", "OptimizationBase", "OptimizationOptimJL", "Pathfinder", "PrecompileTools", "Random", "RecipesBase", "ReparametrizableDistributions", "SciMLBase", "SciMLOperators", "Serialization", "SparseConnectivityTracer", "Statistics", "StatsBase", "TSVD", "Treebars"]
 path = "../.."
 uuid = "60658175-6863-4866-a322-ab51a11c0cfe"
-version = "0.3.36"
+version = "0.3.41"
 weakdeps = ["Enzyme"]
 
     [deps.WarmupHMC.extensions]

@@ -38,14 +38,11 @@ WarmupHMC = "60658175-6863-4866-a322-ab51a11c0cfe"
 [compat]
 DynamicObjects = "0.5.26"
 HTMXObjects = "0.1.255"
+PosteriorDB = "0.7.2"
 PrecompileTools = "1"
 
 [sources.WarmupHMC]
 path = ".."
-
-[sources.PosteriorDB]
-url = "https://github.com/nsiccha/PosteriorDB.jl.git"
-rev = "baad98f128b7605de5222b60d58e003349365918"
 
 [extras]
 Enzyme_jll = "7cc45869-7501-5eee-bdea-0790c847d4ef"

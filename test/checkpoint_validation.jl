@@ -133,7 +133,7 @@ end
     @test size(full.posterior_position) == (2, 12)
     @test full.posterior_log_density ≈
         [LogDensityProblems.logdensity(Banana(), q) for q in eachcol(full.posterior_position)]
-    mktempdir() do dir
+    checkpoint_dir = mktempdir() do dir
         adaptive_warmup_mcmc(Xoshiro(123), Banana(); cfg..., checkpoint_dir=dir,
             stop_requested=stop_after(5))
         resume(p) = adaptive_warmup_mcmc(Xoshiro(222), p; cfg..., checkpoint_dir=dir, resume=true)
@@ -174,10 +174,17 @@ end
         end
         step = fixed_kernel_nuts_step(FixedKernelNUTSState(cp), Banana())
         streamed = stream_mcmc(legacy, Banana(); path=joinpath(dir, "good"), n_draws=1)
-        @test step.state.position == streamed.position
+        try
+            @test step.state.position == streamed.position
+        finally
+            close_stream(streamed)
+        end
         manual = FixedKernelNUTSState(Xoshiro(12), zeros(2); metric=ones(2), stepsize=0.1)
         @test all(isfinite, fixed_kernel_nuts_step(manual, p).state.position)
+        dir
     end
+    # A live mapping can prevent deletion on Windows. mktempdir only logs that failure.
+    @test !ispath(checkpoint_dir)
 
     mktempdir() do dir
         opts = (; n_chains=2, n_cores=1, n_draws=12, monitor_ess=false, init=cfg.init,

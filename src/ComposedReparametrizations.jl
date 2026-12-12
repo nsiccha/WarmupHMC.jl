@@ -83,7 +83,10 @@ reparam_controls(ir::ComposedReparametrization) =
     (; composed=true, fixed=deepcopy(reparam_controls(ir.fixed)),
        layout=_composed_layout(ir.indexed), indexed=reparam_controls(ir.indexed))
 
-function restore_reparam_controls!(ir::ComposedReparametrization, controls)
+restore_reparam_controls!(ir::Union{_AdaptiveMap,ComposedReparametrization}, controls) =
+    _restore_checked_controls!(ir, controls)
+
+function _load_reparam_controls!(ir::ComposedReparametrization, controls)
     controls isa NamedTuple && keys(controls) == (:composed, :fixed, :layout, :indexed) &&
         controls.composed === true || throw(ArgumentError(
         "these controls were not recorded for a ComposedReparametrization"))
@@ -91,23 +94,12 @@ function restore_reparam_controls!(ir::ComposedReparametrization, controls)
         "the fixed map's compatibility description differs from the checkpoint"))
     isequal(controls.layout, _composed_layout(ir.indexed)) || throw(ArgumentError(
         "the composed indexed map's pair or chain coordinates differ from the checkpoint"))
-    _check_composed_controls(ir.indexed, controls.indexed)
-    # Validate in an independent copy: a late chain/pair mismatch cannot leave
-    # earlier controls partly restored in the caller's live map.
-    trial = snapshot_reparametrization(ir.indexed)
-    restore_reparam_controls!(trial, controls.indexed)
-    _restore_reparametrization!(ir.indexed, trial)
+    _load_reparam_controls!(ir.indexed, controls.indexed)
     ir
 end
 
-function _check_composed_controls(ir::IndexedReparametrization, controls)
-    pairs = controls isa NamedTuple ? controls.pairs : controls
-    isequal(first.(pairs), first.(ir.pairs)) || throw(ArgumentError(
-        "the recorded pair controls do not match the composed indexed layout"))
-end
-# An ordered map's restore compares its own recorded layout.
-_check_composed_controls(::OrderedReparametrization, controls) = nothing
-
+_restore_reparametrization!(ir::ComposedReparametrization, old) =
+    (_restore_reparametrization!(ir.indexed, old.indexed); ir)
 snapshot_reparametrization(ir::ComposedReparametrization) =
     ComposedReparametrization(snapshot_reparametrization(ir.fixed),
                               snapshot_reparametrization(ir.indexed))

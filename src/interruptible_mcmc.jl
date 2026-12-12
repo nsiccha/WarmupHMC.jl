@@ -198,7 +198,7 @@ end
 FixedKernelNUTSState(rng, position::AbstractVector;
         metric, stepsize::Real, max_tree_depth::Integer=10) =
     _fixed_nuts_state(rng, position, _stream_energy(metric), stepsize,
-        max_tree_depth, Pair[])
+        max_tree_depth, nothing)
 
 FixedKernelNUTSState(payload::NamedTuple;
         max_tree_depth::Integer=10, position=nothing,
@@ -259,8 +259,19 @@ fixed_kernel_nuts_step(state::FixedKernelNUTSState, lpdf; blas_threads=_DEFAULT_
     length(state.position) == dimension || throw(DimensionMismatch(
         "state holds a $(length(state.position))-dimensional position but the " *
         "supplied lpdf has dimension $dimension."))
-    active_lpdf = isempty(state.reparam_sources) ? lpdf :
-        restore_reparam_sources!(deepcopy(lpdf), state.reparam_sources)
+    # A manually supplied kernel has no recorded frame. A checkpoint with
+    # empty indexed controls still requires a matching map. Keep the plain
+    # target fast path independent of whether the target can be deep-copied.
+    sources = state.reparam_sources
+    ir = reparametrizer(lpdf)
+    active_lpdf = if isnothing(sources)
+        lpdf
+    elseif sources isa AbstractVector && isempty(sources) && ir isa IndexedReparametrization
+        _with_reparam_controls(ir, sources)
+        lpdf
+    else
+        restore_reparam_sources!(deepcopy(lpdf), sources)
+    end
     pg = _evaluate_transition_start(active_lpdf, copy(state.position), "the state's position")
     rng = copy(state.rng)
     hamiltonian = _hamiltonian(state.kinetic_energy, active_lpdf)

@@ -29,13 +29,14 @@ function _anchor_point!(a, point, weight)
     a.g[:,j] .= point.∇ℓq
 end
 
+_occupied_anchors(a) = 1:(a.seeds + min(a.seen, _JOINT_ANCHORS))
+
 function _anchor_sample(a)
-    live = min(a.seen, _JOINT_ANCHORS)
-    cols = 1:a.seeds+live
+    cols = _occupied_anchors(a)
     # The seed and trajectory strata retain their own total weights; neither
     # a large ensemble nor a long chain acquires an extra vote from thinning.
     w = copy(view(a.weights,cols))
-    if live > 0
+    if a.seen > 0
         retained = view(w,a.seeds+1:length(w))
         retained .*= a.live_weight / sum(retained)
     end

@@ -100,6 +100,8 @@ end
     @test WarmupHMC.reparametrizer(rp).c == [0.5, 0.0, -0.5]
     @test snapshot.c == [0.1, 0.2, 0.3]
     @test_throws ArgumentError WarmupHMC.restore_reparam_sources!(rp, [1.0])
+    @test_throws ArgumentError WarmupHMC.restore_reparam_sources!(rp, Float64[])
+    @test WarmupHMC.reparam_sources(rp) == [0.5, 0.0, -0.5]
     payload = (; dimension=4, reparam_sources=[1.0, -1.0, 0.0])
     positions = randn(Xoshiro(3), 4, 5)
     mapped = WarmupHMC.back_transform(payload, rp, positions)

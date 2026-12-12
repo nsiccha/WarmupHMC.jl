@@ -94,8 +94,10 @@ largest scaled deviation and its field, column and coordinate (zero denotes
 the live scalar). The supplied payload is unchanged on success or failure.
 
 Refreshes `position_and_gradient`, `posterior_gradient`, `posterior_log_density`
-(when the payload records it), `halo_gradient`, and occupied nonlinear
-leaf-sample gradients. Preserves RNGs, counters, window
+(when the payload records it), `halo_gradient`, occupied nonlinear leaf-sample
+gradients and occupied continuous-centering anchor gradients. The latter add
+one evaluation per saved initializer or trajectory anchor, up to 16 of each,
+even when positions repeat. Preserves RNGs, counters, window
 phase, metric, dual averaging, accumulated moments and candidate losses.
 Dropped-epoch snapshots are inert and remain in their original frame. This is
 tolerance-checked continuation, not trajectory replay or proof of target
@@ -146,6 +148,17 @@ function rescore_warmup_checkpoint(lpdf, payload::NamedTuple; rtol=1e-10)
             _rescore_matrix!(audit, target, sample.position, sample.gradient,
                 :nonlinear_sample_gradient, p.dimension)
         end
+    end
+    schedule = get(p, :continuous_centering, nothing)
+    if !isnothing(schedule)
+        a = schedule.anchors
+        0 <= a.seeds <= _JOINT_ANCHORS && a.seen >= 0 ||
+            throw(ArgumentError("checkpoint re-scoring: invalid continuous anchor counts"))
+        cols = _occupied_anchors(a)
+        size(a.q) == size(a.g) && length(cols) <= size(a.q, 2) ||
+            throw(DimensionMismatch("checkpoint re-scoring: inconsistent continuous anchor storage"))
+        _rescore_matrix!(audit, target, view(a.q, :, cols), view(a.g, :, cols),
+            :continuous_anchor_gradient, p.dimension)
     end
     audit.max_scaled <= rtol || throw(ArgumentError(
         "checkpoint re-scoring exceeds rtol=$rtol: largest scaled deviation $(audit.max_scaled) at $(audit.location)"))

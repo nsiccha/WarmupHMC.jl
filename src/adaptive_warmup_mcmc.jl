@@ -2560,33 +2560,13 @@ _interrupted(progress) = Treebars.interrupt_requested(progress)
 _stop_requested(callback, state::AWMState, stage::Symbol) =
     _fire_callback(callback, state, stage) || _interrupted(state.progress)
 
-# The pair vector `sources` implies for `ir`'s structure: every
-# `Reparametrization` keeps the `target` and the accessor closures it was built
-# with, and takes its `source` centering from `sources`.
-#
-# Shared by `restore_reparam_sources!`, which writes it back into a live
-# reparametrizer, and `back_transform`, which builds a throwaway reparametrizer
-# out of it. Deliberately one function: these two are the only readers of a
-# payload's `reparam_sources`, and a divergence between how RESUME interprets a
-# payload and how a BACK-TRANSFORM interprets the same payload would not be an
-# error anywhere — it would be two different sets of plausible numbers.
-_reparam_pairs_with_sources(ir, sources) = [
-    idx => Reparametrization(value.target, src, value.args...)
-    for ((idx, value), (_, src)) in zip(ir.pairs, sources)
-]
-
-# Restore the reparametrizer's controls (from `reparam_sources`) onto a
-# freshly-supplied lpdf, in place. The lpdf brings its own reparametrizer
-# structure (targets + index-extraction closures); only the adapted controls —
-# the scalar `source` centerings of an `IndexedReparametrization` — are
-# overwritten. No-op for a plain lpdf (empty `sources`).
-restore_reparam_sources!(lpdf, sources) = begin
-    ir = reparametrizer(lpdf)
-    _is_empty_controls(sources) || restore_reparam_controls!(ir, sources)
+# Empty controls describe a plain frame. They too must pass the supplied
+# map's compatibility check before any caller state is updated.
+function restore_reparam_sources!(lpdf, sources)
+    _restore_checked_controls!(reparametrizer(lpdf), sources)
     _synchronize_scoring!(lpdf)
     lpdf
 end
-_is_empty_controls(sources) = sources isa AbstractVector && isempty(sources)
 
 # Validate a payload/lpdf pair for `back_transform` and build the reparametrizer
 # that boundary's draws were sampled under. Returns `nothing` when there is
@@ -2608,8 +2588,6 @@ end
 # `dropped_reparam_sources` its dropped draws were sampled under. Both are
 # validated against `lpdf` the same way.
 _back_transform_reparametrizer(payload, lpdf, n_rows, controls) = begin
-    sources = controls
-    ir = reparametrizer(lpdf)
     n_rows == payload.dimension || throw(DimensionMismatch(
         "checkpoint holds a $(payload.dimension)-dimensional problem but the supplied " *
         "positions have $n_rows rows. Positions are dimension × ndraws — draws are COLUMNS."
@@ -2619,51 +2597,8 @@ _back_transform_reparametrizer(payload, lpdf, n_rows, controls) = begin
         "checkpoint holds a $(payload.dimension)-dimensional problem but the supplied " *
         "lpdf has dimension $lpdf_dimension."
     ))
-    # A custom reparametrizer validates its own controls in
-    # `restore_reparam_controls!`; the copy leaves `lpdf` untouched.
-    if !(ir isa IndexedReparametrization)
-        out = snapshot_reparametrization(ir)
-        restore_reparam_controls!(out, sources)
-        return out
-    end
-    # With chains, the controls are `(; pairs, chains)` (`reparam_controls`).
-    chain_sources = sources isa NamedTuple ? sources.chains : ()
-    sources = sources isa NamedTuple ? sources.pairs : sources
-    length(ir.pairs) == length(sources) || throw(ArgumentError("""
-    the supplied log density's reparametrization cannot be the one that wrote this
-    checkpoint: it reparametrizes $(length(ir.pairs)) coordinate(s), the checkpoint
-    recorded $(length(sources)).
-
-    Build the log density exactly as the run was given it — same reparametrization
-    spec, same coordinates. A plain log density reparametrizes none at all.
-    """))
-    first.(ir.pairs) == first.(sources) || throw(ArgumentError("""
-    the supplied log density reparametrizes different coordinates than the run that
-    wrote this checkpoint:
-
-      supplied:   $(first.(ir.pairs))
-      checkpoint: $(first.(sources))
-    """))
-    length(ir.chains) == length(chain_sources) || throw(ArgumentError("""
-    the supplied log density's reparametrization cannot be the one that wrote this
-    checkpoint: it has $(length(ir.chains)) Markov chain(s), the checkpoint recorded
-    $(length(chain_sources)).
-
-    Build the log density exactly as the run was given it — same reparametrization
-    spec, same chains.
-    """))
-    if !isempty(ir.chains)
-        out = snapshot_reparametrization(ir)
-        restore_reparam_controls!(out, controls)
-        return out
-    end
-    isempty(sources) && return nothing
-    # Through a copy of the live pairs, so the element type — and therefore the
-    # `IndexedReparametrization` concreteness check — is exactly the one the
-    # sampler itself ran under. `lpdf` is left untouched.
-    pairs = copy(ir.pairs)
-    pairs .= _reparam_pairs_with_sources(ir, sources)
-    IndexedReparametrization(pairs)
+    ir = _with_reparam_controls(reparametrizer(lpdf), controls)
+    ir isa IndexedReparametrization && !has_reparametrization(ir) ? nothing : ir
 end
 
 """
@@ -2680,14 +2615,13 @@ frame: `posterior_position`, `dropped_posterior_position`, `halo_position` and
 which a checkpoint never reaches, so a consumer materializing a running fit's
 partial results owes it. This is that entry point.
 
-`lpdf` supplies what the payload does not carry: the reparametrization
-STRUCTURE — each block's `target` and its location/log-scale accessors. The
-payload supplies the `source` centerings learned up to that boundary. So build
-`lpdf` exactly as the run was given it; a spec that cannot be the one that wrote
-the payload raises rather than returning plausible wrong numbers. `lpdf` is
-read, never mutated, and its own current centerings are ignored in favour of the
-payload's — but do not hand this the LIVE object a running sampler is still
-adapting, since reading a spec mid-mutation is a data race like any other.
+Rebuild `lpdf` with the original model, data, targets and accessors.
+As on resume, the saved controls determine the frame. The reader rejects
+mismatches in recorded pair indices, chain layouts, ordered stages and
+fixed-map descriptions. Earlier indexed checkpoints can lack chain state
+indices. The caller must ensure these and all callable definitions match.
+The reader leaves `lpdf` unchanged. Use a separate object if a sampler is
+still adapting its map.
 
 Returns a fresh array; `positions` is not modified. For a plain log density, or
 any problem whose reparametrizer is empty, the result is a copy — so it is safe
@@ -3484,8 +3418,10 @@ off, and with them off the run is byte-for-byte identical to the plain sampler.
   mutate `state` (mutation makes byte-identity the caller's responsibility).
 * **`checkpoint_dir=path`** serializes a resumable snapshot at each boundary
   (`cp_init.jls`, `cp_window_<n>.jls`, and an overwritten `cp_latest.jls`). The
-  snapshot excludes the (possibly non-serializable) inner problem and stores the
-  reparametrizer only as its scalar `source` centerings. The multi-chain method
+  snapshot excludes the inner problem and stores reparametrization controls
+  and layout information under `reparam_sources`. Resume checks the recorded
+  layout before installing controls, even for an empty pair vector. Rebuild
+  the same model, data and accessor functions. The multi-chain method
   writes chain `i` under `path/chain_<i>/`.
 * **`stop_requested=() -> Bool`** opts into stopping inside a window. It is
   polled before starting/continuing a window and after each complete transition

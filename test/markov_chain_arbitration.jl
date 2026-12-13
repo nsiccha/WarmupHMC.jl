@@ -1,0 +1,383 @@
+# Snag markovchain-leve-166430a8 (decision 0n43kfp, option "fixed controls by
+# default, scale-dependent chains only with scale_centering = true"): every
+# MarkovChain is checked as a whole against its exact endpoints and its
+# shares refitted in its chosen frame's units, and `scale_centering = true` lets
+# a chain's controls follow its sampled scale.
+
+@testmodule ChainArbitrationFixtures begin
+using LogDensityProblems, Random, LinearAlgebra, Statistics
+using WarmupHMC
+using DifferentiationInterface: AutoEnzyme
+import Enzyme
+export LevelWalk, level_chain, prior_draws, conditional_draws, frame_pool, coupling
+
+# Absolute levels L_1..L_T of a stationary AR(1) series around the level `mu`
+# with persistence `rho` and innovation scale q:
+#     L_1 ~ N(mu, q / sqrt(1 - rho^2)),  L_t ~ N(rho L_{t-1} + (1 - rho) mu, q),
+# observed as y_t ~ N(L_t, sigma) where `observed[t]`. Coordinates: the levels
+# (1:T), log q (T + 1, prior N(log_q0, s_q)) and mu (T + 2, prior N(mu0, s_mu)).
+struct LevelWalk
+    y::Vector{Float64}
+    observed::BitVector
+    sigma::Float64
+    rho::Float64
+    log_q0::Float64
+    s_q::Float64
+    mu0::Float64
+    s_mu::Float64
+end
+LogDensityProblems.dimension(m::LevelWalk) = length(m.y) + 2
+LogDensityProblems.capabilities(::Type{LevelWalk}) = LogDensityProblems.LogDensityOrder{1}()
+LogDensityProblems.logdensity(m::LevelWalk, x) = first(LogDensityProblems.logdensity_and_gradient(m, x))
+function LogDensityProblems.logdensity_and_gradient(m::LevelWalk, x)
+    T = length(m.y)
+    L = x[1:T]
+    lq, mu = x[T+1], x[T+2]
+    q = exp(lq)
+    s1 = q / sqrt(1 - m.rho^2)
+    e = similar(L)
+    e[1] = (L[1] - mu) / s1
+    for t in 2:T
+        e[t] = (L[t] - m.rho * L[t-1] - (1 - m.rho) * mu) / q
+    end
+    r = m.observed .* (m.y .- L) ./ m.sigma
+    lp = -sum(abs2, e) / 2 - T * lq - sum(abs2, r) / 2 -
+         (lq - m.log_q0)^2 / (2 * m.s_q^2) - (mu - m.mu0)^2 / (2 * m.s_mu^2)
+    g = zeros(T + 2)
+    g[1] -= e[1] / s1
+    g[T+2] += e[1] / s1
+    for t in 2:T
+        g[t] -= e[t] / q
+        g[t-1] += m.rho * e[t] / q
+        g[T+2] += (1 - m.rho) * e[t] / q
+    end
+    g[1:T] .+= r ./ m.sigma
+    g[T+1] = sum(abs2, e) - T - (lq - m.log_q0) / m.s_q^2
+    g[T+2] -= (mu - m.mu0) / m.s_mu^2
+    lp, g
+end
+# The level frame BRM builds: a chain on the levels located at the sampled mean.
+function level_chain(m::LevelWalk; kw...)
+    T = length(m.y)
+    rho = m.rho
+    MarkovChain(1:T; coefficient=rho, drift=x -> (1 - rho) * x[T+2], initial=x -> x[T+2],
+                log_scale=x -> [x[T+1] - log1p(-rho^2) / 2; fill(x[T+1], T - 1)], kw...)
+end
+
+# Exact prior draws (model frame), the posterior when nothing is observed.
+function prior_draws(m::LevelWalk, n; rng=Xoshiro(1))
+    T = length(m.y)
+    X = zeros(T + 2, n)
+    for k in 1:n
+        lq = m.log_q0 + m.s_q * randn(rng)
+        mu = m.mu0 + m.s_mu * randn(rng)
+        q = exp(lq)
+        L = zeros(T)
+        L[1] = mu + q / sqrt(1 - m.rho^2) * randn(rng)
+        for t in 2:T
+            L[t] = m.rho * L[t-1] + (1 - m.rho) * mu + q * randn(rng)
+        end
+        X[:, k] = [L; lq; mu]
+    end
+    X
+end
+# Draws of the levels from their exact Gaussian conditional given (log q, mu),
+# with (log q, mu) drawn from their priors (dense, small T only). The levels'
+# conditional, and so every state's gradient, is the posterior's.
+function conditional_draws(m::LevelWalk, n; rng=Xoshiro(1))
+    T = length(m.y)
+    X = zeros(T + 2, n)
+    D = Matrix(Bidiagonal(ones(T), fill(-m.rho, T - 1), :L))
+    for k in 1:n
+        lq = m.log_q0 + m.s_q * randn(rng)
+        mu = m.mu0 + m.s_mu * randn(rng)
+        q = exp(lq)
+        prec = fill(q^-2, T)
+        prec[1] = (1 - m.rho^2) / q^2
+        Q = D' * Diagonal(prec) * D + Diagonal(m.observed ./ m.sigma^2)
+        F = cholesky(Symmetric(Q))
+        b = D' * (prec .* [mu; fill((1 - m.rho) * mu, T - 1)]) .+ m.observed .* m.y ./ m.sigma^2
+        X[:, k] = [F \ b .+ (F.U \ randn(rng, T)); lq; mu]
+    end
+    X
+end
+# Model-frame draws moved into `ir`'s source frame, with their gradients there.
+function frame_pool(ir, m, X)
+    rp = ReparametrizedProblem(ir, m, AutoEnzyme())
+    P = reduce(hcat, [WarmupHMC._inverse_with_logabsdet_jacobian(ir, c)[2] for c in eachcol(X)])
+    G = reduce(hcat, [last(LogDensityProblems.logdensity_and_gradient(rp, c)) for c in eachcol(P)])
+    P, G
+end
+# The mean, over the chain's states, of the share of each source coordinate's
+# variance that log q explains (squared correlation).
+coupling(P, T) = mean(cor(P[t, :], P[T+1, :])^2 for t in 1:T)
+end
+
+@testitem "MarkovChain scale-dependent controls: map, inverse, gradient, transport and controls" setup=[WarmupHMCSharedFixtures, MarkovChainFixtures, ChainArbitrationFixtures] begin
+    using Test, WarmupHMC, Random, LinearAlgebra
+    using LogDensityProblems
+    using DifferentiationInterface, Enzyme
+    const LDP = LogDensityProblems
+    logistic(z) = 1 / (1 + exp(-z))
+    const W = WarmupHMC
+
+    T = 8
+    walk(; kw...) = MarkovChain(1:T; log_scale=x -> x[T+1], coefficient=0.9,
+                                drift=x -> 0.1 * x[T+2], initial=x -> x[T+2], kw...)
+    midpoints = [Inf, -0.5, 0.3, Inf, 1.2, -1.0, 0.0, 2.0]
+    kappas = [0.0, 0.7, -0.4, 0.0, 1.1, 0.2, -0.3, 0.5]
+    curved() = walk(; phi=[0.4; ones(T - 1)], c=[0.6; zeros(T - 1)], midpoint=midpoints, kappa=kappas)
+    x = 0.5 .* randn(Xoshiro(3), T + 2)
+
+    @testset "construction" begin
+        @test_throws ArgumentError walk(; kappa=0.5)
+        @test_throws ArgumentError walk(; midpoint=NaN)
+        @test_throws ArgumentError walk(; midpoint=-Inf)
+        @test_throws ArgumentError walk(; midpoint=0.0, kappa=Inf)
+        @test_throws DimensionMismatch walk(; midpoint=[0.0, 1.0])
+        @test_throws ArgumentError MarkovChain(1:T; log_scale=0.0, reference=2, midpoint=0.0)
+        @test isnothing(walk().curves)
+        chain = walk(; midpoint=Inf)
+        @test chain.curves.midpoint == fill(Inf, T) && chain.curves.kappa == zeros(T)
+        @test W._is_identity(chain)
+        @test !W._is_identity(walk(; midpoint=Inf, kappa=0.1))
+    end
+
+    @testset "a midpoint of Inf is the constant rule" begin
+        phi, c = rand(Xoshiro(5), T), rand(Xoshiro(6), T)
+        plain = IndexedReparametrization([]; chains=[walk(; phi, c)])
+        constant = IndexedReparametrization([]; chains=[walk(; phi, c, midpoint=Inf)])
+        @test constant(x) == plain(x)
+        y = last(plain(x))
+        @test W._inverse_with_logabsdet_jacobian(constant, y) == W._inverse_with_logabsdet_jacobian(plain, y)
+    end
+
+    @testset "the map and its inverse" begin
+        ir = IndexedReparametrization([]; chains=[curved()])
+        ljac, y = ir(x)
+        back_ljac, back = W._inverse_with_logabsdet_jacobian(ir, y)
+        @test back ≈ x atol = 1e-12
+        @test ljac + back_ljac ≈ 0 atol = 1e-12
+        # A scale-dependent state is the Gaussian conditional standardization.
+        q, mu = exp(x[T+1]), x[T+2]
+        expected_ljac = (1 - 0.6) * x[T+1]
+        for t in 2:T
+            m = 0.9 * y[t-1] + 0.1 * mu
+            isfinite(midpoints[t]) || (@test y[t] ≈ m + x[t] * q; expected_ljac += x[T+1]; continue)
+            f = logistic(2 * (midpoints[t] - x[T+1]))
+            @test f ≈ 1 / (1 + (q / exp(midpoints[t]))^2)
+            @test y[t] ≈ f * m + (1 - f) * kappas[t] + x[t] * q * sqrt(f)
+            expected_ljac += x[T+1] + log(f) / 2
+        end
+        @test y[1] ≈ 0.4 * mu + x[1] * q^0.4
+        @test ljac ≈ expected_ljac
+        # With an offset, the location is relative to the reading's offset.
+        offset = IndexedReparametrization([]; chains=[walk(; offset=x -> x[T+2], phi=1.0, c=0.0,
+                                                          midpoint=0.1, kappa=0.4)])
+        _, z = offset(x)
+        f = logistic(2 * (0.1 - x[T+1]))
+        m = 0.9 * z[1] + 0.1 * mu
+        @test z[2] + mu ≈ f * (m + mu) + (1 - f) * 0.4 + x[2] * q * sqrt(f)
+        back_ljac, back = W._inverse_with_logabsdet_jacobian(offset, z)
+        @test back ≈ x atol = 1e-12
+    end
+
+    @testset "the gradient" begin
+        problem = Smooth(T + 2)
+        ir = IndexedReparametrization([]; chains=[curved()])
+        rp = ReparametrizedProblem(ir, problem, AutoEnzyme())
+        lp, g = LDP.logdensity_and_gradient(rp, x)
+        @test lp ≈ LDP.logdensity(rp, x)
+        @test g ≈ fd_gradient(z -> LDP.logdensity(rp, z), x) rtol = 1e-6
+        y = last(ir(x))
+        g_y = last(LDP.logdensity_and_gradient(problem, y))
+        generic = invoke(W._reparam_gradient, Tuple{Any,Any,Any,Any,Any}, AutoEnzyme(), ir, x, y, g_y)
+        @test W._reparam_gradient(AutoEnzyme(), ir, x, y, g_y) ≈ generic atol = 1e-12
+    end
+
+    @testset "the window-end transport" begin
+        problem = Smooth(T + 2)
+        old = IndexedReparametrization([]; chains=[walk(; phi=0.5, c=0.5)])
+        new = IndexedReparametrization([]; chains=[curved()])
+        g_old = last(LDP.logdensity_and_gradient(ReparametrizedProblem(old, problem, AutoEnzyme()), x))
+        x_new, model = similar(x), similar(x)
+        W._transport_position!(x_new, model, new, old, x)
+        @test last(new(x_new)) ≈ last(old(x)) atol = 1e-12
+        enzyme = W._transport_gradient_method(AutoEnzyme(), new, old, copy(x_new), copy(g_old))
+        g1 = similar(x)
+        enzyme(g1, copy(x_new), copy(g_old))
+        direct = last(LDP.logdensity_and_gradient(ReparametrizedProblem(new, problem, AutoEnzyme()), x_new))
+        @test g1 ≈ direct atol = 1e-10
+        # Moving pool columns into the new controls agrees with the transport.
+        positions, gradients = reshape(copy(x), :, 1), reshape(copy(g_old), :, 1)
+        moving = walk(; phi=0.5, c=0.5, midpoint=Inf)
+        before = W._copied_controls(moving)
+        W._restore_chain!(moving, W._copied_controls(curved()))
+        W._move_chain_columns!(moving, before, positions, gradients)
+        @test positions[1:T, 1] ≈ x_new[1:T] atol = 1e-12
+        @test gradients[1:T, 1] ≈ g1[1:T] atol = 1e-10
+    end
+
+    @testset "controls, snapshots and restore" begin
+        ir = IndexedReparametrization([]; chains=[curved()])
+        controls = W.reparam_controls(ir).chains[1]
+        @test controls.midpoint == midpoints && controls.kappa == kappas
+        snap = W.snapshot_reparametrization(ir)
+        snap.chains[1].curves.midpoint .= 0.0
+        @test ir.chains[1].curves.midpoint == midpoints
+        W._restore_reparametrization!(snap, ir)
+        @test snap.chains[1].curves == ir.chains[1].curves
+        # Restored onto a chain built with midpoints, the map is the same.
+        fresh = IndexedReparametrization([]; chains=[walk(; midpoint=Inf)])
+        W.restore_reparam_controls!(fresh, W.reparam_controls(ir))
+        @test fresh(x) == ir(x)
+        # A chain built without them refuses scale-dependent controls, with the fix.
+        err = try
+            W.restore_reparam_controls!(IndexedReparametrization([]; chains=[walk()]), W.reparam_controls(ir))
+            nothing
+        catch e
+            e
+        end
+        @test err isa ArgumentError && occursin("midpoint = controls.midpoint", err.msg)
+        # A chain whose states all hold constants records what a plain chain does,
+        # and plain controls restore onto a chain that can take midpoints.
+        constant = IndexedReparametrization([]; chains=[walk(; phi=0.3, midpoint=Inf)])
+        @test keys(W.reparam_controls(constant).chains[1]) == (:states, :phi, :c)
+        W.restore_reparam_controls!(fresh, W.reparam_controls(IndexedReparametrization([]; chains=[walk(; phi=0.3)])))
+        @test fresh.chains[1].curves.midpoint == fill(Inf, T) && fresh(x) == constant(x)
+    end
+end
+
+@testitem "MarkovChain arbitration: a prior-dominated level walk moves to its innovation" setup=[ChainArbitrationFixtures] begin
+    using Test, WarmupHMC, Random, Statistics
+    using DifferentiationInterface, Enzyme
+    const W = WarmupHMC
+
+    # Nothing observed, a level far from zero (0.75) and a scale whose posterior
+    # spans orders of magnitude: the reporter's weak factor without its data. The
+    # per-state choice a window can make here, shares near 0.9 at an
+    # intermediate scale exponent, keeps (1 - phi) * 0.75 / q^(1 - c) in every
+    # coordinate.
+    T = 30
+    m = LevelWalk(zeros(T), falses(T), 1.0, 0.7, -4.0, 1.0, 0.75, 0.02)
+    X = prior_draws(m, 1000; rng=Xoshiro(7))
+    chosen = IndexedReparametrization([]; chains=[level_chain(m; phi=0.9, c=0.5)])
+    P, G = frame_pool(chosen, m, X)
+    @test coupling(P, T) > 0.3
+    lpdf = ReparametrizedProblem(chosen, m, AutoEnzyme())
+    old = W.snapshot_reparametrization(chosen)
+    W._arbitrate_blocks!(lpdf, old, P, G)
+    chain = W.reparametrizer(lpdf).chains[1]
+    @test chain.phi == ones(T) && chain.c == zeros(T)
+    innovation, _ = frame_pool(W.reparametrizer(lpdf), m, X)
+    @test coupling(innovation, T) < 0.01
+    # The innovation is not re-decided away once the chain is there.
+    W._arbitrate_blocks!(lpdf, W.snapshot_reparametrization(W.reparametrizer(lpdf)),
+                         frame_pool(W.reparametrizer(lpdf), m, X)...)
+    @test chain.phi == ones(T) && chain.c == zeros(T)
+    # A CandidateScoringPlan keeps its own choice.
+    plan = CandidateScoringPlan((x, g) -> nothing, (pair_index, candidate, frame) -> nothing)
+    planned = ReparametrizedProblem(IndexedReparametrization([]; chains=[level_chain(m; phi=0.9, c=0.5)]),
+                                    m, AutoEnzyme(); scoring_plan=plan)
+    W._arbitrate_blocks!(planned, old, P, G)
+    @test W.reparametrizer(planned).chains[1].phi == fill(0.9, T)
+end
+
+@testitem "MarkovChain arbitration: an observed level walk keeps its state frame" setup=[ChainArbitrationFixtures] begin
+    using Test, WarmupHMC, Random, Statistics
+    using DifferentiationInterface, Enzyme
+    const W = WarmupHMC
+
+    # Every level observed far more precisely than the walk's own scale: the
+    # states, as the readings see them, are nearly independent, and the
+    # innovations are strongly correlated.
+    T = 30
+    truth = 0.75 .+ 0.25 .* cumsum(randn(Xoshiro(2), T)) ./ 3
+    y = truth .+ 0.02 .* randn(Xoshiro(3), T)
+    m = LevelWalk(y, trues(T), 0.02, 0.93, log(0.25), 0.1, 0.75, 0.05)
+    X = conditional_draws(m, 1000; rng=Xoshiro(8))
+    chosen = IndexedReparametrization([]; chains=[level_chain(m)])
+    P, G = frame_pool(chosen, m, X)
+    lpdf = ReparametrizedProblem(chosen, m, AutoEnzyme())
+    W._arbitrate_blocks!(lpdf, W.snapshot_reparametrization(chosen), P, G)
+    chain = W.reparametrizer(lpdf).chains[1]
+    @test chain.phi == zeros(T) && chain.c == ones(T)
+    # From its innovation it moves to the state the readings see.
+    innovation = IndexedReparametrization([]; chains=[level_chain(m; phi=1.0, c=0.0)])
+    lpdf = ReparametrizedProblem(innovation, m, AutoEnzyme())
+    W._arbitrate_blocks!(lpdf, W.snapshot_reparametrization(innovation), frame_pool(innovation, m, X)...)
+    @test W.reparametrizer(lpdf).chains[1].phi == zeros(T)
+end
+
+@testitem "MarkovChain scale-dependent selection follows the scale" setup=[ChainArbitrationFixtures] begin
+    using Test, WarmupHMC, Random, Statistics
+    using DifferentiationInterface, Enzyme
+    const W = WarmupHMC
+
+    # Observed with precision 1 / 0.1^2 while q ranges over orders of magnitude
+    # around 0.1: the Gaussian conditional's share is 1 / (1 + (q / 0.1)^2), the
+    # innovation where q is small and the reading where it is large. No constant
+    # share and scale fit both ends.
+    T = 20
+    y = 0.75 .+ 0.05 .* randn(Xoshiro(4), T)
+    m = LevelWalk(y, trues(T), 0.1, 0.7, log(0.1), 1.2, 0.75, 0.05)
+    X = conditional_draws(m, 2000; rng=Xoshiro(9))
+    constant = IndexedReparametrization([]; chains=[level_chain(m)])
+    curved = IndexedReparametrization([]; chains=[level_chain(m; midpoint=Inf)])
+    for ir in (constant, curved)
+        P, G = frame_pool(ir, m, X)
+        W.optimize!(ir, P, G)
+    end
+    @test isnothing(constant.chains[1].curves)
+    k = curved.chains[1].curves
+    # Every state takes a midpoint, near log 0.1 = -2.3, where the observations'
+    # precision meets the walk's, and a location near the observed level.
+    @test all(isfinite, k.midpoint)
+    @test all(abs.(k.midpoint .- log(0.1)) .< 1.0)
+    @test curved.chains[1].phi == ones(T) && curved.chains[1].c == zeros(T)
+    @test mean(abs.(k.kappa[2:T] .- 0.75)) < 0.2
+    # Its coordinates follow the scale less than the constant choice's.
+    @test coupling(first(frame_pool(curved, m, X)), T) < coupling(first(frame_pool(constant, m, X)), T)
+    # The retrospective rows list the midpoints with their locations.
+    rp = ReparametrizedProblem(IndexedReparametrization([]; chains=[level_chain(m; midpoint=Inf)]),
+                               m, AutoEnzyme())
+    rows = candidate_scoring_losses(rp, frame_pool(rp.reparametrizer, m, X)...)
+    curve_rows = filter(r -> r.candidate isa NamedTuple, rows)
+    @test length(curve_rows) == 11 * T && length(rows) == 22 * T
+    @test all(r -> keys(r.candidate) == (:midpoint, :kappa) && r.phi == 1.0, curve_rows)
+end
+
+@testitem "scale_centering = true: a Markov chain follows its scale, the default never does" setup=[ChainArbitrationFixtures] begin
+    using Test, WarmupHMC, Random, Statistics
+    using DifferentiationInterface, Enzyme
+    const W = WarmupHMC
+
+    T = 20
+    y = 0.75 .+ 0.05 .* randn(Xoshiro(4), T)
+    m = LevelWalk(y, trues(T), 0.1, 0.7, log(0.1), 1.2, 0.75, 0.05)
+    rp() = ReparametrizedProblem(IndexedReparametrization([]; chains=[level_chain(m)]), m, AutoEnzyme())
+    caller = rp()
+    r = adaptive_warmup_mcmc(Xoshiro(1), caller; n_draws=200, scale_centering=true)
+    @test size(r.posterior_position) == (T + 2, 200)
+    @test isnothing(W.reparametrizer(caller).chains[1].curves)
+    @test W.reparametrizer(caller).chains[1].phi == zeros(T)
+    selected = r.selected_centering.chains[1]
+    @test haskey(selected, :midpoint) && count(isfinite, selected.midpoint) > T ÷ 2
+    # The selected frame is rebuilt from the record on a chain built with midpoints.
+    rebuilt = IndexedReparametrization([]; chains=[level_chain(m; midpoint=Inf)])
+    W.restore_reparam_controls!(rebuilt, r.selected_centering)
+    @test rebuilt.chains[1].curves.midpoint == selected.midpoint
+    @test_throws ArgumentError W.restore_reparam_controls!(W.reparametrizer(rp()), r.selected_centering)
+    # Default warm-up never scores a scale-dependent candidate.
+    d = adaptive_warmup_mcmc(Xoshiro(1), rp(); n_draws=100)
+    @test size(d.posterior_position, 2) == 100
+    # A chain with a constant log-scale or a reference is not widened, and a map
+    # with nothing to widen is refused.
+    fixed = MarkovChain(1:T; log_scale=log(0.1), initial=0.75)
+    @test isnothing(only(W._scale_centering_chains([fixed])).curves)
+    @test W._scale_centering_chains((fixed, level_chain(m))) isa Tuple
+    @test only(W._scale_centering_chains([level_chain(m)])).curves isa W.ChainCurves
+    @test_throws ArgumentError adaptive_warmup_mcmc(Xoshiro(1),
+        ReparametrizedProblem(IndexedReparametrization([]; chains=[fixed]), m, AutoEnzyme());
+        n_draws=10, scale_centering=true)
+end

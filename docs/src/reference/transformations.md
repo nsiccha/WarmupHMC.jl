@@ -200,7 +200,8 @@ coordinates, with a `stage_number`.
 
 Adaptation runs at restarting windows. The `:online` and `:continuous`
 schedules refuse ordered maps. `scale_centering = true` widens the indexed
-stages' pairs.
+stages' pairs, and their chains without a `reference` whose `log_scale` is
+callable.
 
 Checkpoints record each stage's controls with the stage order, each stage's
 kind and its coordinates. Restore refuses a different layout before changing
@@ -221,7 +222,8 @@ The adaptive components are retained and readable:
   `A.coordinates[s]` lists the coordinates stage `s` writes;
 - an indexed map's `pairs`, each `index => Reparametrization` whose `source`
   is the selected centering, and its `chains`, each `MarkovChain` with its
-  `states` and its selected `phi`, `c` and `psi`;
+  `states` and its selected `phi`, `c` and `psi`, and for a chain built with
+  `midpoint` its `curves.midpoint` and `curves.kappa`;
 - an `AdaptiveStage`'s `map`, `coordinates` and `selection_plan`.
 
 These are the live objects the sampler adapts. A single-chain
@@ -250,7 +252,10 @@ WarmupHMC.restore_reparam_controls!(fresh, controls)
 With `scale_centering = true` the run samples a widened copy of the map; its
 result's `selected_centering` holds the controls it selected, in the shape
 `WarmupHMC.reparam_controls` gives them: `(; ordered, layout, stages)` for an
-ordered map, `(; composed, fixed, layout, indexed)` for a composed one.
+ordered map, `(; composed, fixed, layout, indexed)` for a composed one. A chain
+whose selected controls follow its scale records `midpoint` and `kappa` beside
+`phi` and `c`; only a chain built with `midpoint` restores them, so rebuild it
+with `midpoint = controls.midpoint, kappa = controls.kappa`.
 
 Do not change the components while a sampler uses them.
 

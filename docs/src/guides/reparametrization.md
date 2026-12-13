@@ -223,6 +223,32 @@ _, x = WarmupHMC._inverse_with_logabsdet_jacobian(
 (; sampler = x[2:3], readings = w[4] .+ (w[2:3] .- w[1]))
 ```
 
+After that per-state choice, each chain is checked as a whole against its
+innovation `(1, 0)`, its state as written `(0, 1)` and its shares refitted in
+the chosen frame's own units, by the loss a diagonal metric fits on the retained
+states; an alternative must lower it by 10%. This catches a share `phi_t < 1`
+that leaves `(1 - phi_t) * m_t * exp((c_t - 1) * log_scale)` in a coordinate
+whose scale is sampled: far from zero, that term moves every state with the
+scale.
+
+With `adaptive_warmup_mcmc(rng, problem; scale_centering = true)`, a chain
+without a `reference` whose `log_scale` is callable can also take controls that
+follow its scale: a state with midpoint `μ` and location `κ` samples
+`(w_t - f m_t - (1 - f) κ) / (q sqrt(f))` with `f = 1 / (1 + (q / exp(μ))^2)`,
+the innovation where `q` is small and the reading where it is large. Its
+result's `selected_centering` records `midpoint` and `kappa` for such chains;
+rebuild a chain with `MarkovChain(...; midpoint, kappa)` to reuse them:
+
+```@example coordinates
+curve = MarkovChain(1:3; log_scale = x -> x[4], phi = 1.0, c = 0.0,
+                    midpoint = log(0.5), kappa = 0.25)
+following = IndexedReparametrization([]; chains = [curve])
+z = [0.5, -1.0, 2.0, log(0.5)]
+f = 1 / (1 + (0.5 / 0.5)^2)
+(; states = last(following(z))[1:3],
+   first_state = 0.25 * (1 - f) + 0.5 * sqrt(f) * z[1])
+```
+
 Pass chains to `IndexedReparametrization(pairs; chains = [...])`. Samplers,
 `nonlinear_adapt=false`, checkpoints and `WarmupHMC.back_transform` support them.
 Accessors read only coordinates no chain or pair transforms; `SharedAccessor`s

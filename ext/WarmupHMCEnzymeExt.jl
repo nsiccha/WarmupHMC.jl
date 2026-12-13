@@ -182,7 +182,7 @@ end
 # One chain's share of `_reparam_objective`: its log-Jacobian plus each state's
 # seed times its model value, by the map's own walk.
 _chain_objective(chain, seed, x, pattern) =
-    _chain_walk!(nothing, seed, chain, chain.phi, chain.psi, chain.c, x,
+    _chain_walk!(nothing, seed, chain, chain.phi, chain.psi, chain.c, chain.curves, x,
                  _chain_frames(chain, x, pattern))
 
 # Accumulate into `gradient` the chains' terms of the gradient of
@@ -209,7 +209,7 @@ end
 # its recovered source value, by the inverse's own walk. It reads only the model
 # point `m`.
 _chain_inverse_objective(chain, seed, m, pattern) =
-    _chain_unwalk!(nothing, seed, chain, chain.phi, chain.psi, chain.c, m,
+    _chain_unwalk!(nothing, seed, chain, chain.phi, chain.psi, chain.c, chain.curves, m,
                    _chain_frames(chain, m, pattern))
 
 # The inverse reads the chains' frames and previous states off the model point

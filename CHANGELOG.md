@@ -5,6 +5,22 @@ Notable changes to WarmupHMC.jl. The public compatibility boundary is in
 Released entries describe the version that shipped; historical paths below
 refer to that version's tree.
 
+## 0.3.44
+
+- With windowed centering, a window whose linear frame fits now also
+  restarts when the evidence its centering refit reads (the halo, or the
+  pending candidate curve under a streaming `nonlinear_evidence`) shows that
+  a pair's centering should move: when the pair's current centering scores
+  worse than its best candidate by more than `centering_restart_gap`
+  (default `0.1`) in the per-pair selection loss. Before, the centering was refit only when the linear test
+  restarted, so on Neal's funnel a chain whose Pathfinder factor fit the
+  marginal scales could keep its centered start for the whole run and
+  return a too-narrow marginal with divergences. Seeded runs on which the
+  test fires change; runs on which it does not are unchanged. The window
+  that reaches `n_draws` is not tested. `centering_restart_gap=Inf` restores
+  the previous behavior; a caller that set `variance_cond_target=Inf` to
+  hold every restart off now also passes `centering_restart_gap=Inf`.
+
 ## 0.3.43
 
 - `scale_centering = true` now accepts a `ReparametrizedProblem` that carries a

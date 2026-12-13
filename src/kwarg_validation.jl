@@ -69,7 +69,7 @@ const _SAMPLER_KWARGS = Dict{Symbol,Tuple{Vararg{Symbol}}}(
         :centering_schedule, :centering_persistence, :centering_max_updates, :centering_terminal_buffer, :centering_initial_ensemble,
         :nonlinear_trajectory_weighting, :nonlinear_good_leaf_threshold,
         :variance_cond_target, :max_divergent_fraction, :divergence_tolerance,
-        :max_log_density_rise, :callback,
+        :max_log_density_rise, :centering_restart_gap, :callback,
         :linear_restart_source, :linear_trajectory_weighting,
         :linear_metric_fallback, :max_reflections,
         :checkpoint_dir, :checkpoint_interval, :stop_requested,
@@ -89,7 +89,7 @@ const _SAMPLER_KWARGS = Dict{Symbol,Tuple{Vararg{Symbol}}}(
         :nonlinear_good_leaf_threshold,
         :linear_restart_source, :linear_trajectory_weighting,
         :linear_metric_fallback, :max_reflections, :max_divergent_fraction,
-        :divergence_tolerance, :max_log_density_rise, :blas_threads,
+        :divergence_tolerance, :max_log_density_rise, :centering_restart_gap, :blas_threads,
     ),
     # Every keyword it honours is declared by its own signature: nothing is
     # forwarded to a per-chain constructor.

@@ -169,7 +169,11 @@
                 nonlinear_evidence=:nuts_weighted,
                 nonlinear_trajectory_weighting=:unit,
                 nonlinear_good_leaf_threshold=log(1e-2),
+                # Both restart tests off: this item is about evidence
+                # collection, and the centered funnel would restart on the
+                # centering test (`centering_restart_gap`).
                 variance_cond_target=Inf,
+                centering_restart_gap=Inf,
             )
             WarmupHMC.run_outer_iteration!(state)
 
@@ -185,6 +189,7 @@
                 n_draws=100,
                 stepsize_adaptation_limit=5,
                 variance_cond_target=Inf,
+                centering_restart_gap=Inf,
                 nonlinear_adapt=true,
                 monitor_ess=false,
                 target_acceptance_rate=0.8,

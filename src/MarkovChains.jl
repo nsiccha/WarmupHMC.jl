@@ -150,6 +150,12 @@ by default warm-up too and keeps its controls with `nonlinear_adapt = false`;
 build one with the recorded `midpoint` and `kappa` to reuse a selected frame.
 A chain with a `reference` takes no midpoints.
 
+On Julia before 1.12, an Enzyme without the repair `boxed_constant_argument_slot`
+(registered releases lack it) can change these controls while it differentiates
+the chain. [`ReparametrizedProblem`](@ref) therefore refuses such a chain there.
+The `dogfood` branch of https://github.com/nsiccha/Enzyme.jl carries the repair
+from `5296a321`.
+
 # Arguments
 
 `log_scale`, `coefficient`, `drift`, `initial`, `level` and `offset` are each a `Real`
@@ -323,6 +329,34 @@ _copy_curves(k::ChainCurves) = copy(k)
 
 _has_reference(chain::MarkovChain) = chain.reference != 0
 _has_curves(chain::MarkovChain) = !isnothing(chain.curves)
+
+"""
+    _unsafe_scale_dependent_chains(backend) -> Union{Nothing,String}
+
+`nothing` when the gradients WarmupHMC takes with `backend` leave a chain's
+scale-dependent controls (`midpoint`, `kappa`) as they are; otherwise why not, in a
+sentence. `WarmupHMCEnzymeExt` answers for an Enzyme backend.
+"""
+_unsafe_scale_dependent_chains(backend) = nothing
+
+# Refuse, before any gradient, a map with scale-dependent chains that `backend`
+# would change while differentiating it: the density would move under the sampler
+# and the draws would come from no single map, with no error. The defect and its
+# repair are Enzyme's (Enzyme snag `reverse-writes-i-948aad77`), so this names the
+# repaired Enzyme rather than working around the defect, as
+# `_refuse_unsafe_concurrent_gradients` does. Maps without such chains never ask.
+function _refuse_unsafe_scale_dependent_chains(ir, backend)
+    any(c -> any(_has_curves, c.chains), _native_components(_indexed_map(ir))) || return nothing
+    reason = _unsafe_scale_dependent_chains(backend)
+    isnothing(reason) && return nothing
+    throw(ArgumentError(
+        "a MarkovChain whose controls follow its scale (built with `midpoint`, or widened " *
+        "by `scale_centering = true`) cannot be differentiated safely here. $reason Such a " *
+        "gradient can add derivatives into the chain's own `midpoint` and `kappa`, so the " *
+        "map changes while the chain samples and the draws are silently wrong. Use Enzyme " *
+        "from the `dogfood` branch of https://github.com/nsiccha/Enzyme.jl (5296a321 or " *
+        "later), which carries the repair, or Julia 1.12 or later."))
+end
 # The same chain, able to take scale-dependent controls (all constant for now):
 # `scale_centering = true` selects on such a copy.
 _with_curves(chain::MarkovChain) = MarkovChain(chain.states, chain.log_scale,

@@ -434,16 +434,17 @@ version = "1.0.7"
 
 [[deps.Enzyme]]
 deps = ["CEnum", "EnzymeCore", "Enzyme_jll", "GPUCompiler", "InteractiveUtils", "LLVM", "Libdl", "LinearAlgebra", "ObjectFile", "PrecompileTools", "Preferences", "Printf", "Random", "ScopedValues", "SparseArrays", "TOML"]
-git-tree-sha1 = "95a1a1f9bd6116ecf268ba49974315ba3d731286"
-repo-rev = "c04728b3c26c185c5f709e48006e9f81b382ea2f"
+git-tree-sha1 = "84574871c803062e49564a131ef898c73deaa2f5"
+repo-rev = "5296a321bc7ab4d1d1ecf2ebfa129416cda41cb5"
 repo-url = "https://github.com/nsiccha/Enzyme.jl.git"
 uuid = "7da242da-08ed-463a-9acd-ee780be4f1d9"
-version = "0.13.223"
+version = "0.13.224"
 
     [deps.Enzyme.extensions]
     EnzymeBFloat16sExt = "BFloat16s"
     EnzymeCUDAExt = "CUDA"
     EnzymeChainRulesCoreExt = "ChainRulesCore"
+    EnzymeFFTWExt = "FFTW"
     EnzymeGPUArraysCoreExt = "GPUArraysCore"
     EnzymeGPUArraysExt = "GPUArrays"
     EnzymeLogExpFunctionsExt = "LogExpFunctions"
@@ -456,6 +457,7 @@ version = "0.13.223"
     BFloat16s = "ab4f0b2a-ad5b-11e8-123f-65d77653426b"
     CUDA = "052768ef-5323-5732-b1bb-66c8b64840ba"
     ChainRulesCore = "d360d2e6-b24c-11e9-a2a3-2a2ae2dbcce4"
+    FFTW = "7a1cc6ca-52ef-59f5-83cd-3a7055c09341"
     GPUArrays = "0c68f7d7-f131-5f86-a1c3-88cf8149b2d7"
     GPUArraysCore = "46192b85-c4d5-4398-a991-12ede77f4527"
     LogExpFunctions = "2ab3a3ac-af41-5b50-aa03-7779005ae688"
@@ -464,12 +466,12 @@ version = "0.13.223"
     StaticArrays = "90137ffa-7385-5640-81b9-e52037218182"
 
 [[deps.EnzymeCore]]
-git-tree-sha1 = "158398c705c0ebe872cfaf341d9c5da5d87ff545"
-repo-rev = "c04728b3c26c185c5f709e48006e9f81b382ea2f"
+git-tree-sha1 = "de2f55041de8347a7571ea7010366e40baef2089"
+repo-rev = "5296a321bc7ab4d1d1ecf2ebfa129416cda41cb5"
 repo-subdir = "lib/EnzymeCore"
 repo-url = "https://github.com/nsiccha/Enzyme.jl.git"
 uuid = "f151be2c-9106-41f4-ab19-57ee4f262869"
-version = "0.8.29"
+version = "0.8.30"
 weakdeps = ["Adapt", "ChainRulesCore"]
 
     [deps.EnzymeCore.extensions]
@@ -1810,7 +1812,7 @@ version = "0.4.1"
 deps = ["CRC32c", "Dates", "DifferentiationInterface", "Distributions", "DocStringExtensions", "DynamicHMC", "ElasticArrays", "FillArrays", "InverseFunctions", "JSON", "LinearAlgebra", "LogDensityProblems", "LogExpFunctions", "MCMCDiagnosticTools", "Mmap", "NearestNeighbors", "OnlineStatsBase", "OptimizationBase", "OptimizationOptimJL", "Pathfinder", "PrecompileTools", "Random", "RecipesBase", "ReparametrizableDistributions", "SciMLBase", "SciMLOperators", "Serialization", "SparseConnectivityTracer", "Statistics", "StatsBase", "TSVD", "Treebars"]
 path = ".."
 uuid = "60658175-6863-4866-a322-ab51a11c0cfe"
-version = "0.3.41"
+version = "0.3.45"
 weakdeps = ["Enzyme"]
 
     [deps.WarmupHMC.extensions]

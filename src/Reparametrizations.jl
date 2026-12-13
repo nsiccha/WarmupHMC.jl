@@ -230,6 +230,7 @@ struct ReparametrizedProblem{R,P,B,S}
     scoring_plan::S
     function ReparametrizedProblem(r::R, p::P, b::B, scoring::S) where {R,P,B,S}
         _check_scoring_target(scoring, r)
+        _refuse_unsafe_scale_dependent_chains(r, b)
         _synchronize_scoring!(scoring, r)
         new{R,P,B,S}(r, p, b, scoring)
     end

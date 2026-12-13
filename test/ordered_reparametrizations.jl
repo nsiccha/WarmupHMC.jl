@@ -464,7 +464,7 @@ end
     @test snap.coordinates == A.coordinates && snap.coordinates !== A.coordinates
 end
 
-@testitem "Ordered: fixed model map and scale-dependent controls" setup=[OrderedFixtures, WarmupHMCSharedFixtures] begin
+@testitem "Ordered: fixed model map and scale-dependent controls" setup=[OrderedFixtures, WarmupHMCSharedFixtures, ScaleChainGradients] begin
     using Test, WarmupHMC, Random, LinearAlgebra, LogDensityProblems, DifferentiationInterface, Enzyme
     const W = WarmupHMC
     const LDP = LogDensityProblems
@@ -493,20 +493,24 @@ end
         ComposedReparametrization(SpatialFactor(2:4, L), OrderedReparametrization(rw_stage(), path_stage())), controls)
 
     # The walk's log-scale reads x[1], so its pairs take scale-dependent candidates.
-    widened = W._scale_centering_problem(p)
-    @test W.reparam_controls(W.reparametrizer(p)) == controls
-    wr = W.reparametrizer(widened)
-    @test all(pair -> W._admits_scale(last(pair)), wr.indexed.stages[1].pairs)
-    @test last(LDP.logdensity_and_gradient(widened, x)) ≈ fd_gradient(q -> LDP.logdensity(widened, q), x) rtol=1e-6
-    Pw = x .+ 0.4randn(Xoshiro(6), 8, 30)
-    Gw = grads(widened, Pw)
-    modelw = last(wr(Pw))
-    W.find_reparametrization!(widened, Pw, Gw, evaluated(widened, x))
-    @test last(wr(Pw)) ≈ modelw atol=1e-10
-    @test Gw ≈ grads(widened, Pw) atol=1e-9
+    # The path chain is widened too, which needs an Enzyme that can differentiate it
+    # (`ScaleChainGradients`, markov_chain_arbitration.jl).
+    if !ScaleChainGradients.refused()
+        widened = W._scale_centering_problem(p)
+        @test W.reparam_controls(W.reparametrizer(p)) == controls
+        wr = W.reparametrizer(widened)
+        @test all(pair -> W._admits_scale(last(pair)), wr.indexed.stages[1].pairs)
+        @test last(LDP.logdensity_and_gradient(widened, x)) ≈ fd_gradient(q -> LDP.logdensity(widened, q), x) rtol=1e-6
+        Pw = x .+ 0.4randn(Xoshiro(6), 8, 30)
+        Gw = grads(widened, Pw)
+        modelw = last(wr(Pw))
+        W.find_reparametrization!(widened, Pw, Gw, evaluated(widened, x))
+        @test last(wr(Pw)) ≈ modelw atol=1e-10
+        @test Gw ≈ grads(widened, Pw) atol=1e-9
+    end
 end
 
-@testitem "Ordered: sampler lifecycles and inspection" setup=[OrderedFixtures] begin
+@testitem "Ordered: sampler lifecycles and inspection" setup=[OrderedFixtures, ScaleChainGradients] begin
     using Test, WarmupHMC, Random, Serialization, LogDensityProblems, DifferentiationInterface, Enzyme
     const W = WarmupHMC
     const LDP = LogDensityProblems
@@ -593,11 +597,14 @@ end
     end
     # Two-pass scale-dependent centering samples a widened copy and reports
     # what it selected in the ordered controls' shape.
-    p = make()
-    r = adaptive_warmup_mcmc(Xoshiro(6), p; cfg..., scale_centering=true)
-    @test r.selected_centering.ordered
-    @test length(r.selected_centering.stages) == 3
-    @test all(isfinite, r.posterior_position)
+    # The path chain is widened too, so this needs an Enzyme that can differentiate it.
+    if !ScaleChainGradients.refused()
+        p = make()
+        r = adaptive_warmup_mcmc(Xoshiro(6), p; cfg..., scale_centering=true)
+        @test r.selected_centering.ordered
+        @test length(r.selected_centering.stages) == 3
+        @test all(isfinite, r.posterior_position)
+    end
 end
 
 @testitem "Ordered: cost linear in the dimension" setup=[OrderedFixtures] begin

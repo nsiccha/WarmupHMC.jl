@@ -27,6 +27,13 @@ refer to that version's tree.
   which only a chain built with `midpoint` restores. Default warm-up scores
   no scale-dependent candidate for a chain built without `midpoint`, and its
   map and gradient are unchanged.
+- On Julia before 1.12, `ReparametrizedProblem` refuses a chain with
+  scale-dependent controls, including one that `scale_centering = true` would
+  widen, when its Enzyme lacks the repair `boxed_constant_argument_slot`, as
+  registered releases do. Such a gradient can write derivatives into the chain's
+  `midpoint` and `kappa`, so the map would drift while it samples. The `dogfood`
+  branch of nsiccha/Enzyme.jl carries the repair from `5296a321`, which the test
+  environments and the dashboard now pin.
 
 ## 0.3.45
 

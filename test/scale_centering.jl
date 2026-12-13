@@ -311,9 +311,16 @@ end
     using Test, WarmupHMC, Random
     using DifferentiationInterface, Enzyme
     problem(plan) = ReparametrizedProblem(eight_schools_ir(), EightSchools(), AutoEnzyme(); scoring_plan=plan)
+    # A plan scores a window's midpoints only if an earlier window restarted and
+    # placed them. Whether eight schools restarts at the default
+    # `variance_cond_target` depends on the trajectory, which differs across
+    # platforms: on macOS CI, `Xoshiro(12)` never restarted, and on gordito 7 of
+    # seeds 1-24 did not. At 1.0 every window that does not reach `n_draws`
+    # restarts, so the midpoints are always placed, scored and selected among.
+    config = (; n_draws=200, variance_cond_target=1.0)
     seen, synced = Set{DataType}(), Any[]
     rp = problem(reproducing_plan(; seen, synced))
-    r = adaptive_warmup_mcmc(Xoshiro(12), rp; n_draws=200, scale_centering=true)
+    r = adaptive_warmup_mcmc(Xoshiro(12), rp; config..., scale_centering=true)
     @test size(r.posterior_position, 2) >= 200 && all(isfinite, r.posterior_position)
     @test r.total_evaluation_counter > r.first_pass.total_evaluation_counter > 0
     # The first window scores the constants; later windows score the midpoints,
@@ -328,13 +335,13 @@ end
     # A declined candidate gets WarmupHMC's own score: the same formula on the
     # same evidence, so the same midpoints and draws.
     for decline in (c -> c isa ScaleCentered, Returns(true))
-        d = adaptive_warmup_mcmc(Xoshiro(12), problem(reproducing_plan(; decline)); n_draws=200, scale_centering=true)
+        d = adaptive_warmup_mcmc(Xoshiro(12), problem(reproducing_plan(; decline)); config..., scale_centering=true)
         @test d.selected_centering == r.selected_centering
         @test d.posterior_position == r.posterior_position
     end
     # Without scale_centering the plan is offered the constants only.
     empty!(seen)
-    adaptive_warmup_mcmc(Xoshiro(12), problem(reproducing_plan(; seen)); n_draws=200)
+    adaptive_warmup_mcmc(Xoshiro(12), problem(reproducing_plan(; seen)); config...)
     @test seen == Set([PartiallyCentered{Float64}])
 end
 
@@ -343,8 +350,10 @@ end
     using DifferentiationInterface, Enzyme
     synced = Any[]
     rp = ReparametrizedProblem(eight_schools_ir(), EightSchools(), AutoEnzyme(); scoring_plan=reproducing_plan(; synced))
+    # Every window restarts at `variance_cond_target = 1.0`, so each chain places
+    # and selects among midpoints on any platform (see the item above).
     out = completion_warmup_mcmc([Xoshiro(51), Xoshiro(52), Xoshiro(53)], rp;
-        n_draws=200, scale_centering=true, nonlinear_evidence=:linear_pool)
+        n_draws=200, variance_cond_target=1.0, scale_centering=true, nonlinear_evidence=:linear_pool)
     @test out.completion.quorum_met
     for r in out.results
         @test haskey(r, :first_pass) && r.total_evaluation_counter > r.first_pass.total_evaluation_counter

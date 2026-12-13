@@ -127,6 +127,18 @@ end
     const LDP = LogDensityProblems
     logistic(z) = 1 / (1 + exp(-z))
     const W = WarmupHMC
+    # One frame read by all four accessors of a walk, its coefficient read off
+    # `x`, as a fitted autoregressive coefficient is.
+    struct SharedWalkFrame
+        T::Int
+    end
+    function (f::SharedWalkFrame)(z)
+        T = f.T
+        rho = 0.2 + 0.6 / (1 + exp(-z[T+3]))
+        log_scale = fill(z[T+1], T)
+        log_scale[1] = z[T+1] - log1p(-rho^2) / 2
+        (; initial=z[T+2], drift=(1 - rho) * z[T+2], coefficient=rho, log_scale)
+    end
 
     T = 8
     walk(; kw...) = MarkovChain(1:T; log_scale=x -> x[T+1], coefficient=0.9,
@@ -223,6 +235,43 @@ end
         W._move_chain_columns!(moving, before, positions, gradients)
         @test positions[1:T, 1] ≈ x_new[1:T] atol = 1e-12
         @test gradients[1:T, 1] ≈ g1[1:T] atol = 1e-10
+    end
+
+    @testset "a gradient leaves the chain's controls unchanged" begin
+        # Every reverse call takes the chain as `Enzyme.Const`, so none may change
+        # its controls, and the map at a point is the same before and after a
+        # gradient there.
+        frame = SharedWalkFrame(T)
+        shared(; kw...) = MarkovChain(1:T; initial=SharedAccessor(frame, :initial),
+            drift=SharedAccessor(frame, :drift), coefficient=SharedAccessor(frame, :coefficient),
+            log_scale=SharedAccessor(frame, :log_scale), kw...)
+        fitted() = shared(; phi=[0.4; ones(T - 1)], c=[0.6; zeros(T - 1)], midpoint=midpoints,
+                          kappa=kappas)
+        z = 0.5 .* randn(Xoshiro(4), T + 3)
+        problem = Smooth(T + 3)
+        unchanged(chain, before) = W._copied_controls(chain) == before
+        for ordered in (false, true)
+            chain = fitted()
+            indexed = IndexedReparametrization([]; chains=[chain])
+            ir = ordered ? OrderedReparametrization(indexed) : indexed
+            before = W._copied_controls(chain)
+            rp = ReparametrizedProblem(ir, problem, AutoEnzyme())
+            lp = LDP.logdensity(rp, z)
+            lp_g, g = LDP.logdensity_and_gradient(rp, z)
+            @test unchanged(chain, before)
+            @test LDP.logdensity(rp, z) == lp == lp_g
+            @test g ≈ fd_gradient(u -> LDP.logdensity(rp, u), z) rtol = 1e-6
+        end
+        # The window-end transport differentiates the new map and the old inverse.
+        old = IndexedReparametrization([]; chains=[shared(; phi=0.5, c=0.5, midpoint=0.4, kappa=0.2)])
+        new = IndexedReparametrization([]; chains=[fitted()])
+        old_before, new_before = W._copied_controls(only(old.chains)), W._copied_controls(only(new.chains))
+        g_old = last(LDP.logdensity_and_gradient(ReparametrizedProblem(old, problem, AutoEnzyme()), z))
+        z_new, model = similar(z), similar(z)
+        W._transport_position!(z_new, model, new, old, z)
+        transport = W._transport_gradient_method(AutoEnzyme(), new, old, copy(z_new), copy(g_old))
+        transport(similar(z), copy(z_new), copy(g_old))
+        @test unchanged(only(old.chains), old_before) && unchanged(only(new.chains), new_before)
     end
 
     @testset "controls, snapshots and restore" begin

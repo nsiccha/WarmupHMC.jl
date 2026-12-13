@@ -381,3 +381,41 @@ end
         ReparametrizedProblem(IndexedReparametrization([]; chains=[fixed]), m, AutoEnzyme());
         n_draws=10, scale_centering=true)
 end
+
+@testitem "A chain built with midpoint: default warm-up, checkpoints, resume and fixed controls" setup=[ChainArbitrationFixtures] begin
+    using Test, WarmupHMC, Random, Statistics, Serialization
+    using DifferentiationInterface, Enzyme
+    const W = WarmupHMC
+
+    T = 20
+    y = 0.75 .+ 0.05 .* randn(Xoshiro(4), T)
+    m = LevelWalk(y, trues(T), 0.1, 0.7, log(0.1), 1.2, 0.75, 0.05)
+    problem(; kw...) = ReparametrizedProblem(
+        IndexedReparametrization([]; chains=[level_chain(m; kw...)]), m, AutoEnzyme())
+
+    dir = mktempdir()
+    lpdf = problem(; midpoint=Inf)
+    result = adaptive_warmup_mcmc(Xoshiro(3), lpdf; n_draws=200, checkpoint_dir=dir)
+    chain = W.reparametrizer(lpdf).chains[1]
+    # Default warm-up adapts a chain built with midpoints among them.
+    @test count(isfinite, chain.curves.midpoint) > T ÷ 2
+    payload = deserialize(joinpath(dir, "cp_latest.jls"))
+    controls = payload.reparam_sources.chains[1]
+    @test controls.midpoint == chain.curves.midpoint && controls.kappa == chain.curves.kappa
+    # The payload's raw draws mapped with its controls are the returned draws,
+    # on a map built with midpoints only.
+    raw = payload.posterior_position
+    @test W.back_transform(payload, problem(; midpoint=Inf), raw) ≈ result.posterior_position
+    @test_throws ArgumentError W.back_transform(payload, problem(), raw)
+    # Resume restores the scale-dependent controls onto a fresh problem.
+    fresh = problem(; midpoint=Inf)
+    resumed = adaptive_warmup_mcmc(Xoshiro(99), fresh; n_draws=300, checkpoint_dir=dir, resume=true)
+    @test size(resumed.posterior_position, 2) >= 300
+    @test all(isfinite, resumed.posterior_position)
+    # nonlinear_adapt = false keeps them, and the draws stay in the model frame.
+    fixed = problem(; phi=1.0, c=0.0, midpoint=log(0.1), kappa=0.75)
+    kept = adaptive_warmup_mcmc(Xoshiro(4), fixed; n_draws=300, nonlinear_adapt=false)
+    k = W.reparametrizer(fixed).chains[1].curves
+    @test k.midpoint == fill(log(0.1), T) && k.kappa == fill(0.75, T)
+    @test abs(mean(kept.posterior_position[T+2, :]) - 0.75) < 0.1
+end

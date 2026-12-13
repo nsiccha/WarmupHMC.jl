@@ -784,6 +784,8 @@ _observe_nonlinear!(plan::Union{DirectCandidateScoring,CandidateScoringPlan}, ir
     nothing
 end
 _mark_group!(online::ChainEvidence) = _mark_group!(online.pairs)
+_place_scale_candidates!(online::ChainEvidence, ir, positions) =
+    (_place_scale_candidates!(online.pairs, ir, positions); online)
 reset!(online::ChainEvidence) = (reset!(online.pairs); reset!(online.sample); nothing)
 _candidate_scoring_losses(online::ChainEvidence) = _candidate_scoring_losses(online.pairs)
 _leaf_sample(online::ChainEvidence) = online.sample

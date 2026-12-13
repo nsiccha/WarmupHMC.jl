@@ -27,8 +27,8 @@ Each group links to the reference page that documents it.
   `reposition!`.
 - [Transformations](https://nsiccha.github.io/WarmupHMC.jl/dev/reference/transformations):
   `scale_data`, `scale_from_data`, `fit_gaussian_moments`, `PartiallyCentered`
-  (re-exported from ReparametrizableDistributions), `ScaleCentered`, `Reparametrization`,
-  `SharedAccessor`, `IndexedReparametrization`, `ComposedReparametrization`,
+  (re-exported from ReparametrizableDistributions), `ScaleCentered`, `centering_at`,
+  `Reparametrization`, `SharedAccessor`, `IndexedReparametrization`, `ComposedReparametrization`,
   `OrderedReparametrization`, `AdaptiveStage`, `MarkovChain`,
   `ReparametrizedProblem`, `CandidateScoringPlan`, `candidate_scoring_losses`,
   `WindowSelectionPlan`.

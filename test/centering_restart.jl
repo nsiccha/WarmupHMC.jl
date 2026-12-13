@@ -98,7 +98,8 @@ end
         (; chain_number=1, state_number=1, index=5, phi=0.0, psi=0.0, candidate=0.0, loss=-5.0,
            groups=10, effective_n=10.0)]
     @test W._centering_loss_gap(map, rows) ≈ 0.7
-    @test W._centering_loss_gap(map, rows[2:end]) ≈ 0.7
+    # Without pair 1's best candidate its current centering is the best it has.
+    @test W._centering_loss_gap(map, rows[2:end]) == 0
     @test W._centering_loss_gap(map, filter(r -> get(r, :pair_number, 0) != 1, rows)) == 0
     # Losses still `missing` (two or fewer groups) give no gap.
     @test W._centering_loss_gap(map, [row(1, 0.0, missing), row(1, 1.0, missing)]) == 0

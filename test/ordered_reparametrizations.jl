@@ -464,7 +464,7 @@ end
     @test snap.coordinates == A.coordinates && snap.coordinates !== A.coordinates
 end
 
-@testitem "Ordered: fixed model map and scale-dependent controls" setup=[OrderedFixtures, WarmupHMCSharedFixtures, ScaleChainGradients] begin
+@testitem "Ordered: fixed model map and scale-dependent controls" setup=[OrderedFixtures, WarmupHMCSharedFixtures] begin
     using Test, WarmupHMC, Random, LinearAlgebra, LogDensityProblems, DifferentiationInterface, Enzyme
     const W = WarmupHMC
     const LDP = LogDensityProblems
@@ -494,8 +494,8 @@ end
 
     # The walk's log-scale reads x[1], so its pairs take scale-dependent candidates.
     # The path chain is widened too, which needs an Enzyme that can differentiate it
-    # (`ScaleChainGradients`, markov_chain_arbitration.jl).
-    if !ScaleChainGradients.refused()
+    # (`scale_chains_refused.jl`).
+    if !include("scale_chains_refused.jl")
         widened = W._scale_centering_problem(p)
         @test W.reparam_controls(W.reparametrizer(p)) == controls
         wr = W.reparametrizer(widened)
@@ -510,7 +510,7 @@ end
     end
 end
 
-@testitem "Ordered: sampler lifecycles and inspection" setup=[OrderedFixtures, ScaleChainGradients] begin
+@testitem "Ordered: sampler lifecycles and inspection" setup=[OrderedFixtures] begin
     using Test, WarmupHMC, Random, Serialization, LogDensityProblems, DifferentiationInterface, Enzyme
     const W = WarmupHMC
     const LDP = LogDensityProblems
@@ -598,7 +598,7 @@ end
     # Two-pass scale-dependent centering samples a widened copy and reports
     # what it selected in the ordered controls' shape.
     # The path chain is widened too, so this needs an Enzyme that can differentiate it.
-    if !ScaleChainGradients.refused()
+    if !include("scale_chains_refused.jl")
         p = make()
         r = adaptive_warmup_mcmc(Xoshiro(6), p; cfg..., scale_centering=true)
         @test r.selected_centering.ordered

@@ -120,19 +120,7 @@ end
 coupling(P, T) = mean(cor(P[t, :], P[T+1, :])^2 for t in 1:T)
 end
 
-# Enzyme's answer to whether it can differentiate a chain with scale-dependent
-# controls. Where it cannot (Julia 1.10 with an Enzyme that lacks
-# `boxed_constant_argument_slot`, such as a registered release),
-# `ReparametrizedProblem` refuses such a map, and the items that build one are
-# skipped; "a chain that follows its scale asks for the Enzyme repair" runs there.
-@testmodule ScaleChainGradients begin
-using WarmupHMC
-using DifferentiationInterface: AutoEnzyme
-import Enzyme
-refused() = !isnothing(WarmupHMC._unsafe_scale_dependent_chains(AutoEnzyme()))
-end
-
-@testitem "a chain that follows its scale asks for the Enzyme repair" setup=[ChainArbitrationFixtures, ScaleChainGradients] begin
+@testitem "a chain that follows its scale asks for the Enzyme repair" setup=[ChainArbitrationFixtures] begin
     using Test, WarmupHMC, Random
     using DifferentiationInterface, Enzyme
     const W = WarmupHMC
@@ -141,7 +129,7 @@ end
     # `reverse-writes-i-948aad77`); dogfood from 5296a321 carries the repair.
     repaired = VERSION >= v"1.12" || isdefined(Enzyme, :has_dogfood_repair) &&
         Enzyme.has_dogfood_repair(:boxed_constant_argument_slot)
-    @test ScaleChainGradients.refused() == !repaired
+    @test include("scale_chains_refused.jl") == !repaired
     @test isnothing(W._unsafe_scale_dependent_chains(nothing))
 
     struct UnsafeBackend end
@@ -169,7 +157,7 @@ end
         Xoshiro(1), constant; n_draws=10, scale_centering=true)))
 end
 
-@testitem "MarkovChain scale-dependent controls: map, inverse, gradient, transport and controls" setup=[WarmupHMCSharedFixtures, MarkovChainFixtures, ChainArbitrationFixtures, ScaleChainGradients] skip=ScaleChainGradients.refused() begin
+@testitem "MarkovChain scale-dependent controls: map, inverse, gradient, transport and controls" setup=[WarmupHMCSharedFixtures, MarkovChainFixtures, ChainArbitrationFixtures] skip=include("scale_chains_refused.jl") begin
     using Test, WarmupHMC, Random, LinearAlgebra
     using LogDensityProblems
     using DifferentiationInterface, Enzyme
@@ -436,7 +424,7 @@ end
     @test W.reparametrizer(lpdf).chains[1].phi == zeros(T)
 end
 
-@testitem "MarkovChain scale-dependent selection follows the scale" setup=[ChainArbitrationFixtures, ScaleChainGradients] skip=ScaleChainGradients.refused() begin
+@testitem "MarkovChain scale-dependent selection follows the scale" setup=[ChainArbitrationFixtures] skip=include("scale_chains_refused.jl") begin
     using Test, WarmupHMC, Random, Statistics
     using DifferentiationInterface, Enzyme
     const W = WarmupHMC
@@ -474,7 +462,7 @@ end
     @test all(r -> keys(r.candidate) == (:midpoint, :kappa) && r.phi == 1.0, curve_rows)
 end
 
-@testitem "scale_centering = true: a Markov chain follows its scale, the default never does" setup=[ChainArbitrationFixtures, ScaleChainGradients] skip=ScaleChainGradients.refused() begin
+@testitem "scale_centering = true: a Markov chain follows its scale, the default never does" setup=[ChainArbitrationFixtures] skip=include("scale_chains_refused.jl") begin
     using Test, WarmupHMC, Random, Statistics
     using DifferentiationInterface, Enzyme
     const W = WarmupHMC
@@ -495,6 +483,16 @@ end
     W.restore_reparam_controls!(rebuilt, r.selected_centering)
     @test rebuilt.chains[1].curves.midpoint == selected.midpoint
     @test_throws ArgumentError W.restore_reparam_controls!(W.reparametrizer(rp()), r.selected_centering)
+    # With a `CandidateScoringPlan` a chain places its midpoints on the window's own
+    # evidence: it needs no earlier restarting window and no plan callback.
+    scored = Ref(0)
+    plan = CandidateScoringPlan((ir, q, g) -> nothing, (frame, j, i, r, c) -> (scored[] += 1; nothing))
+    planned = ReparametrizedProblem(IndexedReparametrization([]; chains=[level_chain(m)]), m,
+                                    AutoEnzyme(); scoring_plan=plan)
+    p = adaptive_warmup_mcmc(Xoshiro(1), planned; n_draws=200, scale_centering=true)
+    @test size(p.posterior_position) == (T + 2, 200) && scored[] == 0
+    @test count(isfinite, p.selected_centering.chains[1].midpoint) > T ÷ 2
+    @test isnothing(W.reparametrizer(planned).chains[1].curves)
     # Default warm-up never scores a scale-dependent candidate.
     d = adaptive_warmup_mcmc(Xoshiro(1), rp(); n_draws=100)
     @test size(d.posterior_position, 2) == 100
@@ -509,7 +507,7 @@ end
         n_draws=10, scale_centering=true)
 end
 
-@testitem "A chain built with midpoint: default warm-up, checkpoints, resume and fixed controls" setup=[ChainArbitrationFixtures, ScaleChainGradients] skip=ScaleChainGradients.refused() begin
+@testitem "A chain built with midpoint: default warm-up, checkpoints, resume and fixed controls" setup=[ChainArbitrationFixtures] skip=include("scale_chains_refused.jl") begin
     using Test, WarmupHMC, Random, Statistics, Serialization
     using DifferentiationInterface, Enzyme
     const W = WarmupHMC

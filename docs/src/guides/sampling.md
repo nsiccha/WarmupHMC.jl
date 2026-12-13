@@ -32,23 +32,18 @@ because every transition from that point would diverge whatever the step size.
 
 ## Initialization
 
-`adaptive_warmup_mcmc(rng, problem; ...)` uses Pathfinder by default. Use `init`
-to supply a known position or a position with a known scale. A scale is an
-operator mapping a standard normal vector into a displacement in parameter
-space; it is not a covariance matrix. See the `init` argument in
-[`adaptive_warmup_mcmc`](@ref) for the accepted forms and stationary-start
-controls.
+[`adaptive_warmup_mcmc`](@ref) tries four random Pathfinder starts per chain.
+Choosing the highest estimated evidence lower bound (ELBO) can avoid starting
+deep in a log-scale tail. Set `pathfinder_paths=1` for the previous random
+stream and lower initialization cost.
 
-A Pathfinder release keeps its whole L-BFGS trajectory, the Gaussian fitted at
-every iterate and their ELBO draws until it returns, about 34 words per
-coordinate and iterate, so the start's memory grows with `maxiters` in
-`pathfinder_kw`. WarmupHMC pins the fork `nsiccha/Pathfinder.jl` (branch
-`save-trace-false`, proposed upstream as mlcolab/Pathfinder.jl#437), with which
-Pathfinder keeps only the fit it selects: the start then holds memory
-proportional to the dimension, whatever `maxiters` is. Julia does not apply a
-dependency's `[sources]` to your environment, so the fork reaches it through the
-installation script or your own `[sources]` entry; with a Pathfinder release the
-start keeps the whole trajectory, as before.
+A vector `init` starts one optimization. A named tuple supplies the position
+and geometry directly. Its `scale` maps standard normal vectors to displacements.
+
+The released Pathfinder retains the trajectory, fits and draws (about 34 words
+per coordinate per iteration). The pinned `nsiccha/Pathfinder.jl` fork keeps
+only the selected fit, so memory stays linear in dimension regardless of
+`maxiters`. Use the installation script or pin the fork in your own `[sources]`.
 
 Request retained draws with `n_draws`. Warm-up may restart and discard an earlier
 sampling epoch; the returned positions belong to the retained epoch. Treat the

@@ -209,14 +209,29 @@ try
         end
     end
 
+    @testset "rescaled path scores are in the original coordinates" begin
+        result = quietly(() -> pathfinder(stiff, 1))
+        trajectory_path = path(stiff, result)
+        scale = WarmupHMC._trajectory_scale(trajectory_path.span)
+        scaled = WarmupHMC._DiagonallyScaled(stiff, scale)
+        refit = WarmupHMC.mypathfinder(scaled; rng=Xoshiro(2),
+            init=trajectory_path.start ./ scale, maxiters=100)
+        candidate = WarmupHMC._rescaled_pathfinder_start(stiff, result, trajectory_path;
+            rng=Xoshiro(2), progress=nothing, maxiters=100)
+        @test candidate.start.position == scale .* refit.draws[:, 1]
+        @test candidate.elbo ≈ refit.fit_elbo_estimate.value + sum(log, scale)
+    end
+
     @testset "when the rescaled run gives no fit, the trajectory's diagonal stands in" begin
         # The branch needs a rescaled run with no fit; a target stationary at the
         # start gives one (L-BFGS converges before its first step). The failed fit
         # is the stiff target's, so the diagonal is its trajectory's.
         result = quietly(() -> pathfinder(stiff, 1))
         stationary = DiagGaussian(copy(init), [1.0, 1.0])
-        start = @test_logs (:warn, r"gave no usable fit either") match_mode=:any WarmupHMC._rescaled_pathfinder_start(
+        candidate = @test_logs (:warn, r"gave no usable fit either") match_mode=:any WarmupHMC._rescaled_pathfinder_start(
             stationary, result, path(stiff, result); rng=Xoshiro(2), progress=nothing, maxiters=100)
+        @test isequal(candidate.elbo, result.fit_elbo_estimate.value)
+        start = candidate.start
         @test start.position == first(trajectory(stiff, result))[result.fit_iteration + 1]
         @test start.squared_scale isa Diagonal
         @test 1e-26 < start.squared_scale[1, 1] < 1e-22         # the trajectory measured x₁'s scale

@@ -24,16 +24,33 @@ end
 
 initialize_mcmc(lpdf, ::Missing; kwargs...) = initialize_mcmc(lpdf, 2.; kwargs...)
 initialize_mcmc(lpdf, init::Real; kwargs...) = initialize_mcmc(lpdf, Uniform(-init,+init); kwargs...)
-# A random draw is never a stationary point and has no basin worth keeping, so a
-# Pathfinder run that yields no fit from it is retried from a FRESH draw here,
-# never from a jitter of the failed one (`_pathfinder_from_start`, `recover=false`).
-initialize_mcmc(lpdf, init::Distribution; rng, ntries=10, kwargs...) = for i in 1:ntries
-    try
-        return _pathfinder_from_start(lpdf, rand(rng, init, LogDensityProblems.dimension(lpdf));
-            rng, recover=false, kwargs...)
-    catch
-        i == ntries && rethrow()
-        @warn "Initialization failed the $i-th time, trying again..."
+
+# A locally plausible fit can still be far down a log-scale tail. Compare the
+# same ELBO Pathfinder maximizes within each path, retaining only the best
+# checked start. Keep the first on ties, including an all-nonfinite batch.
+_pathfinder_rank(elbo) = isfinite(elbo) ? elbo : -Inf
+
+function initialize_mcmc(lpdf, init::Distribution; rng, ntries=10,
+        pathfinder_paths=_DEFAULT_PATHFINDER_PATHS, kwargs...)
+    paths = _check_pathfinder_paths(pathfinder_paths)
+    for attempt in 1:ntries
+        best = nothing
+        for i in 1:paths
+            candidate = try
+                q = rand(rng, init, LogDensityProblems.dimension(lpdf))
+                label = paths == 1 ? "Pathfinder" : "Pathfinder $i/$paths"
+                _pathfinder_from_start(lpdf, q; rng, recover=false, label, kwargs...)
+            catch err
+                err isa Union{InterruptException,OutOfMemoryError,StackOverflowError} && rethrow()
+                isnothing(best) && i == paths && attempt == ntries && rethrow()
+                @warn "Skipping failed Pathfinder path" attempt path=i exception=err
+                continue
+            end
+            if isnothing(best) || _pathfinder_rank(candidate.elbo) > _pathfinder_rank(best.elbo)
+                best = candidate
+            end
+        end
+        isnothing(best) || return best.start
     end
 end
 pathfinder_callback(progress) = (state, args...) -> (update_progress!(progress, state.iter); false)
@@ -89,8 +106,13 @@ _nonfinite_init_message(logdensity, gradient, init) = """
     a badly scaled parameterization; or an `init=` outside the model's support.
     """
 
-_has_pathfinder_fit(result) = hasproperty(result, :fit_elbo_estimate) ?
-    !isnothing(result.fit_elbo_estimate) : !isempty(result.elbo_estimates)
+# The bounded fork stores the selected estimate even without a trace.
+# Released Pathfinder keeps the estimates indexed by iteration.
+function _pathfinder_estimate(result)
+    hasproperty(result, :fit_elbo_estimate) && return result.fit_elbo_estimate
+    isempty(result.elbo_estimates) ? nothing : result.elbo_estimates[result.fit_iteration]
+end
+_has_pathfinder_fit(result) = !isnothing(_pathfinder_estimate(result))
 
 _empty_elbo_message(result) = """
     Initialization failed: Pathfinder produced no ELBO estimates, so there is no
@@ -118,7 +140,7 @@ _empty_elbo_message(result) = """
     jittered starts and then falls back to a unit diagonal metric at the start
     (`_pathfinder_from_start`). So this result came from a `PathfinderResult`
     passed as `init`, or from one of WarmupHMC's own random starts, which
-    `initialize_mcmc(lpdf, ::Distribution)` redraws up to `ntries` times.
+    `initialize_mcmc(lpdf, ::Distribution)` draws in up to `ntries` batches.
     """
 
 """
@@ -177,8 +199,8 @@ none.
 """
 _stationary_start(gradient) = maximum(abs, gradient) <= Pathfinder.Optim.Options().g_abstol
 
-initialize_mcmc(lpdf, init::AbstractVector; kwargs...) =
-    _pathfinder_from_start(lpdf, init; recover=true, kwargs...)
+initialize_mcmc(lpdf, init::AbstractVector; pathfinder_paths=_DEFAULT_PATHFINDER_PATHS, kwargs...) =
+    _pathfinder_from_start(lpdf, init; recover=true, kwargs...).start
 
 # A large immutable target would be copied inline into the progress closure,
 # both optimizer callbacks and the Pathfinder result's input. LLVM can spend
@@ -191,15 +213,16 @@ Base.parent(p::_PathfinderTarget) = p.posterior
 """
     _pathfinder_from_start(lpdf, init; rng, progress, maxiters=100, recover, kwargs...)
 
-Pathfinder from the vector `init`, i.e. `initialize_mcmc(lpdf, ::AbstractVector)`.
+Return the checked `start` and its fit's `elbo` from the optimizer start `init`.
 With `recover=true` a stationary start, or one Pathfinder returns no fit from, is
 retried from jittered starts and then falls back to a unit diagonal metric at
 `init` (the comment above); with `recover=false` such a start throws the
 `_empty_elbo_message` error.
 """
-function _pathfinder_from_start(problem, init; rng, progress, maxiters=100, recover, kwargs...)
+function _pathfinder_from_start(problem, init; rng, progress, maxiters=100, recover,
+        label="Pathfinder", kwargs...)
     lpdf = _PathfinderTarget(problem)
-    with_progress(progress, maxiters; description="Pathfinder", transient=true) do pprogress
+    with_progress(progress, maxiters; description=label, transient=true) do pprogress
         gradient = _check_finite_init(lpdf, init)
         callback = pathfinder_callback(pprogress)
         # Each run with the recorder of its trajectory (`_pathfinder_path`).
@@ -223,19 +246,24 @@ function _pathfinder_from_start(problem, init; rng, progress, maxiters=100, reco
                 @warn "Initialization: $why, and Pathfinder found no fit from the jittered starts " *
                     "either (per-coordinate sd $(join(_STATIONARY_START_JITTERS, ", "))). The " *
                     "chain starts exactly at the given position with a unit diagonal metric."
-                return initialize_mcmc(lpdf, (; position=collect(Float64, init),
+                start = initialize_mcmc(lpdf, (; position=collect(Float64, init),
                     squared_scale=ones(length(init))))
+                return (; start, elbo=-Inf)
             end
             @info "Initialization: $why; Pathfinder ran from the start plus a Gaussian jitter " *
                 "instead, and the chain starts from that run's draw with its metric." maxlog=1
         end
-        initialize_mcmc(lpdf, result; progress=pprogress, maxiters, recorder, kwargs...)
+        _pathfinder_candidate(lpdf, result; progress=pprogress, maxiters, recorder, kwargs...)
     end
 end
 
-initialize_mcmc(lpdf, init::PathfinderResult; rng=init.rng, progress=nothing, maxiters=100,
-        recorder=nothing, kwargs...) = begin
-    _has_pathfinder_fit(init) || error(_empty_elbo_message(init))
+initialize_mcmc(lpdf, init::PathfinderResult; pathfinder_paths=_DEFAULT_PATHFINDER_PATHS, kwargs...) =
+    _pathfinder_candidate(lpdf, init; kwargs...).start
+
+function _pathfinder_candidate(lpdf, init; rng=init.rng, progress=nothing, maxiters=100,
+        recorder=nothing, kwargs...)
+    estimate = _pathfinder_estimate(init)
+    isnothing(estimate) && error(_empty_elbo_message(init))
     # What the checks read of the L-BFGS trajectory, in memory independent of
     # its length: `recorder` rode along WarmupHMC's own run; a caller's result
     # without its trace is replayed (`_pathfinder_path`).
@@ -252,7 +280,8 @@ initialize_mcmc(lpdf, init::PathfinderResult; rng=init.rng, progress=nothing, ma
     dimension = length(position)
     squared_scale = init.fit_distribution.Σ
     scale = _initial_pathfinder_scale(squared_scale, dimension)
-    initialize_mcmc(lpdf, (;position, position_and_gradient, scale, squared_scale))
+    start = initialize_mcmc(lpdf, (;position, position_and_gradient, scale, squared_scale))
+    (; start, elbo=estimate.value)
 end
 initialize_mcmc(lpdf, init::NamedTuple; kwargs...) = begin
     haskey(init, :position) && (haskey(init, :squared_scale) || haskey(init, :scale)) || throw(ArgumentError(
@@ -1028,7 +1057,7 @@ function _finite_pathfinder_start(lpdf, result, path, rng)
         isnothing(pg) && continue
         @warn "Pathfinder's draw and $(_PATHFINDER_REDRAWS) further draws from its fit lie " *
             "where the log density is not finite (outside the target's support); the " *
-            "chain starts at L-BFGS iterate $i of $(path.n_iterates - 1) instead, " *
+            "candidate uses L-BFGS iterate $i of $(path.n_iterates - 1) instead, " *
             "with the fit's scale."
         return pg
     end
@@ -1149,19 +1178,24 @@ function _rescaled_pathfinder_start(lpdf, result, path; rng, progress, maxiters,
             position_and_gradient = _evaluate_if_finite(lpdf, position)
             if !isnothing(position_and_gradient)
                 @info "Initialization: $why; Pathfinder ran again on the target rescaled by a " *
-                    "diagonal estimated from its L-BFGS trajectory, and the chain starts from " *
+                    "diagonal estimated from its L-BFGS trajectory, and this candidate uses " *
                     "that run's draw with its metric." maxlog=1
                 squared_scale = _unscale_squared_scale(rescaled.fit_distribution.Σ, scale)
-                return initialize_mcmc(lpdf, (; position, position_and_gradient,
+                recovered = initialize_mcmc(lpdf, (; position, position_and_gradient,
                     scale=_initial_pathfinder_scale(squared_scale, length(scale)), squared_scale))
+                # _DiagonallyScaled omits the constant log-Jacobian. Restore
+                # it to compare this fit with paths in the original coordinates.
+                elbo = _pathfinder_estimate(rescaled).value + sum(log, scale)
+                return (; start=recovered, elbo)
             end
         end
     end
     iterate = copy(path.span.fit_point)
     @warn "Initialization: $why, and Pathfinder on the target rescaled by a diagonal " *
-        "estimated from its L-BFGS trajectory gave no usable fit either. The chain starts at " *
+        "estimated from its L-BFGS trajectory gave no usable fit either. This candidate uses " *
         "L-BFGS iterate $(result.fit_iteration) with that diagonal as its metric."
-    initialize_mcmc(lpdf, (; position=iterate, squared_scale=abs2.(scale)))
+    fallback = initialize_mcmc(lpdf, (; position=iterate, squared_scale=abs2.(scale)))
+    (; start=fallback, elbo=_pathfinder_estimate(result).value)
 end
 
 # ── Windowed adaptive warm-up: explicit state object + stage functions ──────
@@ -3235,9 +3269,18 @@ Requirements and limits:
   the initial active `:pathfinder` candidate wraps `L` with an identity
   diagonal correction; the other candidates start at identity.
 
-A start that runs Pathfinder is where its optimizer begins, not where the chain
-is kept: the chain starts from a draw of the best Gaussian fit along the L-BFGS
-path, which can lie in a different basin from the start. The first L-BFGS step
+For `missing`, a `Real` or a `Distribution`, `pathfinder_paths` (positive integer,
+default 4) sets how many fresh optimizer starts each chain tries in sequence.
+Warm-up uses the checked position and metric of the path with the highest
+finite evidence lower bound (ELBO). Ties favor the first path, as does a
+batch with no finite score. Failed paths are skipped. Only if every path
+fails does the chain try another batch, up to `ntries` batches (default 10).
+All paths consume the chain's random stream. Set `pathfinder_paths=1` to
+reproduce the previous single-path initialization. The count has no effect
+on supplied vectors, Pathfinder results or named tuples.
+
+Pathfinder normally draws from the best Gaussian fit along an L-BFGS path.
+That fit can lie in a different basin from the optimizer start. The first step
 has no curvature information yet, and its line search can carry a poor start
 tens of unconstrained units. To begin warm-up exactly at a position, pass the
 `NamedTuple` form, e.g. `(; position = q, squared_scale = ones(length(q)))`.
@@ -3249,8 +3292,7 @@ deviation 0.05 per coordinate, then 1.0 if that run yields no fit), and the chai
 starts from that run's draw with its metric, as from any other start. The same
 retry serves a finite start from which Pathfinder's first line search fails. If
 no jittered run yields a fit either, the chain starts exactly at the given
-position with a unit diagonal metric, with a warning. WarmupHMC's own random
-starts redraw on a failure instead.
+position with a unit diagonal metric, with a warning.
 
 The start is a point at which `lpdf` is finite. Pathfinder's fit is a Gaussian,
 so its draw can land outside a bounded support, or where the model answers

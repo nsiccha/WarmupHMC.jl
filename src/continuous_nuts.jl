@@ -79,13 +79,14 @@ end
 """
     ContinuousNUTSState(rng, lpdf; init=missing, target_acceptance_rate=0.8,
                         max_tree_depth=10, half_life=20, prior_weight=10,
-                        pathfinder_kw=(;), blas_threads=1)
+                        pathfinder_paths=4, pathfinder_kw=(;), blas_threads=1)
 
 In-memory state for [`continuous_nuts_step`](@ref): a NUTS chain whose
 diagonal metric and step size keep adapting on every transition, for a target
 that changes between transitions. Initialization is
 [`adaptive_warmup_mcmc`](@ref)'s: `init` takes every form documented there, so
-by default Pathfinder runs from a random start on `lpdf`, a vector `init` runs
+each chain tries `pathfinder_paths` random starts (default 4) and uses the
+highest finite ELBO. A vector `init` runs
 Pathfinder from it (from a jitter of it when it is a stationary point such as a
 mode; the `init` section of [`adaptive_warmup_mcmc`](@ref)), and
 `init = (; position, squared_scale)` starts exactly there with that diagonal
@@ -138,7 +139,8 @@ end
 
 function ContinuousNUTSState(rng, lpdf; init=missing, target_acceptance_rate::Real=0.8,
         max_tree_depth::Integer=10, half_life::Real=_DEFAULT_CONTINUOUS_HALF_LIFE,
-        prior_weight::Real=_DEFAULT_CONTINUOUS_PRIOR_WEIGHT, pathfinder_kw=(;),
+        prior_weight::Real=_DEFAULT_CONTINUOUS_PRIOR_WEIGHT,
+        pathfinder_paths=_DEFAULT_PATHFINDER_PATHS, pathfinder_kw=(;),
         blas_threads=_DEFAULT_BLAS_THREADS)
     0 < target_acceptance_rate < 1 || throw(ArgumentError(
         "`target_acceptance_rate` must lie strictly between 0 and 1; got $target_acceptance_rate."))
@@ -151,7 +153,8 @@ function ContinuousNUTSState(rng, lpdf; init=missing, target_acceptance_rate::Re
     _with_blas_threads(blas_threads) do
         rng = copy(rng)
         dimension = LogDensityProblems.dimension(lpdf)
-        (; position, squared_scale) = initialize_mcmc(lpdf, init; rng, progress=nothing, pathfinder_kw...)
+        (; position, squared_scale) = initialize_mcmc(lpdf, init; rng, progress=nothing,
+            pathfinder_paths=_check_pathfinder_paths(pathfinder_paths), pathfinder_kw...)
         scale = _initial_diagonal_scale(squared_scale)
         q = collect(Float64, position)
         kinetic_energy = _stream_kinetic_energy(scale)

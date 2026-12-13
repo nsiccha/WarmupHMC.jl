@@ -77,9 +77,12 @@ WarmupHMC.with_progress(f, ::CaptureStart, n; kwargs...) = f
     target = last(targets)
     cached = CachedTarget(target, ntuple(_ -> Float64[], 64))
     x = starts(target, 1)
-    start(p) = WarmupHMC.initialize_mcmc(p, x; rng=Xoshiro(1), progress=CaptureStart())
+    # Capture the closure before the vector initializer extracts the checked
+    # start from the scored result that the closure would normally return.
+    start_closure(p) = WarmupHMC._pathfinder_from_start(p, x;
+        rng=Xoshiro(1), progress=CaptureStart(), recover=true)
     @test sizeof(cached) > sizeof(target)
-    @test sizeof(start(cached)) == sizeof(start(target))
+    @test sizeof(start_closure(cached)) == sizeof(start_closure(target))
 
     ad = WarmupHMC.Pathfinder.SciMLBase.NoAD()
     objective(p) = WarmupHMC._pathfinder_objective(WarmupHMC._PathfinderTarget(p), ad)

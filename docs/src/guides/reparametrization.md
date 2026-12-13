@@ -260,8 +260,7 @@ one another. So multi-chain `adaptive_warmup_mcmc` and `resume_warmup_mcmc` with
 before any work, to run chains whose wrapper WarmupHMC differentiates with such
 an Enzyme. The repair is on the `dogfood` branch of
 [nsiccha/Enzyme.jl](https://github.com/nsiccha/Enzyme.jl/tree/dogfood) from
-`72d5d25`. On Julia before 1.12, a chain that follows its scale needs that branch
-from `5296a321`; the wrapper refuses it otherwise.
+`72d5d25`.
 
 The two-argument constructor evaluates a transformed log density but supplies
 no sampling gradient. An empty indexed map adapts no coordinates.

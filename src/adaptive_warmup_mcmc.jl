@@ -3514,7 +3514,8 @@ independent adaptation, or `fill(lpdf, n)` to deliberately share one object.
   larger than its best candidate's by more than this. The test reads no
   linear factor, so two square roots of the same metric decide alike on the
   same evidence. `Inf` switches it off and restores the
-  linear-only restart test. Pairs of an [`IndexedReparametrization`](@ref) or of
+  linear-only restart test; with `variance_cond_target=Inf` too, no window
+  restarts on either test. Pairs of an [`IndexedReparametrization`](@ref) or of
   the indexed stages of an [`OrderedReparametrization`](@ref) are tested;
   Markov chain states, custom `CandidateScoringPlan`s and `WindowSelectionPlan`s
   are not, and a pair whose current centering is not one of its scored

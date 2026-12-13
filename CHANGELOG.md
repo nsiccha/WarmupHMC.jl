@@ -18,7 +18,8 @@ refer to that version's tree.
   return a too-narrow marginal with divergences. Seeded runs on which the
   test fires change; runs on which it does not are unchanged. The window
   that reaches `n_draws` is not tested. `centering_restart_gap=Inf` restores
-  the previous behavior.
+  the previous behavior; a caller that set `variance_cond_target=Inf` to
+  hold every restart off now also passes `centering_restart_gap=Inf`.
 
 ## 0.3.42
 

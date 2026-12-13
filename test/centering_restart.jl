@@ -80,10 +80,12 @@ end
 @testitem "centering restart test: which rows and pairs it reads" setup=[CenteringRestartFixtures] begin
     using Test, WarmupHMC
     const W = WarmupHMC
+    # One accessor: the pairs must share a concrete element type.
+    log_scale(y) = y[1] / 2
     map = IndexedReparametrization([
-        2 => Reparametrization(PartiallyCentered(1.0), PartiallyCentered(1.0), 0.0, y -> y[1] / 2),
-        3 => Reparametrization(PartiallyCentered(1.0), PartiallyCentered(0.37), 0.0, y -> y[1] / 2),
-        4 => Reparametrization(PartiallyCentered(1.0), PartiallyCentered(0.5), 0.0, y -> y[1] / 2)])
+        2 => Reparametrization(PartiallyCentered(1.0), PartiallyCentered(1.0), 0.0, log_scale),
+        3 => Reparametrization(PartiallyCentered(1.0), PartiallyCentered(0.37), 0.0, log_scale),
+        4 => Reparametrization(PartiallyCentered(1.0), PartiallyCentered(0.5), 0.0, log_scale)])
     row(pair, c, loss) = (; pair_number=pair, index=pair + 1, candidate=c, loss, groups=10, effective_n=10.0)
     rows = [
         # Pair 1: current 1.0 scores -0.2, the best candidate -0.9.

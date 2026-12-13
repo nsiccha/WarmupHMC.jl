@@ -1253,6 +1253,7 @@ mutable struct AWMState{L,K,A,DA,P,R,RL,NR,SO,EO,VP,VG,TA,POS,PG,SS,MN}
     max_divergent_fraction::Float64
     divergence_tolerance::Float64
     max_log_density_rise::Float64
+    centering_restart_gap::Float64
     linear_restart_source::Symbol
     linear_trajectory_weighting::Symbol
     linear_metric_fallback::Bool
@@ -1818,6 +1819,82 @@ function _metric_change_condition_impl(scale_options, active, positions, gradien
     isfinite(condition) ? min(improvement, condition) : 1.0
 end
 
+# The centering's part of the restart test (snag window-centering-d8bb2388).
+# Windowed centering is refit only at a restarting window, and the linear tests
+# above read the linear frame alone. When that frame fits the window's marginal
+# scales and shape, nothing re-examined the centering: on Neal's funnel a chain
+# could keep its first centering for the whole run and return a too-narrow
+# marginal with divergences, depending only on which factor Pathfinder supplied
+# (decision 1312sap had documented that frame dependence). This test reads the
+# evidence the refit would read with the same per-pair scorer
+# (`candidate_scoring_losses`, the position-gradient correlation of each candidate
+# centering): the window's halo under the default `:linear_pool` evidence, the
+# recorder's pending curve under a streaming mode. It restarts when some pair's
+# current centering scores worse than its best candidate by more than
+# `centering_restart_gap`. It takes no linear factor, so two square roots of the
+# same metric decide alike on the same evidence. A pair whose current centering
+# is not among its scored candidates (an initial value off the grid, or a
+# `ScaleCentered` source the pool's midpoints do not reproduce) and a pair whose
+# current loss is not finite are not tested; Markov chain states and custom
+# scoring or selection plans keep the linear tests alone. The window that reaches
+# `n_draws` returns its draws whatever this test says, so it is not run there.
+const _DEFAULT_CENTERING_RESTART_GAP = 0.1
+
+_validate_centering_restart_gap(gap) = begin
+    gap isa Real && gap > 0 || throw(ArgumentError(
+        "centering_restart_gap must be a positive number, a difference of " *
+        "position-gradient correlations (Inf switches the centering restart test " *
+        "off); got $(repr(gap))",
+    ))
+    Float64(gap)
+end
+
+_centering_restart(state) = begin
+    isfinite(state.centering_restart_gap) || return false
+    (; recording_lpdf) = state
+    size(recording_lpdf.posterior_position, 2) < state.n_draws || return false
+    state.nonlinear_adapt && _window_centering(recording_lpdf.leaves) || return false
+    lpdf = parent(recording_lpdf)
+    candidate_scoring_plan(lpdf) isa DirectCandidateScoring || return false
+    ir = _indexed_map(reparametrizer(lpdf))
+    ir isa Union{IndexedReparametrization,OrderedReparametrization} || return false
+    _centering_loss_gap(ir, _centering_evidence_losses(state, lpdf)) > state.centering_restart_gap
+end
+
+# The loss rows the window's refit would select from (`find_reparametrization!`).
+_centering_evidence_losses(state, lpdf) = begin
+    (; recording_lpdf, nonlinear_recorder) = state
+    _effective_nonlinear_evidence(nonlinear_recorder, lpdf) === :linear_pool ||
+        return candidate_scoring_losses(nonlinear_recorder)
+    position, gradient = recording_lpdf.halo_position, recording_lpdf.halo_gradient
+    size(position, 2) > 2 ? candidate_scoring_losses(lpdf, position, gradient) : NamedTuple[]
+end
+
+# The largest amount by which a pair's current centering scores worse than its
+# best finite candidate, over the pairs of `rows` (`candidate_scoring_losses`).
+function _centering_loss_gap(ir, rows)
+    groups = Dict{Tuple{Int,Int},Vector{Any}}()
+    for row in rows
+        hasproperty(row, :pair_number) || continue
+        push!(get!(groups, (_row_stage(row), row.pair_number), Any[]), row)
+    end
+    gap = 0.0
+    for ((stage, pair), candidates) in groups
+        finite = filter(row -> !ismissing(row.loss) && isfinite(row.loss), candidates)
+        isempty(finite) && continue
+        current = _candidate_value(_current_centering(ir, stage, pair))
+        i = findfirst(row -> _same_candidate(row.candidate, current), finite)
+        isnothing(i) && continue
+        gap = max(gap, finite[i].loss - minimum(row -> row.loss, finite))
+    end
+    gap
+end
+_row_stage(row) = hasproperty(row, :stage_number) ? row.stage_number : 0
+_current_centering(ir::IndexedReparametrization, _, pair) = last(ir.pairs[pair]).source
+_current_centering(ir::OrderedReparametrization, stage, pair) = last(ir.stages[stage].pairs[pair]).source
+_same_candidate(candidate::Real, current::Real) = isapprox(candidate, current; atol=1e-12)
+_same_candidate(candidate, current) = isequal(candidate, current)
+
 function _apply_linear_metric_fallback!(scale_options, old_diagonal, correction;
                                         enabled, old_active, new_active,
                                         nonlinear_changed)
@@ -1840,12 +1917,14 @@ init_state(
     max_divergent_fraction=_DEFAULT_MAX_DIVERGENT_FRACTION,
     divergence_tolerance=_DEFAULT_DIVERGENCE_TOLERANCE,
     max_log_density_rise=_DEFAULT_MAX_LOG_DENSITY_RISE,
+    centering_restart_gap=_DEFAULT_CENTERING_RESTART_GAP,
     linear_restart_source=:halo, linear_trajectory_weighting=:unit,
     linear_metric_fallback=true, max_reflections=_DEFAULT_MAX_REFLECTIONS, adaptation=:all, kwargs...
 ) = begin
     max_divergent_fraction = _validate_max_divergent_fraction(max_divergent_fraction)
     divergence_tolerance = _validate_divergence_tolerance(divergence_tolerance)
     max_log_density_rise = _validate_max_log_density_rise(max_log_density_rise)
+    centering_restart_gap = _validate_centering_restart_gap(centering_restart_gap)
     _validate_linear_trajectory_weighting(linear_trajectory_weighting)
     _validate_linear_restart_source(linear_restart_source, linear_trajectory_weighting)
     start_time = time_ns()
@@ -1948,7 +2027,7 @@ init_state(
     state = AWMState(
         _callback_target(lpdf), n_draws, stepsize_adaptation_limit, variance_cond_target,
         max_divergent_fraction, divergence_tolerance, max_log_density_rise,
-        linear_restart_source, linear_trajectory_weighting,
+        centering_restart_gap, linear_restart_source, linear_trajectory_weighting,
         linear_metric_fallback, adaptation, nonlinear_adapt,
         # `max_reflections` reaches `update_loss!` through these, and never the
         # initializer: Pathfinder forwards unknown keywords into the optimizer.
@@ -2114,7 +2193,10 @@ run_outer_iteration!(state::AWMState, control=nothing) = begin
                     state.kwargs...,
                 ))
             end
-            state.restart = state.variance_cond >= state.variance_cond_target
+            # The linear frame fits: restart anyway when the window's evidence
+            # would move a centering by more than `centering_restart_gap`.
+            state.restart = state.variance_cond >= state.variance_cond_target ||
+                _centering_restart(state)
         end
         state.n_samples = size(recording_lpdf.posterior_position, 2)
         _transition_progress!(progress, state.current_transition_counter, state)
@@ -2266,7 +2348,7 @@ reparam_sources(lpdf) = reparam_controls(reparametrizer(lpdf))
 #     (which they alias), rebuilt on resume;
 #   * **CONFIG** — `n_draws`, `stepsize_adaptation_limit`, `variance_cond_target`,
 #     `max_divergent_fraction`, `divergence_tolerance`, `max_log_density_rise`,
-#     `linear_restart_source`, `linear_trajectory_weighting`,
+#     `centering_restart_gap`, `linear_restart_source`, `linear_trajectory_weighting`,
 #     `linear_metric_fallback`, `nonlinear_adapt`,
 #     `monitor_ess`, `recording_target`, `kwargs`, `algorithm` and
 #     `stepsize_adaptation` all used to live here. They are caller-owned
@@ -2918,6 +3000,7 @@ restore_state(p, lpdf, progress;
     max_divergent_fraction=_DEFAULT_MAX_DIVERGENT_FRACTION,
     divergence_tolerance=_DEFAULT_DIVERGENCE_TOLERANCE,
     max_log_density_rise=_DEFAULT_MAX_LOG_DENSITY_RISE,
+    centering_restart_gap=_DEFAULT_CENTERING_RESTART_GAP,
     linear_restart_source=nothing, linear_trajectory_weighting=nothing,
     linear_metric_fallback=true, adaptation=nothing,
     nonlinear_adapt=nothing, monitor_ess=!isnothing(progress),
@@ -2999,6 +3082,7 @@ restore_state(p, lpdf, progress;
         _validate_max_divergent_fraction(max_divergent_fraction),
         _validate_divergence_tolerance(divergence_tolerance),
         _validate_max_log_density_rise(max_log_density_rise),
+        _validate_centering_restart_gap(centering_restart_gap),
         restored_linear_source, restored_linear_weighting,
         linear_metric_fallback, adaptation, nonlinear_adapt,
         monitor_ess, p.recorder.target, (; kwargs...),
@@ -3102,6 +3186,15 @@ and [nutpie](https://github.com/pymc-devs/nutpie)'s warm-up procedures, but diff
   must still meet it. This prevents a distributed ridge's single bad coordinate
   from disappearing in the mean. A fixed linear metric cannot in general
   resolve state-dependent funnels or curved ridges.
+  With windowed centering, a window whose linear frame passes both tests still
+  restarts when the centering refit would move a pair: when, on the evidence
+  the refit reads, some pair's current centering scores worse than its best candidate by
+  more than `centering_restart_gap` (default `0.1`) in the per-pair selection
+  loss (the position-gradient correlation, see [`candidate_scoring_losses`](@ref)).
+  Without it, whether the centering was ever refit depended on the linear
+  frame alone: on Neal's funnel, a chain whose Pathfinder factor fit the
+  marginal scales kept its centered start for the whole run and returned a
+  too-narrow log-scale marginal with divergences.
   `linear_restart_source=:halo` preserves the existing thinned-halo criterion.
   Opt-in `:nuts_weighted` uses each trajectory's exact NUTS proposal
   distribution, while `:all_good_leaves` weights every eligible noninitial
@@ -3401,15 +3494,33 @@ independent adaptation, or `fill(lpdf, n)` to deliberately share one object.
   adaptation ends.
   On the window schedule these settings change the evidence used at a restart.
 * `variance_cond_target=2.0` — restart threshold on the marginal-scale
-  condition number. With windowed centering and `nonlinear_adapt=true` it
-  also decides whether the centering is refit. The scales
-  are computed per coordinate in the active linear transformation's frame, so
-  two square roots of the same metric can restart differently. The same factor
+  condition number. The scales are computed per coordinate in the active
+  linear transformation's frame, so two square roots of the same metric can
+  restart differently. With windowed centering and `nonlinear_adapt=true` a
+  restart also refits the centering, and `centering_restart_gap` restarts a
+  window whose centering would move even when the linear frame fits. The same factor
   bounds the shape test: a window also restarts when the metric its halo would
   select is of another shape, fits the halo this many times better, and differs
   from the active metric by this relative condition number. After a mean-score
   improvement factor above 1.1 by an adaptive candidate, the worst-coordinate score
   improvement can also meet the shape test's threshold.
+* `centering_restart_gap=0.1` — the centering restart test at an ordinary window
+  boundary (one that has not reached `n_draws`), with windowed centering,
+  `nonlinear_adapt=true` and the default candidate scorer: the window restarts,
+  and so refits the centering, when on the evidence that refit would select
+  from (the window's halo for `:linear_pool`, the pending candidate curve for
+  `:all_good_leaves` and `:nuts_weighted`) some pair's current centering has a
+  per-pair selection loss (a position-gradient correlation, from -1 to 1)
+  larger than its best candidate's by more than this. The test reads no
+  linear factor, so two square roots of the same metric decide alike on the
+  same evidence. `Inf` switches it off and restores the
+  linear-only restart test. Pairs of an [`IndexedReparametrization`](@ref) or of
+  the indexed stages of an [`OrderedReparametrization`](@ref) are tested;
+  Markov chain states, custom `CandidateScoringPlan`s and `WindowSelectionPlan`s
+  are not, and a pair whose current centering is not one of its scored
+  candidates (an initial value off the `0:0.1:1` grid, a `ScaleCentered`
+  source) is skipped until a refit places it on one. A refit's block
+  arbitration can still keep the old centering. Config, not checkpoint state.
 * `max_divergent_fraction=0.5` — the divergence gate on the window that reaches
   `n_draws`: when more than this fraction of the retained draws diverged, warm-up
   restarts instead of returning them (at most twice per run, see above). `1.0`
@@ -3585,6 +3696,9 @@ _adaptive_warmup_mcmc(
     # Rising-log-density gate on that window; see `_rising_gate!`. `Inf` is off.
     # Config, not state: a resume takes it from the call.
     max_log_density_rise=_DEFAULT_MAX_LOG_DENSITY_RISE,
+    # Centering restart test at an ordinary window boundary; see
+    # `_centering_restart`. `Inf` is off. Config, not state.
+    centering_restart_gap=_DEFAULT_CENTERING_RESTART_GAP,
     linear_restart_source=nothing,
     linear_trajectory_weighting=nothing,
     linear_metric_fallback=true,
@@ -3636,7 +3750,7 @@ _adaptive_warmup_mcmc(
                 resumed, lpdf, progress;
                 n_draws, stepsize_adaptation_limit, variance_cond_target,
                 max_divergent_fraction, divergence_tolerance, max_log_density_rise,
-                linear_restart_source, linear_trajectory_weighting,
+                centering_restart_gap, linear_restart_source, linear_trajectory_weighting,
                 linear_metric_fallback, adaptation,
                 centering_schedule, centering_persistence, centering_max_updates, centering_terminal_buffer,
                 nonlinear_adapt, monitor_ess, target_acceptance_rate,
@@ -3660,7 +3774,7 @@ _adaptive_warmup_mcmc(
                     nonlinear_good_leaf_threshold, log(1e-2),
                 ),
                 variance_cond_target, max_divergent_fraction, divergence_tolerance,
-                max_log_density_rise,
+                max_log_density_rise, centering_restart_gap,
                 linear_restart_source=something(linear_restart_source, :halo),
                 linear_trajectory_weighting=something(linear_trajectory_weighting, :unit),
                 linear_metric_fallback, max_reflections,

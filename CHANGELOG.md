@@ -5,6 +5,14 @@ Notable changes to WarmupHMC.jl. The public compatibility boundary is in
 Released entries describe the version that shipped; historical paths below
 refer to that version's tree.
 
+## 0.3.42
+
+- Random initialization now runs four Pathfinder paths per chain and uses
+  the start with the highest finite evidence lower bound (ELBO). This reduces
+  the risk of starting deep in a log-scale tail. It costs extra evaluations
+  and changes seeded runs. Set `pathfinder_paths=1` for the previous behavior.
+  Supplied vectors, Pathfinder results and named tuples keep their behavior.
+
 ## 0.3.41
 
 - Checkpoint readers reject incompatible coordinate layouts before installing

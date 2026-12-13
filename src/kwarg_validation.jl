@@ -41,11 +41,18 @@
 
 """
 Initializer keywords this package names in its own source, and therefore
-forwards on purpose: `initialize_mcmc` (`ntries`, `maxiters`) and `mypathfinder`
+forwards on purpose: `initialize_mcmc` (`pathfinder_paths`, `ntries`, `maxiters`) and `mypathfinder`
 (`ndraws`, `ndraws_elbo`, `history_length`, `optimizer`). Anything else destined
 for Pathfinder goes through `pathfinder_kw`.
 """
-const _INITIALIZER_KWARGS = (:ntries, :maxiters, :ndraws, :ndraws_elbo, :history_length, :optimizer)
+const _INITIALIZER_KWARGS = (:pathfinder_paths, :ntries, :maxiters, :ndraws, :ndraws_elbo, :history_length, :optimizer)
+const _DEFAULT_PATHFINDER_PATHS = 4
+
+function _check_pathfinder_paths(n)
+    n isa Integer && !(n isa Bool) && 0 < n <= typemax(Int) ||
+        throw(ArgumentError("`pathfinder_paths` must be a positive integer that fits in Int, got $(repr(n))"))
+    Int(n)
+end
 
 """
 Per-entry-point accepted keyword sets. Keys are the entry point's name as the
@@ -221,6 +228,8 @@ Throw an `ArgumentError` naming the offender if `kwargs` carries a keyword
 """
 _check_kwargs(fname::Symbol, kwargs) = begin
     isempty(kwargs) && return nothing
+    # Fail before a multi-chain sampler starts workers or writes checkpoints.
+    haskey(kwargs, :pathfinder_paths) && _check_pathfinder_paths(kwargs[:pathfinder_paths])
     accepted = _SAMPLER_KWARGS[fname]
     for k in keys(kwargs)
         (k in accepted || k in _INITIALIZER_KWARGS) && continue

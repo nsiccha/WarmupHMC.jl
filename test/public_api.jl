@@ -198,7 +198,7 @@ const PUBLIC_ADAPTIVE_KWARGS = [
 # entry point accepts them on top of its own set. Part of the promise too — a
 # caller passing `ntries` is passing a documented keyword, not getting lucky.
 const PUBLIC_INITIALIZER_KWARGS = [
-    :ntries, :maxiters, :ndraws, :ndraws_elbo, :history_length, :optimizer,
+    :pathfinder_paths, :ntries, :maxiters, :ndraws, :ndraws_elbo, :history_length, :optimizer,
 ]
 
 @testset "adaptive_warmup_mcmc accepted keywords are exactly the committed ones" begin

@@ -55,8 +55,13 @@ loss a diagonal metric fits on the retained states moved into each trial
 frame, against the two exact endpoints, the innovation `(1, 0)` and the state
 as written `(0, 1)` (with a reference also the state relative to it,
 `(phi, psi, c) = (0, 1, 1)`), and against the shares refitted to minimize the
-variance of each state's chosen coordinate. An alternative replaces the choice
-only when it lowers that loss by 10%. A [`CandidateScoringPlan`](@ref) or
+variance of each state's chosen coordinate. The loss is taken over the
+coordinates the trials change: the states and the coordinates the chain's
+scale, location and reference read. Every other coordinate adds the same term,
+at least 1, to every trial, and over the whole frame those terms hid the
+misfit (in the snag's 194 coordinates, a 7% lower loss for a frame that
+sampled 2–3 times as efficiently). An alternative replaces the choice only when
+it lowers that loss by 10%. A [`CandidateScoringPlan`](@ref) or
 [`WindowSelectionPlan`](@ref) keeps its own choice.
 
 # Absolute readings with an offset

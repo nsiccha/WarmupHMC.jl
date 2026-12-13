@@ -3324,8 +3324,8 @@ moved into the trial frame. A block-wide candidate replaces the per-pair choice
 only when it lowers that loss by 10%. Blocks are decided in the order of their
 first pair. Every [`MarkovChain`](@ref) is checked the same way before them, as
 a whole, against its exact endpoints and its shares refitted in its chosen
-frame's units (at most 32 groups of consecutive chains per stage; see
-`MarkovChain`). At most 32 blocks (the largest) and 500 retained states take part,
+frame's units, with the loss taken over the coordinates its trials change (at
+most 32 groups of consecutive chains per stage; see `MarkovChain`). At most 32 blocks (the largest) and 500 retained states take part,
 one transport of the states per candidate and block, so the cost is linear in
 the dimension. A [`CandidateScoringPlan`](@ref) or a
 [`WindowSelectionPlan`](@ref) keeps its own choice. On a joint model whose

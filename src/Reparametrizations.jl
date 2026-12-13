@@ -2112,16 +2112,13 @@ end
 _block_candidates(grid) = isempty(grid) ? PartiallyCentered.(range(0, 1, 11)) : ScaleCentered.(grid)
 
 # The whole-frame metric-fit loss of transported pool states: the mean over
-# coordinates of std(position) * std(gradient). A coordinate the pool cannot
-# measure (a zero or nonfinite spread) makes it `Inf`, so such a trial never wins.
-function _frame_fit_loss(position, gradient)
-    total = 0.0
-    for i in axes(position, 1)
-        s1, s2 = std(view(position, i, :)), std(view(gradient, i, :))
-        isfinite(s1) && isfinite(s2) && s1 > 0 && s2 > 0 || return Inf
-        total += s1 * s2
-    end
-    total / size(position, 1)
+# coordinates of std(position) * std(gradient), each coordinate's term from
+# `_frame_fit_terms`. A coordinate the pool cannot measure (a zero or nonfinite
+# spread) has the term `Inf`, so such a trial never wins.
+_frame_fit_loss(position, gradient) = mean(_frame_fit_terms(position, gradient))
+_frame_fit_terms(position, gradient) = map(axes(position, 1)) do i
+    s1, s2 = std(view(position, i, :)), std(view(gradient, i, :))
+    isfinite(s1) && isfinite(s2) && s1 > 0 && s2 > 0 ? s1 * s2 : Inf
 end
 
 # Re-decide the chains and blocks of `reparametrizer(lpdf)`, whose per-state and
@@ -2158,7 +2155,7 @@ function _arbitrate_blocks!(lpdf, old_ir, old_position, old_gradient)
     _transport_position!(x, model_position, trial, old_ir, view(P, :, 1))
     copyto!(g_old, view(G, :, 1))
     transport_gradient! = _transport_gradient_method(backend, trial, old_ir, x, g_old)
-    trial_loss() = begin
+    trial_terms() = begin
         for j in axes(P, 2)
             _transport_position!(view(X, :, j), model_position, trial, old_ir, view(P, :, j))
             copyto!(x, view(X, :, j))
@@ -2166,9 +2163,10 @@ function _arbitrate_blocks!(lpdf, old_ir, old_position, old_gradient)
             transport_gradient!(g_new, x, g_old)
             Gx[:, j] .= g_new
         end
-        all(isfinite, X) && all(isfinite, Gx) || return Inf
-        _frame_fit_loss(X, Gx)
+        all(isfinite, X) && all(isfinite, Gx) || return fill(Inf, size(X, 1))
+        _frame_fit_terms(X, Gx)
     end
+    trial_loss() = mean(trial_terms())
     set_block!(pairs, block, sources) = for (k, source) in zip(block, sources)
         idx, value = pairs[k]
         pairs[k] = idx => Reparametrization(value.target, source, value.args...)
@@ -2183,17 +2181,16 @@ function _arbitrate_blocks!(lpdf, old_ir, old_position, old_gradient)
             chosen = [_copied_controls(chains[k]) for k in group]
             alternatives = [_chain_alternatives(old_component.chains[k], chains[k], F, G)
                             for k in group]
-            chosen_loss = trial_loss()
-            best, best_loss = chosen, chosen_loss
+            chosen_terms = trial_terms()
+            proposals, terms = [chosen], [chosen_terms]
             for i in eachindex(first(alternatives))
                 proposal = [something(alternatives[n][i], chosen[n]) for n in eachindex(group)]
                 all(n -> _same_controls(proposal[n], chosen[n]), eachindex(group)) && continue
                 foreach(_set_chain_controls!, chains[group], proposal)
-                loss = trial_loss()
-                loss < best_loss && ((best, best_loss) = (proposal, loss))
+                push!(proposals, proposal)
+                push!(terms, trial_terms())
             end
-            best_loss * _BLOCK_ARBITRATION_MARGIN < chosen_loss || (best = chosen)
-            foreach(_set_chain_controls!, chains[group], best)
+            foreach(_set_chain_controls!, chains[group], proposals[_chain_choice(terms)])
         end
         pairs = component.pairs
         for block in blocks
@@ -2243,11 +2240,34 @@ end
 # - for a chain that can take scale-dependent controls, the constant per-state
 #   choice it would make without them.
 #
-# An alternative replaces the learned controls only when it lowers the loss by
+# The loss is taken over the coordinates the trials change (`_chain_choice`), and
+# an alternative replaces the learned controls only when it lowers that loss by
 # `_BLOCK_ARBITRATION_MARGIN`. Each trial is one transport of at most
 # `_ARBITRATION_COLUMNS` pool states, at most five per group, so the cost stays
 # linear in the dimension.
 const _MAX_ARBITRATED_CHAIN_GROUPS = 32
+
+# The index of the chosen trial among a chain group's trials, given each one's
+# per-coordinate terms; the first trial is the learned controls.
+#
+# A coordinate no trial changes adds the same term to each, at least 1 (every
+# coordinate's std(position) * std(gradient) is: the gradient `g` of the log
+# density has `Cov(x_i, g_i) = -1` by integration by parts, and Cauchy-Schwarz
+# bounds that by the product of the standard deviations). Averaged over the whole
+# frame, such coordinates dilute the chain's misfit below the margin: on the weak
+# factor (75 states of 194 coordinates, a representative pool) the innovation's
+# whole-frame loss was 7% below the learned controls' and did not replace them,
+# while the sampling it gave was 2-3 times as efficient. So the trials are
+# compared over the coordinates where some trial's term differs from the learned
+# controls' (beyond rounding): the chain's states, and the coordinates its scale,
+# location and reference read. The margin keeps its meaning for a chain alone.
+function _chain_choice(terms)
+    changed = findall(i -> any(t -> !(t[i] ≈ first(terms)[i]), terms), eachindex(first(terms)))
+    isempty(changed) && return 1
+    losses = [mean(view(t, changed)) for t in terms]
+    best = argmin(losses)
+    losses[best] * _BLOCK_ARBITRATION_MARGIN < first(losses) ? best : 1
+end
 
 # The chains of one stage in at most `_MAX_ARBITRATED_CHAIN_GROUPS` groups of
 # consecutive chains.

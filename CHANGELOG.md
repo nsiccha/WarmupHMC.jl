@@ -11,7 +11,8 @@ refer to that version's tree.
   restarting windows, as blocks of pairs are: against the innovation
   `(1, 0)`, the state as written `(0, 1)` (and, with a reference, the state
   relative to it), and the shares refitted in the chosen frame's units, by the
-  whole-frame metric-fit loss on the retained states, with the 10% margin.
+  metric-fit loss on the retained states over the coordinates the trials
+  change, with the 10% margin.
   This replaces per-state shares near one that left
   `(1 - phi) m / q^(1 - c)` in every coordinate of a chain located far from
   zero with a sampled scale (snag `markovchain-leve-166430a8`). Seeded runs

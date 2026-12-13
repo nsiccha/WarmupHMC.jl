@@ -15,7 +15,8 @@ export LevelWalk, level_chain, prior_draws, conditional_draws, frame_pool, coupl
 # with persistence `rho` and innovation scale q:
 #     L_1 ~ N(mu, q / sqrt(1 - rho^2)),  L_t ~ N(rho L_{t-1} + (1 - rho) mu, q),
 # observed as y_t ~ N(L_t, sigma) where `observed[t]`. Coordinates: the levels
-# (1:T), log q (T + 1, prior N(log_q0, s_q)) and mu (T + 2, prior N(mu0, s_mu)).
+# (1:T), log q (T + 1, prior N(log_q0, s_q)), mu (T + 2, prior N(mu0, s_mu)) and
+# `extra` independent standard normal coordinates no map touches.
 struct LevelWalk
     y::Vector{Float64}
     observed::BitVector
@@ -25,8 +26,11 @@ struct LevelWalk
     s_q::Float64
     mu0::Float64
     s_mu::Float64
+    extra::Int
 end
-LogDensityProblems.dimension(m::LevelWalk) = length(m.y) + 2
+LevelWalk(y, observed, sigma, rho, log_q0, s_q, mu0, s_mu) =
+    LevelWalk(y, observed, sigma, rho, log_q0, s_q, mu0, s_mu, 0)
+LogDensityProblems.dimension(m::LevelWalk) = length(m.y) + 2 + m.extra
 LogDensityProblems.capabilities(::Type{LevelWalk}) = LogDensityProblems.LogDensityOrder{1}()
 LogDensityProblems.logdensity(m::LevelWalk, x) = first(LogDensityProblems.logdensity_and_gradient(m, x))
 function LogDensityProblems.logdensity_and_gradient(m::LevelWalk, x)
@@ -41,9 +45,11 @@ function LogDensityProblems.logdensity_and_gradient(m::LevelWalk, x)
         e[t] = (L[t] - m.rho * L[t-1] - (1 - m.rho) * mu) / q
     end
     r = m.observed .* (m.y .- L) ./ m.sigma
+    z = view(x, T+3:T+2+m.extra)
     lp = -sum(abs2, e) / 2 - T * lq - sum(abs2, r) / 2 -
-         (lq - m.log_q0)^2 / (2 * m.s_q^2) - (mu - m.mu0)^2 / (2 * m.s_mu^2)
-    g = zeros(T + 2)
+         (lq - m.log_q0)^2 / (2 * m.s_q^2) - (mu - m.mu0)^2 / (2 * m.s_mu^2) - sum(abs2, z) / 2
+    g = zeros(T + 2 + m.extra)
+    g[T+3:end] .= .-z
     g[1] -= e[1] / s1
     g[T+2] += e[1] / s1
     for t in 2:T
@@ -67,17 +73,18 @@ end
 # Exact prior draws (model frame), the posterior when nothing is observed.
 function prior_draws(m::LevelWalk, n; rng=Xoshiro(1))
     T = length(m.y)
-    X = zeros(T + 2, n)
+    X = zeros(T + 2 + m.extra, n)
     for k in 1:n
         lq = m.log_q0 + m.s_q * randn(rng)
         mu = m.mu0 + m.s_mu * randn(rng)
         q = exp(lq)
+        X[T+3:end, k] .= randn(rng, m.extra)
         L = zeros(T)
         L[1] = mu + q / sqrt(1 - m.rho^2) * randn(rng)
         for t in 2:T
             L[t] = m.rho * L[t-1] + (1 - m.rho) * mu + q * randn(rng)
         end
-        X[:, k] = [L; lq; mu]
+        X[1:T+2, k] = [L; lq; mu]
     end
     X
 end
@@ -86,7 +93,7 @@ end
 # conditional, and so every state's gradient, is the posterior's.
 function conditional_draws(m::LevelWalk, n; rng=Xoshiro(1))
     T = length(m.y)
-    X = zeros(T + 2, n)
+    X = zeros(T + 2 + m.extra, n)
     D = Matrix(Bidiagonal(ones(T), fill(-m.rho, T - 1), :L))
     for k in 1:n
         lq = m.log_q0 + m.s_q * randn(rng)
@@ -97,7 +104,7 @@ function conditional_draws(m::LevelWalk, n; rng=Xoshiro(1))
         Q = D' * Diagonal(prec) * D + Diagonal(m.observed ./ m.sigma^2)
         F = cholesky(Symmetric(Q))
         b = D' * (prec .* [mu; fill((1 - m.rho) * mu, T - 1)]) .+ m.observed .* m.y ./ m.sigma^2
-        X[:, k] = [F \ b .+ (F.U \ randn(rng, T)); lq; mu]
+        X[:, k] = [F \ b .+ (F.U \ randn(rng, T)); lq; mu; randn(rng, m.extra)]
     end
     X
 end
@@ -281,6 +288,28 @@ end
                                     m, AutoEnzyme(); scoring_plan=plan)
     W._arbitrate_blocks!(planned, old, P, G)
     @test W.reparametrizer(planned).chains[1].phi == fill(0.9, T)
+    # The same chain among 1500 coordinates it does not touch: each adds a term of
+    # at least 1 to every trial, and over the whole frame they dilute the chain's
+    # misfit below the margin. The trials are compared over the coordinates they
+    # change.
+    wide = LevelWalk(zeros(T), falses(T), 1.0, 0.7, -4.0, 1.0, 0.75, 0.02, 1500)
+    Xw = prior_draws(wide, 1000; rng=Xoshiro(7))
+    among = IndexedReparametrization([]; chains=[level_chain(wide; phi=0.9, c=0.5)])
+    Pw, Gw = frame_pool(among, wide, Xw)
+    lw = ReparametrizedProblem(among, wide, AutoEnzyme())
+    learned = W._frame_fit_loss(Pw, Gw)
+    moved = IndexedReparametrization([]; chains=[level_chain(wide; phi=1.0, c=0.0)])
+    best = W._frame_fit_loss(frame_pool(moved, wide, Xw)...)
+    @test best * W._BLOCK_ARBITRATION_MARGIN > learned
+    W._arbitrate_blocks!(lw, W.snapshot_reparametrization(among), Pw, Gw)
+    @test W.reparametrizer(lw).chains[1].phi == ones(T) && W.reparametrizer(lw).chains[1].c == zeros(T)
+    # The comparison set: a coordinate no trial changes, measurable or not, is left
+    # out; the margin applies to the rest.
+    @test W._chain_choice([[1.5, 2.0], [1.2, 2.0]]) == 2
+    @test W._chain_choice([[1.5, Inf], [1.2, Inf]]) == 2
+    @test W._chain_choice([[1.25, 2.0], [1.2, 2.0]]) == 1
+    @test W._chain_choice([[Inf, 2.0], [1.2, 2.0], [1.1, Inf]]) == 2
+    @test W._chain_choice([[1.5, 2.0]]) == 1
 end
 
 @testitem "MarkovChain arbitration: an observed level walk keeps its state frame" setup=[ChainArbitrationFixtures] begin

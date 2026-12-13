@@ -53,6 +53,31 @@ source is restored. Those are the points at which `ir` may have changed
 underneath a plan holding derived state. The default `identity` is correct for
 a stateless plan.
 
+# Scale-dependent candidates
+
+With `scale_centering = true` ([`adaptive_warmup_mcmc`](@ref),
+[`completion_warmup_mcmc`](@ref)), the call samples a copy of the problem that
+shares this plan. In that copy, every pair whose log-scale is read from a
+callable can take a [`ScaleCentered`](@ref) source. A plan then receives:
+
+* `ScaleCentered` candidates in `score`. The first window scores the eleven
+  constants. At each restarting window, WarmupHMC places eleven midpoints for
+  the next window on the log-scales of the pool it retained, and the pair
+  scores those midpoints. A pair whose log-scale did not vary over that pool
+  scores the constants again. When pass 1 reaches `n_draws`, WarmupHMC selects
+  once more on the evidence of the last window, as a restarting window would,
+  and that frame is the one pass 2 keeps.
+* `ScaleCentered` values of `reparametrization.source` in `score`, and in the
+  pairs `synchronize!` sees. `synchronize!` runs on the copy when it is built
+  and after each winner commit. When the call ends, it runs once more on the
+  caller's problem, whose pairs the call did not change.
+
+[`centering_at`](@ref)`(c, ℓ)` evaluates a candidate or a source at the
+observation's log-scale `ℓ`, with the same formula the map uses. Returning
+`nothing` for a `ScaleCentered` candidate hands it to WarmupHMC's own score, as
+for any other candidate. A pair built with a `ScaleCentered` source gets
+midpoints at restarting windows in the same way, without `scale_centering`.
+
 # Evidence source
 
 A custom plan interprets `nonlinear_evidence=:linear_pool` as online
@@ -454,6 +479,14 @@ of the eleven constant centerings; the midpoints at either end are a constant
 `c ≈ 0` or `c ≈ 1` over the pool. Otherwise a `ScaleCentered` source is kept
 and a constant one scores the constants. With `nonlinear_adapt = false` a
 `ScaleCentered` source is a fixed centering like any other.
+
+Some evidence is scored as it streams in: that of a
+[`CandidateScoringPlan`](@ref) and of `nonlinear_evidence = :all_good_leaves`
+or `:nuts_weighted`. Its candidates must exist before the window's first draw.
+So a window scores the midpoints placed on the pool that the previous
+restarting window retained. The first window, which has no such pool, scores
+what the source scores without midpoints. [`centering_at`](@ref) gives the
+constant centering a candidate applies at a given log-scale.
 """
 struct ScaleCentered{T<:Real}
     midpoint::T
@@ -464,22 +497,40 @@ _adaptable_centering(c::PartiallyCentered{<:Real}) = PartiallyCentered(float(c.c
 _adaptable_centering(c::ScaleCentered) = ScaleCentered(float(c.midpoint))
 _centering_control(c::PartiallyCentered) = c.c
 _centering_control(c::ScaleCentered) = c.midpoint
-# The centering a pair's map applies where its log-scale is `log_scale`.
-_centering_at(c::PartiallyCentered, log_scale) = c
-_centering_at(c::ScaleCentered, log_scale) =
+
+"""
+    centering_at(centering, log_scale)
+
+The constant [`PartiallyCentered`](@ref) that `centering` applies where its
+pair's log-scale is `log_scale`. A `PartiallyCentered` is returned unchanged.
+For [`ScaleCentered`](@ref)`(midpoint)` the result is
+
+    PartiallyCentered(1 / (1 + exp(-2 (log_scale - midpoint))))
+
+which is the `c(ℓ)` of `ScaleCentered`'s docstring. This is the formula the map
+itself applies.
+
+A [`CandidateScoringPlan`](@ref) can receive `ScaleCentered` candidates and
+sources under `scale_centering = true` (see [`adaptive_warmup_mcmc`](@ref)). It
+scores them by evaluating `centering_at(candidate, ℓ).c` at the log-scale `ℓ`
+of each observation, instead of writing the logistic out again. The function
+is generic in the type of `log_scale`, so it can be evaluated under AD.
+"""
+centering_at(c::PartiallyCentered, log_scale) = c
+centering_at(c::ScaleCentered, log_scale) =
     PartiallyCentered(logistic(2 * (log_scale - c.midpoint)))
 # The scalar map of ReparametrizableDistributions at the centerings in effect
 # there. It treats the location and log-scale as fixed, as for constant
 # centerings: dependence on other coordinates, here also through `c(ℓ)`, is the
 # AD pass's, never this formula's.
 reparam(target::ScaleCentered, source::_AnyCentering, x::Real, loc::Real, log_scale::Real) =
-    reparam(_centering_at(target, log_scale), _centering_at(source, log_scale), x, loc, log_scale)
+    reparam(centering_at(target, log_scale), centering_at(source, log_scale), x, loc, log_scale)
 reparam(target::PartiallyCentered, source::ScaleCentered, x::Real, loc::Real, log_scale::Real) =
-    reparam(target, _centering_at(source, log_scale), x, loc, log_scale)
+    reparam(target, centering_at(source, log_scale), x, loc, log_scale)
 reparam(target::ScaleCentered, source::_AnyCentering, x::Real, g::Real, loc::Real, log_scale::Real) =
-    reparam(_centering_at(target, log_scale), _centering_at(source, log_scale), x, g, loc, log_scale)
+    reparam(centering_at(target, log_scale), centering_at(source, log_scale), x, g, loc, log_scale)
 reparam(target::PartiallyCentered, source::ScaleCentered, x::Real, g::Real, loc::Real, log_scale::Real) =
-    reparam(target, _centering_at(source, log_scale), x, g, loc, log_scale)
+    reparam(target, centering_at(source, log_scale), x, g, loc, log_scale)
 
 """
     SharedAccessor(f, index, stage = 1)
@@ -1126,7 +1177,16 @@ function reparametrization_candidates(source::_AnyCentering; n=11, scale_grid=()
     source isa ScaleCentered && return [source]
     PartiallyCentered.(range(zero(F), one(F), n))
 end
-OnlineReparametrizer((;source)::Reparametrization, xg...; kwargs...) = OnlineReparametrizer(source, xg...; kwargs...)
+# A pair's candidates have the type its source field has. So a pair that can take
+# a `ScaleCentered` source holds constants or midpoints in one accumulator type,
+# and online evidence can swap the one for the other between windows
+# (`_place_scale_candidates!`). Every other pair's type is its candidates' own.
+function OnlineReparametrizer(value::Reparametrization, xg...; kwargs...)
+    candidates = OnlineReparametrizer(value.source, xg...; kwargs...).pairs
+    OnlineReparametrizer(_candidate_vector(fieldtype(typeof(value), :source), candidates))
+end
+_candidate_vector(::Type{S}, candidates::Vector{Pair{C,A}}) where {S,C<:S,A} =
+    convert(Vector{Pair{S,A}}, candidates)
 OnlineReparametrizer(source::_AnyCentering, xg...;
                      accumulator=WeightedReparametrizationLoss, kwargs...) = OnlineReparametrizer([
     target => accumulator(xg...)
@@ -1279,6 +1339,29 @@ function _scale_grids_on(pairs, positions)
         end
     end
     [eligible[k] ? _scale_grid(moments[k]) : Float64[] for k in eachindex(pairs)]
+end
+# Online evidence (a `CandidateScoringPlan`, or `:all_good_leaves` and
+# `:nuts_weighted`) is scored as it streams in, so a window's candidates must
+# exist before its first draw. At a restarting window, each pair that can take
+# a `ScaleCentered` source gets the next window's candidates. They are its
+# midpoints, placed on the retained pool `positions` (current source frame) the
+# way the pool search places them. Where the pool places none, the pair gets
+# what its source scores without a grid. The first window has no pool yet, so it
+# scores the candidates the recorder was built with. Every other pair keeps its
+# accumulator. Call this on a reset recorder only.
+# (`ChainEvidence` forwards to its pairs; MarkovChains.jl.)
+_place_scale_candidates!(online, ir, positions) = online
+function _place_scale_candidates!(online::OnlineReparametrizer, ir::IndexedReparametrization, positions)
+    any(pair -> _admits_scale(last(pair)), ir.pairs) || return online
+    grids = _scale_grids_on(ir.pairs, positions)
+    for (k, (idx, value)) in enumerate(ir.pairs)
+        _admits_scale(value) || continue
+        first(online.pairs[k]) == idx || throw(ArgumentError(
+            "nonlinear accumulator index $(first(online.pairs[k])) does not match reparametrizer index $idx"))
+        online.pairs[k] = idx => OnlineReparametrizer(
+            value; scale_grid=grids[k], accumulator=WeightedReparametrizationLoss)
+    end
+    online
 end
 function _fit_candidate_scoring!(::DirectCandidateScoring,
                                  ir::IndexedReparametrization,
@@ -1519,7 +1602,8 @@ Return one row per reparametrized coordinate and candidate, with fields
 `candidate` is the candidate partial-centering value on the fixed
 `0.0:0.1:1.0` grid; for a pair built with a [`ScaleCentered`](@ref)-admitting
 source it can instead be a `ScaleCentered` midpoint candidate, as the
-`scale_centering = true` warm-up scores it. `loss` is `missing` until more than two evidence groups
+`scale_centering = true` warm-up scores it. The matrix method places those
+midpoints on the supplied columns, with or without a plan. `loss` is `missing` until more than two evidence groups
 have accumulated, matching the sampler's selection threshold.
 
 For finite, nondegenerate observations, the default candidate objective is
@@ -1624,12 +1708,13 @@ end
 
 function _indexed_candidate_scoring_losses(ir::IndexedReparametrization, plan, positions,
                                            gradients, weights)
-    # The direct scorer scores what the `:linear_pool` search scores on these
-    # columns, `ScaleCentered` midpoints included; a plan scores its own
-    # observations of the constant grid.
+    # The candidates are those the `:linear_pool` search scores on these
+    # columns, `ScaleCentered` midpoints placed on them included. The direct
+    # scorer scores them as that search does, and a plan scores them in its
+    # own frame.
     online = OnlineReparametrizer(
         ir; accumulator=WeightedReparametrizationLoss,
-        scale_grids=plan isa DirectCandidateScoring ? _scale_grids_on(ir.pairs, positions) : nothing,
+        scale_grids=_scale_grids_on(ir.pairs, positions),
     )
     if isnothing(weights)
         for (position, gradient) in zip(eachcol(positions), eachcol(gradients))
@@ -2144,6 +2229,8 @@ function find_reparametrization!(lpdf, recorder::NonlinearRecorder,
     point = _validated_transport!(lpdf, old_ir, old_position, old_gradient,
                                   halo_position, halo_gradient, position_and_gradient)
     reset!(recorder)
+    # The pool is now in the frame the next window samples in, accepted or rolled back.
+    _place_scale_candidates!(recorder.online, _indexed_map(ir), halo_position)
     point
 end
 

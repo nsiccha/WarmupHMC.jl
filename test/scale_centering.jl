@@ -3,7 +3,7 @@
 # scale, `ScaleCentered`, selected only by the opt-in two-pass warm-up
 # `adaptive_warmup_mcmc(...; scale_centering = true)`.
 using WarmupHMC, LogDensityProblems, LinearAlgebra
-export EightSchools, Mu, LogTau, eight_schools_ir, logistic_
+export EightSchools, Mu, LogTau, eight_schools_ir, logistic_, reproducing_plan
 
 # Eight schools, non-centred in the model: x = [mu; log tau; z[1:8]].
 struct EightSchools end
@@ -38,6 +38,28 @@ struct LogTau <: Function end
 eight_schools_ir(source=PartiallyCentered(0.0)) = IndexedReparametrization(
     [2 + j => Reparametrization(PartiallyCentered(0.0), source, Mu(), LogTau()) for j in 1:8])
 logistic_(u) = 1 / (1 + exp(-u))
+
+# A `CandidateScoringPlan` that scores the way BRM's plan does (snag
+# adaptive-centeri-7c452666). Its frame is the pair's own location, log-scale,
+# coordinate and transported gradient, and it evaluates every candidate and
+# source at the observation's log-scale through `centering_at`. So it
+# reproduces WarmupHMC's own score. `decline(candidate)` hands a candidate back
+# to that score. `seen` collects the candidate types it is offered, and `synced`
+# collects `(ir, source types)` at each `synchronize!`.
+function reproducing_plan(; decline=Returns(false), seen=nothing, synced=nothing)
+    prepare = (ir, position, gradient) -> (; position=copy(position), gradient=copy(gradient))
+    score = function (frame, pair_number, idx, value, candidate)
+        isnothing(seen) || push!(seen, typeof(candidate))
+        decline(candidate) && return nothing
+        x, g = frame.position, frame.gradient
+        loc, log_scale = value.args[1](x), value.args[2](x)
+        WarmupHMC.reparam(centering_at(candidate, log_scale), centering_at(value.source, log_scale),
+                          x[idx], g[idx], loc, log_scale)
+    end
+    synchronize! = isnothing(synced) ? identity : ir -> push!(synced,
+        (ir, [typeof(last(p).source) for p in WarmupHMC._indexed_map(ir).pairs]))
+    CandidateScoringPlan(prepare, score; synchronize!)
+end
 end
 
 @testitem "ScaleCentered maps as the scale-dependent partial centering" setup=[ScaleCenteringFixtures] begin
@@ -52,6 +74,9 @@ end
     @test y[3:10] ≈ (x[3:10] .- c * mu) .* exp(-c * l)
     # log|dy/dx| = l (target.c - c(l)) per pair, target.c = 0
     @test ljac ≈ 8 * l * (0 - c)
+    # The public formula is the map's.
+    @test centering_at(ScaleCentered(-0.5), l).c ≈ c
+    @test centering_at(PartiallyCentered(0.3), l) === PartiallyCentered(0.3)
     _, back = WarmupHMC._inverse_with_logabsdet_jacobian(ir, y)
     @test back ≈ x
     # The gradient differentiates through c(l): compare with central differences.
@@ -154,6 +179,10 @@ end
         PartiallyCentered(0.0), Mu(), 0.0) for j in 1:8])
     @test_throws ArgumentError adaptive_warmup_mcmc(Xoshiro(7),
         ReparametrizedProblem(constant, EightSchools(), AutoEnzyme()); scale_centering=true)
+    # A selection plan chooses the controls itself: no per-pair midpoint reaches it.
+    selection = ReparametrizedProblem(eight_schools_ir(), EightSchools(), AutoEnzyme();
+        scoring_plan=WindowSelectionPlan((ir, P, G) -> false))
+    @test_throws ArgumentError adaptive_warmup_mcmc(Xoshiro(7), selection; scale_centering=true)
     # The cooperative sampler refuses the keyword by name.
     @test_throws ArgumentError cooperative_warmup_mcmc(Xoshiro(1), rp(); scale_centering=true)
 end
@@ -240,4 +269,90 @@ end
         nonlinear_evidence=:all_good_leaves)
     @test_throws ArgumentError completion_warmup_mcmc(rngs, EightSchools(); scale_centering=true)
     @test :scale_centering in WarmupHMC._SAMPLER_KWARGS[:completion_warmup_mcmc]
+end
+
+@testitem "A plan's candidates under scale_centering: midpoints placed on the pool" setup=[ScaleCenteringFixtures] begin
+    # Snag adaptive-centeri-7c452666: a CandidateScoringPlan scores online, so a
+    # window's midpoints are placed on the pool the window before retained.
+    using Test, WarmupHMC, Random, LogDensityProblems
+    using DifferentiationInterface, Enzyme
+    W = WarmupHMC
+    direct = W._scale_centering_problem(ReparametrizedProblem(eight_schools_ir(), EightSchools(), AutoEnzyme()))
+    planned = W._scale_centering_problem(ReparametrizedProblem(eight_schools_ir(), EightSchools(), AutoEnzyme();
+        scoring_plan=reproducing_plan()))
+    positions = randn(Xoshiro(9), 10, 200)
+    gradients = reduce(hcat, [last(LogDensityProblems.logdensity_and_gradient(direct, p)) for p in eachcol(positions)])
+    # The loss-curve path places the same midpoints for a plan, and this plan's
+    # score is WarmupHMC's own.
+    rows = candidate_scoring_losses(planned, positions, gradients)
+    @test isequal(rows, candidate_scoring_losses(direct, positions, gradients))
+    @test length(rows) == 8 * 11 && all(r -> r.candidate isa ScaleCentered, rows)
+    # The sampler's recorder starts with the constants: the first window has no
+    # pool to place midpoints on.
+    recorder = W.NonlinearRecorder(planned)
+    candidates() = [first.(last(p).pairs) for p in recorder.online.pairs]
+    @test all(==(PartiallyCentered.(range(0, 1, 11))), candidates())
+    # A restarting window places the next window's midpoints on its retained pool...
+    W._place_scale_candidates!(recorder.online, W.reparametrizer(planned), positions)
+    @test candidates() == [ScaleCentered.(g) for g in W._scale_grids_on(W.reparametrizer(planned).pairs, positions)]
+    @test all(c -> length(c) == 11, candidates())
+    # ...and a pool whose log-scale does not vary places none.
+    flat = copy(positions)
+    flat[2, :] .= 0.3
+    W._place_scale_candidates!(recorder.online, W.reparametrizer(planned), flat)
+    @test all(==(PartiallyCentered.(range(0, 1, 11))), candidates())
+    # Without scale_centering a plan's accumulators keep the constants' own type.
+    plain = ReparametrizedProblem(eight_schools_ir(), EightSchools(), AutoEnzyme(); scoring_plan=reproducing_plan())
+    @test last(first(W.NonlinearRecorder(plain).online.pairs)).pairs isa
+          Vector{Pair{PartiallyCentered{Float64},W.WeightedReparametrizationLoss}}
+end
+
+@testitem "scale_centering = true with a CandidateScoringPlan: the plan scores the midpoints" setup=[ScaleCenteringFixtures] begin
+    using Test, WarmupHMC, Random
+    using DifferentiationInterface, Enzyme
+    problem(plan) = ReparametrizedProblem(eight_schools_ir(), EightSchools(), AutoEnzyme(); scoring_plan=plan)
+    seen, synced = Set{DataType}(), Any[]
+    rp = problem(reproducing_plan(; seen, synced))
+    r = adaptive_warmup_mcmc(Xoshiro(12), rp; n_draws=200, scale_centering=true)
+    @test size(r.posterior_position, 2) >= 200 && all(isfinite, r.posterior_position)
+    @test r.total_evaluation_counter > r.first_pass.total_evaluation_counter > 0
+    # The first window scores the constants; later windows score the midpoints,
+    # and pass 1 ends on them.
+    @test seen == Set([PartiallyCentered{Float64}, ScaleCentered{Float64}])
+    @test any(p -> last(p) isa ScaleCentered, r.selected_centering)
+    # `synchronize!` saw the copy's ScaleCentered sources after a commit, and
+    # last the caller's own pairs, which the run left unchanged.
+    @test any(((_, types),) -> ScaleCentered{Float64} in types, synced)
+    @test first(last(synced)) === WarmupHMC.reparametrizer(rp)
+    @test all(p -> last(p) == PartiallyCentered(0.0), WarmupHMC.reparam_sources(rp))
+    # A declined candidate gets WarmupHMC's own score: the same formula on the
+    # same evidence, so the same midpoints and draws.
+    for decline in (c -> c isa ScaleCentered, Returns(true))
+        d = adaptive_warmup_mcmc(Xoshiro(12), problem(reproducing_plan(; decline)); n_draws=200, scale_centering=true)
+        @test d.selected_centering == r.selected_centering
+        @test d.posterior_position == r.posterior_position
+    end
+    # Without scale_centering the plan is offered the constants only.
+    empty!(seen)
+    adaptive_warmup_mcmc(Xoshiro(12), problem(reproducing_plan(; seen)); n_draws=200)
+    @test seen == Set([PartiallyCentered{Float64}])
+end
+
+@testitem "completion_warmup_mcmc(...; scale_centering = true) runs a CandidateScoringPlan problem" setup=[ScaleCenteringFixtures] begin
+    using Test, WarmupHMC, Random
+    using DifferentiationInterface, Enzyme
+    synced = Any[]
+    rp = ReparametrizedProblem(eight_schools_ir(), EightSchools(), AutoEnzyme(); scoring_plan=reproducing_plan(; synced))
+    out = completion_warmup_mcmc([Xoshiro(51), Xoshiro(52), Xoshiro(53)], rp;
+        n_draws=200, scale_centering=true, nonlinear_evidence=:linear_pool)
+    @test out.completion.quorum_met
+    for r in out.results
+        @test haskey(r, :first_pass) && r.total_evaluation_counter > r.first_pass.total_evaluation_counter
+        @test all(p -> last(p) isa Union{PartiallyCentered,ScaleCentered}, r.selected_centering)
+    end
+    @test any(r -> any(p -> last(p) isa ScaleCentered, r.selected_centering), out.results)
+    # The refusal check built the copy with the caller's plan, then handed the
+    # plan back the caller's pairs; the chains used copies of both.
+    @test first(last(synced)) === WarmupHMC.reparametrizer(rp)
+    @test all(p -> last(p) == PartiallyCentered(0.0), WarmupHMC.reparam_sources(rp))
 end

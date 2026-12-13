@@ -72,6 +72,7 @@ const PUBLIC_EXPORTS = [
     :AdaptiveStage,
     :PartiallyCentered,
     :ScaleCentered,             # opt-in scale-dependent centering (snag nested-centering-3858d508)
+    :centering_at,              # a centering at a log-scale, for scoring plans (snag adaptive-centeri-7c452666)
     :Reparametrization,
     :ReparametrizedProblem,
     :SharedAccessor,            # shared location work (snag use-the-public-i-0660224b)

@@ -24,6 +24,7 @@ Markdown.parse(string(@doc WarmupHMC.PartiallyCentered))
 
 ```@docs
 WarmupHMC.ScaleCentered
+WarmupHMC.centering_at
 WarmupHMC.Reparametrization
 WarmupHMC.SharedAccessor
 WarmupHMC.IndexedReparametrization

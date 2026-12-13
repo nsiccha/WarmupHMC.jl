@@ -5,6 +5,33 @@ Notable changes to WarmupHMC.jl. The public compatibility boundary is in
 Released entries describe the version that shipped; historical paths below
 refer to that version's tree.
 
+## 0.3.43
+
+- `scale_centering = true` now accepts a `ReparametrizedProblem` that carries a
+  `CandidateScoringPlan`, such as the per-cell problems of
+  BayesianRegressionModels' `adaptive_centering_problem`. Before, these problems
+  were refused before any chain started. Such a plan scores online, so a window
+  scores the `ScaleCentered` midpoints placed on the pool that the previous
+  restarting window retained. The first window scores the constants. When pass
+  1 reaches `n_draws`, it selects once more on its last window's evidence, so
+  that pass 2 keeps a frame chosen among the midpoints that window scored. The
+  default scoring's pass 1 is unchanged. The plan
+  receives `ScaleCentered` candidates, and `ScaleCentered` sources in `score`
+  and `synchronize!`. When the call ends, the plan is synchronized with the
+  caller's own pairs again. A `WindowSelectionPlan` is still refused.
+- The new export `centering_at(c, log_scale)` gives the constant
+  `PartiallyCentered` that a `ScaleCentered` or constant centering applies at a
+  log-scale. A plan uses it to score `ScaleCentered` candidates with the map's
+  own formula.
+- With online evidence (a plan, `:all_good_leaves` or `:nuts_weighted`), a pair
+  built with a `ScaleCentered` source now scores midpoints from the second
+  window on, as `:linear_pool` already did. Before, it kept its source. This
+  changes seeded runs of that configuration only.
+- `candidate_scoring_losses(lpdf, positions, gradients)` places `ScaleCentered`
+  midpoints on the supplied columns for a plan too.
+- Runs without `scale_centering` and without a `ScaleCentered` source are
+  unchanged, with or without a plan.
+
 ## 0.3.42
 
 - Random initialization now runs four Pathfinder paths per chain and uses

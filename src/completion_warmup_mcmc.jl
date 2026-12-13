@@ -1061,7 +1061,7 @@ completion_warmup_mcmc(rngs::AbstractVector, lpdfs::AbstractVector;
                                                 :checkpoint_interval) if haskey(kwargs, k))...)
         for i in 1:n
             _check_scale_centering(; init=inits[i], checkpoint_dir, resume, overwrite, checked...)
-            _scale_centering_problem(lpdfs[i])
+            _check_scale_centering_problem(lpdfs[i])
         end
     end
     resume && overwrite && throw(ArgumentError("`resume` and `overwrite` are mutually exclusive."))

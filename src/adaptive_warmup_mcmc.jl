@@ -3168,7 +3168,14 @@ whose pairs with a callable log-scale can take a `ScaleCentered` source:
 1. **Selection.** An ordinary adaptive run, except that at a restarting window
    such a pair scores eleven `ScaleCentered` midpoints placed on the pool's
    log-scales instead of the eleven constants (a pair whose log-scale does not
-   vary over the pool scores the constants). Its draws are discarded.
+   vary over the pool scores the constants). With a
+   [`CandidateScoringPlan`](@ref), the plan scores them as the evidence streams
+   in. Each window therefore scores the midpoints placed on the pool the
+   previous restarting window retained, and the first window scores the
+   constants. When pass 1 reaches `n_draws`, one more selection is made from
+   the evidence of its last window, as a restarting window would. Without it,
+   the midpoints that window scored would never be selected among. Pass 1's
+   draws are discarded.
 2. **Sampling.** A fresh run from `init` with the frame pass 1 ended on held
    fixed, as with `nonlinear_adapt = false`. Its draws are returned.
 
@@ -3217,8 +3224,11 @@ blocks in every chain, and the chains mix several times faster.
 Requirements and limits:
 
 * `lpdf` is a [`ReparametrizedProblem`](@ref) over an
-  [`IndexedReparametrization`](@ref) with default candidate scoring, and at
-  least one pair reads its log-scale from a callable; otherwise the call throws.
+  [`IndexedReparametrization`](@ref), and at least one pair reads its log-scale
+  from a callable. It uses the default candidate scoring or a
+  [`CandidateScoringPlan`](@ref). A [`WindowSelectionPlan`](@ref) is refused,
+  because it chooses the controls itself and so would receive no per-pair
+  candidate. Otherwise the call throws.
 * `nonlinear_adapt = true` and `nonlinear_evidence = :linear_pool`.
 * Not with `checkpoint_dir`, `checkpoint_interval`, `resume` or `overwrite`,
   nor with a `PathfinderResult` `init`. A vector or `NamedTuple` `init` is read
@@ -3233,7 +3243,9 @@ Requirements and limits:
 * `lpdf` is not mutated: `reparam_sources(lpdf)` keeps the caller's centerings.
   The frame pass 2 sampled in is returned as `selected_centering` (the
   `reparam_controls` of the copy: `index => source` pairs, and the chains'
-  controls when it has any).
+  controls when it has any). A scoring plan is shared with the copy. Its
+  `synchronize!` sees the copy's pairs during the call, `ScaleCentered`
+  sources included, and `lpdf`'s own pairs again when the call ends.
 * `total_evaluation_counter` is both passes' total; `sampling_evaluation_counter`
   and everything else describe pass 2. `first_pass` holds pass 1's
   `total_evaluation_counter`, `sampling_evaluation_counter` and
@@ -3701,29 +3713,58 @@ function _scale_centered_warmup_mcmc(rng, lpdf;
     _check_scale_centering(; init, nonlinear_adapt, nonlinear_evidence, centering_schedule, checkpoint_dir,
                            checkpoint_interval, resume, overwrite)
     problem = _scale_centering_problem(lpdf)
-    initial = snapshot_reparametrization(reparametrizer(problem))
-    first_callback = isnothing(callback) ? nothing :
-        (state, stage) -> callback(state, _first_pass_stage(stage))
-    first_pass = _adaptive_warmup_mcmc(rng, problem; kwargs..., n_draws,
-        callback=first_callback, stop_requested,
-        init=deepcopy(init), nonlinear_adapt=true, nonlinear_evidence=:linear_pool)
-    selected = reparametrizer(problem)
-    first_summary = (; total_evaluation_counter=first_pass.total_evaluation_counter,
-                       sampling_evaluation_counter=first_pass.sampling_evaluation_counter,
-                       n_divergent_samples=first_pass.n_divergent_samples)
-    size(first_pass.posterior_position, 2) < n_draws && return merge(first_pass, (;
-        selected_centering=reparam_controls(selected), first_pass=first_summary))
-    second_pass = _adaptive_warmup_mcmc(rng, problem; kwargs..., n_draws,
-        callback, stop_requested,
-        init=_scale_centering_init(init, initial, selected),
-        nonlinear_adapt=false, nonlinear_evidence=:linear_pool)
-    merge(second_pass, (;
-        total_evaluation_counter=first_pass.total_evaluation_counter +
-                                 second_pass.total_evaluation_counter,
-        n_nonfinite_leaves=first_pass.n_nonfinite_leaves + second_pass.n_nonfinite_leaves,
-        selected_centering=reparam_controls(selected),
-        first_pass=first_summary,
-    ))
+    try
+        initial = snapshot_reparametrization(reparametrizer(problem))
+        # Pass 1's state, kept from its `:init` boundary for `_select_pending_centering!`.
+        first_state = Ref{Any}(nothing)
+        first_callback = (state, stage) -> begin
+            stage === :init && (first_state[] = state)
+            !isnothing(callback) && callback(state, _first_pass_stage(stage))
+        end
+        first_pass = _adaptive_warmup_mcmc(rng, problem; kwargs..., n_draws,
+            callback=first_callback, stop_requested,
+            init=deepcopy(init), nonlinear_adapt=true, nonlinear_evidence=:linear_pool)
+        selected = reparametrizer(problem)
+        first_summary = (; total_evaluation_counter=first_pass.total_evaluation_counter,
+                           sampling_evaluation_counter=first_pass.sampling_evaluation_counter,
+                           n_divergent_samples=first_pass.n_divergent_samples)
+        size(first_pass.posterior_position, 2) < n_draws && return merge(first_pass, (;
+            selected_centering=reparam_controls(selected), first_pass=first_summary))
+        _select_pending_centering!(first_state[])
+        second_pass = _adaptive_warmup_mcmc(rng, problem; kwargs..., n_draws,
+            callback, stop_requested,
+            init=_scale_centering_init(init, initial, selected),
+            nonlinear_adapt=false, nonlinear_evidence=:linear_pool)
+        merge(second_pass, (;
+            total_evaluation_counter=first_pass.total_evaluation_counter +
+                                     second_pass.total_evaluation_counter,
+            n_nonfinite_leaves=first_pass.n_nonfinite_leaves + second_pass.n_nonfinite_leaves,
+            selected_centering=reparam_controls(selected),
+            first_pass=first_summary,
+        ))
+    finally
+        _resynchronize_scale_centering!(lpdf)
+    end
+end
+
+# Pass 1's last selection, for a plan that scores its evidence online. Such a
+# plan scores a window's midpoints one restarting window after they were placed
+# (`_place_scale_candidates!`). So the window pass 1 ends with has scored
+# midpoints that no restart has selected among, and with a single restarting
+# window these are the only midpoints scored. This selects on that evidence the
+# way a restarting window does (`find_reparametrization!`: select, synchronize,
+# validate the transport or roll back), and pass 2 then fixes the result. Pass
+# 1's draws were already returned in model coordinates, and the halo and the
+# current point it moves are pass 1's own. The default scoring places and scores
+# the midpoints on the same pool at every restart, so its frame already
+# reflects them and is left as it is.
+function _select_pending_centering!(state)
+    isnothing(state) && return nothing
+    (; lpdf, recording_lpdf) = state
+    _uses_online_candidate_scoring(candidate_scoring_plan(lpdf)) || return nothing
+    state.position_and_gradient = find_reparametrization!(lpdf, state.nonlinear_recorder,
+        recording_lpdf.halo_position, recording_lpdf.halo_gradient, state.position_and_gradient)
+    nothing
 end
 
 # The stages a `scale_centering = true` callback sees at pass 1's boundaries.
@@ -3769,10 +3810,12 @@ function _scale_centering_problem(p::ReparametrizedProblem)
     _indexed_map(ir) isa _AdaptiveMap || throw(ArgumentError(
         "`scale_centering = true` needs an indexed or ordered map, directly or composed; " *
         "this problem has a $(nameof(typeof(ir)))"))
-    p.scoring_plan isa DirectCandidateScoring || throw(ArgumentError(
-        "`scale_centering = true` scores ScaleCentered candidates with the default " *
-        "candidate scoring; this problem has a $(nameof(typeof(p.scoring_plan))), which " *
-        "scores the constant centerings only"))
+    # A `CandidateScoringPlan` scores the midpoints WarmupHMC places, per pair. A
+    # selection plan chooses the controls itself, so no per-pair candidate reaches it.
+    p.scoring_plan isa WindowSelectionPlan && throw(ArgumentError(
+        "`scale_centering = true` selects a ScaleCentered midpoint per pair; this problem's " *
+        "WindowSelectionPlan chooses the controls itself, so no midpoint candidate would " *
+        "reach it. Use the default scoring or a CandidateScoringPlan"))
     widened = _scale_centering_reparametrizer(ir)
     any(c -> any(pair -> _admits_scale(last(pair)), c.pairs),
         _native_components(_indexed_map(widened))) || throw(ArgumentError(
@@ -3781,6 +3824,15 @@ function _scale_centering_problem(p::ReparametrizedProblem)
         "log-scale from a callable (a closure, a callable struct, a `SharedAccessor`) has one"))
     ReparametrizedProblem(widened, p.problem, p.ad_backend, p.scoring_plan)
 end
+
+# The copy shares `lpdf`'s scoring plan, and building and selecting on it
+# synchronized the plan with the copy's pairs, `ScaleCentered` sources included.
+# Hand the plan back `lpdf`'s own pairs, which the copy never changed, so a plan
+# holding derived state agrees with `lpdf` again on its next use.
+_resynchronize_scale_centering!(lpdf) = (_synchronize_scoring!(lpdf); nothing)
+# The refusal check `completion_warmup_mcmc` runs before any chain starts.
+_check_scale_centering_problem(lpdf) =
+    (_scale_centering_problem(lpdf); _resynchronize_scale_centering!(lpdf))
 
 # Pass 2's `init`. A random start is drawn in pass 2's own coordinates. A given
 # position is in `lpdf`'s coordinates (pass 1's starting frame); pass 2 starts at

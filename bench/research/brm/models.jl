@@ -90,7 +90,7 @@ Spec("sleepstudy", "sleepstudy", "mixed_models_jl",
     b = @brm begin
         sigma ~ Exponential(1)
         mu ~ 1 + Days + (1 + Days | Subject)
-        Reaction ~ Normal(mu, sigma)
+        Reaction .~ Normal.(mu, sigma)
     end
     (b, data)
 end),
@@ -105,7 +105,7 @@ Spec("dyestuff", "dyestuff", "lme4",
     b = @brm begin
         sigma ~ Exponential(1)
         mu ~ 1 + (1 | Batch)
-        Yield ~ Normal(mu, sigma)
+        Yield .~ Normal.(mu, sigma)
     end
     (b, data)
 end),
@@ -120,7 +120,7 @@ Spec("penicillin", "penicillin", "lme4",
     b = @brm begin
         sigma ~ Exponential(1)
         mu ~ 1 + (1 | plate) + (1 | sample)
-        diameter ~ Normal(mu, sigma)
+        diameter .~ Normal.(mu, sigma)
     end
     (b, data)
 end),
@@ -137,7 +137,7 @@ Spec("pastes", "pastes", "lme4",
     b = @brm begin
         sigma ~ Exponential(1)
         mu ~ 1 + (1 | batch) + (1 | sample)
-        strength ~ Normal(mu, sigma)
+        strength .~ Normal.(mu, sigma)
     end
     (b, data)
 end),
@@ -153,7 +153,7 @@ Spec("dietox", "dietox", "bambi",
     b = @brm begin
         sigma ~ Exponential(1)
         mu ~ 1 + Time + (1 + Time | Pig)
-        Weight ~ Normal(mu, sigma)
+        Weight .~ Normal.(mu, sigma)
     end
     (b, data)
 end),
@@ -169,7 +169,7 @@ Spec("radon-floor", "radon", "bambi",
     b = @brm begin
         sigma ~ Exponential(1)
         mu ~ 1 + floor + (1 | county)
-        log_radon ~ Normal(mu, sigma)
+        log_radon .~ Normal.(mu, sigma)
     end
     (b, data)
 end),
@@ -184,7 +184,7 @@ Spec("radon-slope", "radon", "bambi",
     b = @brm begin
         sigma ~ Exponential(1)
         mu ~ 1 + floor + (1 + floor | county)
-        log_radon ~ Normal(mu, sigma)
+        log_radon .~ Normal.(mu, sigma)
     end
     (b, data)
 end),
@@ -202,7 +202,7 @@ Spec("weightgain", "weightgain", "rstanarm",
     b = @brm begin
         sigma ~ Exponential(1)
         mu ~ 1 + (1 | source) + (1 | type) + (1 | st)
-        weightgain ~ Normal(mu, sigma)
+        weightgain .~ Normal.(mu, sigma)
     end
     (b, data)
 end),

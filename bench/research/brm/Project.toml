@@ -32,6 +32,7 @@ Treebars = "e1e568c4-3a56-40a4-95fa-9b9c6c16fccb"
 WarmupHMC = "60658175-6863-4866-a322-ab51a11c0cfe"
 
 [compat]
+BayesianRegressionModels = "0.3"
 StanBlocks = "0.2.78"
 
 [sources.WarmupHMC]
@@ -39,15 +40,15 @@ path = "../../.."
 
 [sources.BayesianRegressionModels]
 url = "https://github.com/nsiccha/BayesianRegressionModels.jl"
-rev = "83afaee8fa4ba4ae1437589bb6fc2e242f6ef361"
+rev = "90eb261ed865e1aaf6a6177853ea8981d97fbdaf"
 
 [sources.StanBlocks]
 url = "https://github.com/nsiccha/StanBlocks.jl"
-rev = "2c6b1bb143196c902ec2b1a45d2bbfc3f16e3877"
+rev = "a35975e6a826c4ae869c0757a75d52513acc253e"
 
 [sources.PowerScaling]
 url = "https://github.com/nsiccha/PowerScaling.jl"
-rev = "41eab3c9681763f51d7aea0958ae6b218763a88f"
+rev = "a8df7a85d218ba458a3a0a24fc40e8e1e78eaaa4"
 
 [sources.LMDB]
 url = "https://github.com/nsiccha/LMDB.jl"

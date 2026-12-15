@@ -304,7 +304,8 @@ end
     @test unmet.completion.stuck_chain_indices == [1]
     message = sprint(showerror, WarmupHMC.CompletionQuorumError(unmet))
     @test occursin("1 of 2", message)
-    @test occursin("left out as stuck after reaching `n_draws`: [1]", message)
+    @test occursin("left out after reaching `n_draws` with a divergent fraction above " *
+                   "`max_admitted_divergent_fraction`: [1]", message)
     # Switched off, both checks admit every full chain.
     off = WarmupHMC._completion_batch(2; min_completed=2,
             admission=WarmupHMC._CompletionAdmission(Inf, 1.0, Inf)) do i, stop

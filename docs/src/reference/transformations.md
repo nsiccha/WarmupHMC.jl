@@ -335,7 +335,12 @@ portable ensemble.
 
 Use `centering_schedule=:online` in `completion_warmup_mcmc` or
 `adaptive_warmup_mcmc` for per-chain updates during step-size adaptation.
-The default `:window` updates at restarting linear windows.
+The default `:window` updates when a window restarts. A window restarts when
+its linear frame no longer fits, or, under the default candidate scorer, when
+some pair's current centering scores worse than its best candidate by more
+than `centering_restart_gap` (default `0.1`). A `CandidateScoringPlan` and
+Markov chain states keep the linear test alone, and the window that reaches
+`n_draws` is not tested.
 
 Each tree contributes one group with the exact NUTS proposal probabilities,
 including the root. A failed doubling contributes zero. The online schedule

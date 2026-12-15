@@ -103,12 +103,27 @@ try
 
     @testset "cooperative_warmup_mcmc: per-chain results" begin
         for (lpdf, kw) in ((target, (;)), (funnel_rp(), (; nonlinear_adapt=false)))
+            cap = CaptureProgress()
             out = cooperative_warmup_mcmc(Xoshiro(1), lpdf;
-                n_chains=2, n_cores=1, n_draws=300, n_evaluations_budget=400_000, kw...)
+                n_chains=2, n_cores=1, n_draws=300, n_evaluations_budget=400_000,
+                progress=_Treebars.ProgressNode(cap), kw...)
             estimated = [r for r in out.results if size(r.posterior_position, 2) > 10]
             @test !isempty(estimated)
+            strs = filter(x -> x isa AbstractString, [x isa Pair ? x.second : x for x in cap.seen])
             for r in estimated
                 @test r.ess == reference_ess(r.posterior_position)
+                # Each chain node finishes with its returned draws' minimum.
+                n = size(r.posterior_position, 2)
+                summary = "$n draws, min. ESS: $(WarmupHMC.short_string(minimum(r.ess))), divergent: "
+                @test any(s -> occursin(": " * summary, s), strs)
+                @test WarmupHMC._ess_label(r.ess) * " from $n samples." in strs
+            end
+            if lpdf isa ReparametrizedProblem
+                # Non-vacuous: some chain's working-frame minimum prints differently.
+                @test any(estimated) do r
+                    WarmupHMC.short_string(minimum(r.ess)) !=
+                        WarmupHMC.short_string(minimum(reference_ess(source_draws(r.posterior_position))))
+                end
             end
         end
     end

@@ -66,6 +66,15 @@ end
     @test occursin("; left out as stuck (`stuck_reason = :frozen`): [1]", m)
 end
 
+@testset "the noun agrees with the count it describes" begin
+    m = _message(_record(n_completed=1, min_completed=1, stop_reason=:stopped))
+    @test startswith(m, "Completion run failed with 1 chain completed, enough for its quorum of 1; " *
+                        "a stop request ended the run")
+    m = _message(_record(n_completed=2, min_completed=1, stop_reason=:status, status=7))
+    @test startswith(m, "Completion run failed with 2 chains completed, enough for its quorum of 1; " *
+                        "the run ended with status 7,")
+end
+
 @testset "a stop or a status that ends the run is not a quorum shortfall" begin
     chains = [_chain(1; status=:completed, divergent_fraction=0.0),
               _chain(2; status=:completed, divergent_fraction=0.0),
@@ -92,7 +101,7 @@ end
         _message(_record(n_completed=2, min_completed=2, stop_reason=:cancelled)))
     for reason in (:quorum_unmet, :quorum_reached, :all_completed, :evidence)
         @test _message(_record(n_completed=0, min_completed=1, stop_reason=reason)) ==
-              "Completion quorum unmet: 0 of 1 required chains completed. Inspect `outcome.completion.chains`."
+              "Completion quorum unmet: 0 of 1 required chain completed. Inspect `outcome.completion.chains`."
     end
 end
 

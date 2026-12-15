@@ -989,17 +989,21 @@ _run_progress!(run::CoopRun) = begin
     )
 end
 
-_chain_progress_summary(chain::CoopChain) = chain.n_samples == 0 ? "no draws retained" :
+# A finished chain node describes the draws `chain_result` returns, so `ess` is
+# that result's `ess`: for a reparametrized target the model frame, where the
+# round labels and the batch log's `min_ess` keep the working frame.
+_chain_progress_summary(chain::CoopChain, ess) = chain.n_samples == 0 ? "no draws retained" :
     "$(chain.n_samples) draws, " *
-    (chain.monitor_ess && chain.n_samples > 10 ? "min. ESS: $(short_string(_min_ess(chain.ess))), " : "") *
+    (chain.monitor_ess && chain.n_samples > 10 ? "min. ESS: $(short_string(_min_ess(ess))), " : "") *
     "divergent: $(short_string(100 * chain.n_divergent_samples / chain.n_samples))%"
 
-_finish_chain_progress!(chain::CoopChain, what) = begin
+_finish_chain_progress!(chain::CoopChain, what, ess) = begin
     isnothing(chain.progress) && return nothing
     _transition_progress!(chain.progress, nothing, chain)
-    chain.monitor_ess && (chain.n_samples > 10 ? _ess_progress!(chain.progress, chain) :
+    chain.monitor_ess && (chain.n_samples > 10 ?
+        _ess_progress!(chain.progress, (; ess, chain.n_samples)) :
         update_progress!(chain.progress, nothing; ess="no estimate from $(chain.n_samples) draws"))
-    update_progress!(chain.progress, "$what: $(_chain_progress_summary(chain))")
+    update_progress!(chain.progress, "$what: $(_chain_progress_summary(chain, ess))")
     finalize_progress!(chain.progress)
 end
 
@@ -1051,11 +1055,9 @@ chain_result(chain::CoopChain) = begin
 end
 
 _finalize(run::CoopRun) = begin
-    for c in run.chains
-        _finish_chain_progress!(c, c.status === :done ? "done" : "$(c.status) when the run stopped")
-    end
     results = map(run.chains) do chain
         r = chain_result(chain)
+        _finish_chain_progress!(chain, chain.status === :done ? "done" : "$(chain.status) when the run stopped", r.ess)
         if run.lpdf isa CoopFamily
             id = isnothing(run.lpdf.ids) ? chain.chain_index : run.lpdf.ids[chain.chain_index]
             return merge(r, (; target_id=id))

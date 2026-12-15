@@ -5,6 +5,27 @@ Notable changes to WarmupHMC.jl. The public compatibility boundary is in
 Released entries describe the version that shipped; historical paths below
 refer to that version's tree.
 
+## 0.3.45
+
+- A finished chain's progress node now reports the ESS of the draws it
+  returns. For a `ReparametrizedProblem` those are model-coordinate draws, so the final
+  `min. ESS` message and the last `ess` label of an `adaptive_warmup_mcmc`
+  chain (alone, in a multi-chain run or in `completion_warmup_mcmc`) and of
+  each `cooperative_warmup_mcmc` chain node equal `minimum(result.ess)` and
+  `result.ess`. Before, they reported the sampler's working coordinates. The
+  stopping rules, each window's `ess` label and the checkpoints' and
+  cooperative batch log's `min_ess` keep the working coordinates. For a plain target nothing
+  changes.
+- `CompletionQuorumError`'s message names each stuck chain by its recorded
+  `stuck_reason` (`:divergence`, `:stepsize`, `:low_mass`, and the chart
+  route's `:not_finite`, `:warming` and `:lagging`) instead of inferring one
+  from `divergent_fraction`, which named the chart route's `:not_finite` and `:warming`
+  chains as step-size collapses and its `:lagging` chains as stuck after
+  reaching `n_draws`. When a stop request or a nonzero status ended a run that
+  completed enough chains (`stop_reason = :stopped` or `:status`), the message
+  says so instead of "quorum unmet". A record without `stuck_reason` reads as
+  before.
+
 ## 0.3.44
 
 - With windowed centering, a window whose linear frame fits now also

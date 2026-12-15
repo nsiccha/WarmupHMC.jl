@@ -78,23 +78,52 @@ try
     end
 
     @testset "adaptive_warmup_mcmc: ReparametrizedProblem reports the model frame" begin
+        cap = CaptureProgress()
         fit = adaptive_warmup_mcmc(Xoshiro(3), funnel_rp(); n_draws=400,
-            nonlinear_adapt=false, monitor_ess=true, progress=nothing)
+            nonlinear_adapt=false, monitor_ess=true, progress=_Treebars.ProgressNode(cap))
         y = fit.posterior_position
+        n = size(y, 2)
         @test fit.ess == reference_ess(y)
         working = reference_ess(source_draws(y))
         @test fit.ess[1] == working[1]
         @test fit.ess[2] != working[2]
+        # The finished node describes the returned draws (decision `1ws8a55`):
+        # its final message's minimum and its last `ess` label are the model
+        # frame's, where each window's label was the working frame's.
+        strs = filter(x -> x isa AbstractString, [x isa Pair ? x.second : x for x in cap.seen])
+        finals = filter(s -> startswith(s, "min. ESS: "), strs)
+        @test length(finals) == 1
+        @test startswith(only(finals), "min. ESS: $(WarmupHMC.short_string(minimum(fit.ess))), divergent: ")
+        # Non-vacuous: the working frame's minimum prints differently.
+        @test WarmupHMC.short_string(minimum(fit.ess)) != WarmupHMC.short_string(minimum(working))
+        ess_labels = filter(s -> endswith(s, " samples.") && occursin(" from ", s), strs)
+        @test last(ess_labels) == WarmupHMC._ess_label(fit.ess) * " from $n samples."
+        @test WarmupHMC._ess_label(working) * " from $n samples." in ess_labels
     end
 
     @testset "cooperative_warmup_mcmc: per-chain results" begin
         for (lpdf, kw) in ((target, (;)), (funnel_rp(), (; nonlinear_adapt=false)))
+            cap = CaptureProgress()
             out = cooperative_warmup_mcmc(Xoshiro(1), lpdf;
-                n_chains=2, n_cores=1, n_draws=300, n_evaluations_budget=400_000, kw...)
+                n_chains=2, n_cores=1, n_draws=300, n_evaluations_budget=400_000,
+                progress=_Treebars.ProgressNode(cap), kw...)
             estimated = [r for r in out.results if size(r.posterior_position, 2) > 10]
             @test !isempty(estimated)
+            strs = filter(x -> x isa AbstractString, [x isa Pair ? x.second : x for x in cap.seen])
             for r in estimated
                 @test r.ess == reference_ess(r.posterior_position)
+                # Each chain node finishes with its returned draws' minimum.
+                n = size(r.posterior_position, 2)
+                summary = "$n draws, min. ESS: $(WarmupHMC.short_string(minimum(r.ess))), divergent: "
+                @test any(s -> occursin(": " * summary, s), strs)
+                @test WarmupHMC._ess_label(r.ess) * " from $n samples." in strs
+            end
+            if lpdf isa ReparametrizedProblem
+                # Non-vacuous: some chain's working-frame minimum prints differently.
+                @test any(estimated) do r
+                    WarmupHMC.short_string(minimum(r.ess)) !=
+                        WarmupHMC.short_string(minimum(reference_ess(source_draws(r.posterior_position))))
+                end
             end
         end
     end

@@ -112,7 +112,8 @@ _transition_progress!(progress, counter, chain) = update_progress!(progress, cou
     total_transition_counter=Speed(chain.total_transition_counter, time_ns()-chain.start_time),
     total_evaluation_counter=Speed(chain.total_evaluation_counter, time_ns()-chain.start_time),
 )
-# At the end of a window that retained more than 10 draws.
+# At the end of a window that retained more than 10 draws, in the sampler's
+# working frame, and once more from the returned `ess` when a chain finishes.
 _ess_progress!(::Nothing, chain) = nothing
 _ess_progress!(progress, chain) = update_progress!(progress, nothing;
     ess=_ess_label(chain.ess) * " from $(chain.n_samples) samples.",

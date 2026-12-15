@@ -22,28 +22,76 @@ function _warn_runtime_selection(completion)
     nothing
 end
 
-"An unmet completion quorum. `outcome` contains the settled results and every chain's disposition."
+"""
+A completion run that did not succeed. `outcome` contains the settled results
+and every chain's disposition.
+
+The message names the cause. Too few chains completed: the quorum is unmet.
+Enough chains completed but the run did not end on its own rule (the chart
+route's `stop_reason = :stopped` or `:status`): it says so rather than reporting
+a quorum shortfall. Each stuck chain is named with its `stuck_reason`.
+"""
 struct CompletionQuorumError{T} <: Exception
     outcome::T
 end
 Base.showerror(io::IO, e::CompletionQuorumError) = print(io,
-    "Completion quorum unmet: ", e.outcome.completion.n_completed, " of ",
-    e.outcome.completion.min_completed, " required chains completed",
+    _quorum_headline(e.outcome.completion), _stop_note(e.outcome.completion),
     _stuck_note(e.outcome.completion), _failed_note(e.outcome.completion),
     ". Inspect `outcome.completion.chains`.")
-# A run recorded before the admission checks has no stuck chains to name. A chain
-# left out while it was still warming up was judged before it reached `n_draws`,
-# so it carries no `divergent_fraction`.
+
+# A completion record from this sampler throws only below its quorum. The chart
+# route (PreWarmupHMC's extension) also throws when a stop request or a nonzero
+# status ended the run, however many chains it counted, and that is no quorum
+# shortfall.
+_quorum_headline(c) = c.n_completed < c.min_completed ?
+    "Completion quorum unmet: $(c.n_completed) of $(c.min_completed) required chains completed" :
+    "Completion run failed with $(c.n_completed) chains completed, enough for its quorum of $(c.min_completed)"
+
+# Why the run ended, when that was not its own end rule. This sampler records
+# `:quorum_unmet`, whose headline says everything; so does a record without a
+# `stop_reason`.
+_stop_note(c) = begin
+    reason = get(c, :stop_reason, nothing)
+    reason === :stopped && return "; a stop request ended the run before its end rule did (`stop_reason = :stopped`)"
+    reason === :status && return "; the run ended with status $(something(get(c, :status, nothing), "unknown")), " *
+        "not by its end rule (`stop_reason = :status`)"
+    reason in (nothing, :quorum_unmet, :quorum_reached, :all_completed, :evidence) ? "" :
+        "; the run ended with `stop_reason = :$reason`"
+end
+
+# Each stuck chain, grouped by why it was left out, in `stuck_chain_indices`
+# order. A run recorded before the admission checks has no stuck chains to name.
 _stuck_note(c) = begin
     stuck = get(c, :stuck_chain_indices, Int[])
     isempty(stuck) && return ""
-    warming = Int[ch.chain_index for ch in get(c, :chains, ())
-                  if ch.status === :stuck && isnothing(get(ch, :divergent_fraction, 0.0))]
-    finished = Int[i for i in stuck if i ∉ warming]
-    (isempty(finished) ? "" : "; left out as stuck after reaching `n_draws`: $finished") *
-    (isempty(warming) ? "" :
-        "; left out during warm-up, their step size collapsed below their siblings': $warming")
+    entries = Dict(ch.chain_index => ch for ch in get(c, :chains, ()))
+    groups = Pair{String,Vector{Int}}[]
+    for i in stuck
+        text = _stuck_text(get(entries, i, nothing))
+        k = findfirst(g -> first(g) == text, groups)
+        isnothing(k) ? push!(groups, text => [i]) : push!(last(groups[k]), i)
+    end
+    join("; left out $text: $indices" for (text, indices) in groups)
 end
+
+# This sampler's reasons, then the chart route's. A chain left out while it was
+# still warming up was judged before it reached `n_draws`, so it carries no
+# `divergent_fraction`; that is also how an entry without a `stuck_reason` is read.
+_stuck_text(::Nothing) = "as stuck"
+_stuck_text(ch) = _stuck_text(get(ch, :stuck_reason, nothing), get(ch, :divergent_fraction, 0.0))
+_stuck_text(::Nothing, divergent_fraction) = isnothing(divergent_fraction) ?
+    _stuck_text(:stepsize, nothing) : "as stuck after reaching `n_draws`"
+_stuck_text(reason, divergent_fraction) = "as stuck (`stuck_reason = $(repr(reason))`)"
+_stuck_text(reason::Symbol, divergent_fraction) =
+    reason === :stepsize && isnothing(divergent_fraction) ?
+        "during warm-up, their step size collapsed below their siblings'" :
+    reason === :stepsize ? "after reaching `n_draws` with a step size more than `stuck_stepsize_ratio` times smaller than their siblings'" :
+    reason === :divergence ? "after reaching `n_draws` with a divergent fraction above `max_admitted_divergent_fraction`" :
+    reason === :low_mass ? "after reaching `n_draws` with a log mass too far below the best sibling's" :
+    reason === :not_finite ? "with a log density that is not finite where they ended" :
+    reason === :warming ? "still in warm-up when the run ended" :
+    reason === :lagging ? "with too few kept draws to count when the run ended" :
+    "as stuck (`stuck_reason = $(repr(reason))`)"
 # A failed chain's exception is otherwise visible only in `outcome.completion.chains`,
 # so the quorum error carries the first line of each (snag centred-latent-l-16f7838d:
 # a chain whose target broke failed with a message that named the cause).

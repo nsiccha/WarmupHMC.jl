@@ -87,7 +87,7 @@ rev = "main"
 
 [sources.ReparametrizableDistributions]
 url = "https://github.com/nsiccha/ReparametrizableDistributions.jl"
-rev = "65292283d6d5399971f20be3bb9f3c8fa3446790"
+rev = "1724b6454d3c1e4b81a441aa759d88a1f5e12bbf"
 
 # Our maintained `dogfood` fork includes `save_trace=false` (upstream draft
 # mlcolab/Pathfinder.jl#437): Pathfinder scores each fit as its iterate is

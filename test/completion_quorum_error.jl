@@ -70,7 +70,7 @@ end
     chains = [_chain(1; status=:completed, divergent_fraction=0.0),
               _chain(2; status=:completed, divergent_fraction=0.0),
               _chain(3; stuck_reason=:warming, divergent_fraction=nothing)]
-    m = _message(_record(n_completed=2, min_completed=2, stuck=[3], chains,
+    m = _message(_record(n_completed=2, min_completed=2, stuck=[3], chains=chains,
         stop_reason=:stopped, stopped=true, status=0))
     @test startswith(m, "Completion run failed with 2 chains completed, enough for its quorum of 2; " *
                         "a stop request ended the run before its end rule did (`stop_reason = :stopped`); " *

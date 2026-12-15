@@ -78,13 +78,27 @@ try
     end
 
     @testset "adaptive_warmup_mcmc: ReparametrizedProblem reports the model frame" begin
+        cap = CaptureProgress()
         fit = adaptive_warmup_mcmc(Xoshiro(3), funnel_rp(); n_draws=400,
-            nonlinear_adapt=false, monitor_ess=true, progress=nothing)
+            nonlinear_adapt=false, monitor_ess=true, progress=_Treebars.ProgressNode(cap))
         y = fit.posterior_position
+        n = size(y, 2)
         @test fit.ess == reference_ess(y)
         working = reference_ess(source_draws(y))
         @test fit.ess[1] == working[1]
         @test fit.ess[2] != working[2]
+        # The finished node describes the returned draws (decision `1ws8a55`):
+        # its final message's minimum and its last `ess` label are the model
+        # frame's, where each window's label was the working frame's.
+        strs = filter(x -> x isa AbstractString, [x isa Pair ? x.second : x for x in cap.seen])
+        finals = filter(s -> startswith(s, "min. ESS: "), strs)
+        @test length(finals) == 1
+        @test startswith(only(finals), "min. ESS: $(WarmupHMC.short_string(minimum(fit.ess))), divergent: ")
+        # Non-vacuous: the working frame's minimum prints differently.
+        @test WarmupHMC.short_string(minimum(fit.ess)) != WarmupHMC.short_string(minimum(working))
+        ess_labels = filter(s -> endswith(s, " samples.") && occursin(" from ", s), strs)
+        @test last(ess_labels) == WarmupHMC._ess_label(fit.ess) * " from $n samples."
+        @test WarmupHMC._ess_label(working) * " from $n samples." in ess_labels
     end
 
     @testset "cooperative_warmup_mcmc: per-chain results" begin

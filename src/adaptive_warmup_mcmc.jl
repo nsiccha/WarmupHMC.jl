@@ -2083,6 +2083,18 @@ _ess_label(ess) = short_string(sort(ess))
 _returned_ess(monitored, draws, monitor_ess) =
     monitor_ess && size(draws, 2) > 10 ? _coordinate_ess(draws) : monitored
 
+# A finished chain node describes the draws returned beside it. `ess` is what
+# `_returned_ess` gave for those `n` draws: when it was recomputed (more than 10
+# draws), the `ess` label is refreshed from it, and the final message's minimum
+# is always its minimum. For a reparametrized target that is the model frame,
+# while each window's label, the checkpoints and the stopping rules keep the
+# sampler's working frame (decision `1ws8a55`).
+_final_chain_progress!(progress, state, ess, n) = begin
+    state.monitor_ess && n > 10 && _ess_progress!(progress, (; ess, n_samples=n))
+    update_progress!(progress, (state.monitor_ess ? "min. ESS: $(short_string(_min_ess(ess))), " : "") *
+        "divergent: $(short_string(100 * state.n_divergent_samples / state.n_samples))%")
+end
+
 # One warm-up/sampling window ("big iteration"): the inner transition loop plus
 # the end-of-window step-size freeze, variance-condition check, and (on restart)
 # reparametrization + transformation reselection. Mutates `state` in place;
@@ -2281,11 +2293,10 @@ _finish_outer_iteration!(state::AWMState) = begin
     state
 end
 
-# Final progress line, back-transform the posterior draws into the original
-# parametrization, and assemble the returned NamedTuple.
+# Back-transform the posterior draws into the original parametrization, write
+# the final progress line, and assemble the returned NamedTuple.
 finalize_warmup!(state::AWMState) = begin
     (; progress, recording_lpdf, lpdf) = state
-    update_progress!(progress, (state.monitor_ess ? "min. ESS: $(short_string(_min_ess(state.ess))), " : "") * "divergent: $(short_string(100*state.n_divergent_samples/state.n_samples))%")
     # NOT gated on `nonlinear_adapt`. That flag gates whether the centering is
     # FITTED; it must not gate whether the returned draws are reported in the
     # model's own parametrization. The sampler works in the reparametrizer's
@@ -2301,6 +2312,8 @@ finalize_warmup!(state::AWMState) = begin
     # `ReparametrizedProblem` carrying no spec.
     handoff = _centering_handoff(recording_lpdf.leaves, state)
     reparametrize!(lpdf, recording_lpdf.posterior_position, state.posterior_log_density)
+    ess = _returned_ess(state.ess, recording_lpdf.posterior_position, state.monitor_ess)
+    _final_chain_progress!(progress, state, ess, size(recording_lpdf.posterior_position, 2))
     (;
         _centering_result(recording_lpdf.leaves)...,
         handoff...,
@@ -2310,7 +2323,7 @@ finalize_warmup!(state::AWMState) = begin
         posterior_position=recording_lpdf.posterior_position,
         posterior_gradient=recording_lpdf.posterior_gradient,
         posterior_log_density=state.posterior_log_density,
-        ess=_returned_ess(state.ess, recording_lpdf.posterior_position, state.monitor_ess),
+        ess,
         scale_options=state.scale_options,
         active_transformation=state.active_transformation,
         adaptation=state.adaptation,

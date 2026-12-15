@@ -374,10 +374,8 @@ end
                                     m, AutoEnzyme(); scoring_plan=plan)
     W._arbitrate_blocks!(planned, old, P, G)
     @test W.reparametrizer(planned).chains[1].phi == fill(0.9, T)
-    # The same chain among 1500 coordinates it does not touch: each adds a term of
-    # at least 1 to every trial, and over the whole frame they dilute the chain's
-    # misfit below the margin. The trials are compared over the coordinates they
-    # change.
+    # The same chain among 1500 untouched coordinates. Their unchanged terms
+    # dilute the chain's misfit below the margin in the whole-frame loss.
     wide = LevelWalk(zeros(T), falses(T), 1.0, 0.7, -4.0, 1.0, 0.75, 0.02, 1500)
     Xw = prior_draws(wide, 1000; rng=Xoshiro(7))
     among = IndexedReparametrization([]; chains=[level_chain(wide; phi=0.9, c=0.5)])

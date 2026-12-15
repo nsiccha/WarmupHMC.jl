@@ -3321,13 +3321,14 @@ given to all its pairs; under `scale_centering = true`, the block's midpoints)
 by the loss the diagonal metric fits: the mean over all coordinates of
 std(position) · std(gradient), ≈ 1 where a frame fits, on the retained states
 moved into the trial frame. A block-wide candidate replaces the per-pair choice
-only when it lowers that loss by 10%. Blocks are decided in the order of their
-first pair. Every [`MarkovChain`](@ref) is checked the same way before them, as
-a whole, against its exact endpoints and its shares refitted in its chosen
-frame's units, with the loss taken over the coordinates its trials change (at
-most 32 groups of consecutive chains per stage; see `MarkovChain`). At most 32 blocks (the largest) and 500 retained states take part,
-one transport of the states per candidate and block, so the cost is linear in
-the dimension. A [`CandidateScoringPlan`](@ref) or a
+only if `1.1 * candidate_loss < per_pair_loss`. Blocks are decided in the order
+of their first pair. Before the blocks, each [`MarkovChain`](@ref) is checked
+as a whole against its exact endpoints and its shares refitted in the chosen
+frame's units. The same margin applies to the mean over coordinates whose
+loss terms change across trials. Each stage checks at most 32 groups of
+consecutive chains and the 32 largest blocks. Each trial transports at most
+500 retained states once, so the cost is linear in the dimension.
+A [`CandidateScoringPlan`](@ref) or a
 [`WindowSelectionPlan`](@ref) keeps its own choice. On a joint model whose
 sites' natural level and Cs-137 inventory are coupled through the data (snag
 `warmuphmc-0-3-4-aeb3d521`), the per-pair choices differed between chains and

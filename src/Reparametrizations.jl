@@ -2242,19 +2242,19 @@ end
 #   choice it would make without them.
 #
 # The loss is taken over the coordinates the trials change (`_chain_choice`), and
-# an alternative replaces the learned controls only when it lowers that loss by
-# `_BLOCK_ARBITRATION_MARGIN`. Each trial is one transport of at most
-# `_ARBITRATION_COLUMNS` pool states, at most five per group, so the cost stays
-# linear in the dimension.
+# the learned loss must exceed the alternative's by the factor
+# `_BLOCK_ARBITRATION_MARGIN`. The learned controls and up to five alternatives
+# each transport at most `_ARBITRATION_COLUMNS` pool states once per group,
+# so the cost stays linear in the dimension.
 const _MAX_ARBITRATED_CHAIN_GROUPS = 32
 
 # The index of the chosen trial among a chain group's trials, given each one's
 # per-coordinate terms; the first trial is the learned controls.
 #
-# A coordinate no trial changes adds the same term to each, at least 1 (every
-# coordinate's std(position) * std(gradient) is: the gradient `g` of the log
-# density has `Cov(x_i, g_i) = -1` by integration by parts, and Cauchy-Schwarz
-# bounds that by the product of the standard deviations). Averaged over the whole
+# A coordinate no trial changes adds the same term to each. In the population,
+# when integration by parts gives Cov(x_i, g_i) = -1, Cauchy-Schwarz bounds the
+# product of the standard deviations below by 1. A finite pool need not satisfy
+# that bound. Averaged over the whole
 # frame, such coordinates dilute the chain's misfit below the margin: on the weak
 # factor (75 states of 194 coordinates, a representative pool) the innovation's
 # whole-frame loss was 7% below the learned controls' and did not replace them,

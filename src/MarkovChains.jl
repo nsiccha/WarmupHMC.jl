@@ -40,9 +40,9 @@ regression of `w_t` on `m_t` over the window's evidence, bounded to `[0, 1]`
 conditional slope lies), then `c_t` is chosen on the grid `range(0, 1, 11)` by
 the default criterion of
 [`candidate_scoring_losses`](@ref), the smallest position–gradient correlation,
-with the gradients taken in the frame of the new `phi`. A chain thus ends up
-centred where observations pin its states and close to the innovation where they
-do not, such as in an unobserved stretch.
+with the gradients taken in the frame of the new `phi`. The aim is to centre
+states that observations pin down and approach the innovation where the
+observations give little information, such as in an unobserved stretch.
 
 Neither step sees what a share `phi_t < 1` does where the sampled scale is
 small: the coordinate keeps `(1 - phi_t) m_t exp((c_t - 1) log_scale_t)`,
@@ -55,13 +55,14 @@ loss a diagonal metric fits on the retained states moved into each trial
 frame, against the two exact endpoints, the innovation `(1, 0)` and the state
 as written `(0, 1)` (with a reference also the state relative to it,
 `(phi, psi, c) = (0, 1, 1)`), and against the shares refitted to minimize the
-variance of each state's chosen coordinate. The loss is taken over the
-coordinates the trials change: the states and the coordinates the chain's
-scale, location and reference read. Every other coordinate adds the same term,
-at least 1, to every trial, and over the whole frame those terms hid the
-misfit (in the snag's 194 coordinates, a 7% lower loss for a frame that
-sampled 2–3 times as efficiently). An alternative replaces the choice only when
-it lowers that loss by 10%. A [`CandidateScoringPlan`](@ref) or
+variance of each state's chosen coordinate. The comparison includes only
+coordinates whose loss term changes across trials, including any affected
+scale, location and reference coordinates. In the 194-coordinate example,
+including unchanged terms reduced the apparent gain to 7% for a frame that
+sampled 2–3 times as efficiently. The best alternative replaces the per-state
+choice only if `1.1 * alternative_loss < per_state_loss`. The check can still
+miss a poor fit at small scales if the retained states never reach them.
+A [`CandidateScoringPlan`](@ref) or
 [`WindowSelectionPlan`](@ref) keeps its own choice.
 
 # Absolute readings with an offset

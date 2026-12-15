@@ -39,13 +39,21 @@ Base.showerror(io::IO, e::CompletionQuorumError) = print(io,
     _stuck_note(e.outcome.completion), _failed_note(e.outcome.completion),
     ". Inspect `outcome.completion.chains`.")
 
+_chain_noun(n) = n == 1 ? "chain" : "chains"
+
 # A completion record from this sampler throws only below its quorum. The chart
 # route (PreWarmupHMC's extension) also throws when a stop request or a nonzero
 # status ended the run, however many chains it counted, and that is no quorum
 # shortfall.
-_quorum_headline(c) = c.n_completed < c.min_completed ?
-    "Completion quorum unmet: $(c.n_completed) of $(c.min_completed) required chains completed" :
-    "Completion run failed with $(c.n_completed) chains completed, enough for its quorum of $(c.min_completed)"
+function _quorum_headline(c)
+    (; n_completed, min_completed) = c
+    if n_completed < min_completed
+        return "Completion quorum unmet: $n_completed of $min_completed required " *
+               "$(_chain_noun(min_completed)) completed"
+    end
+    "Completion run failed with $n_completed $(_chain_noun(n_completed)) completed, " *
+        "enough for its quorum of $min_completed"
+end
 
 # Why the run ended, when that was not its own end rule. This sampler records
 # `:quorum_unmet`, whose headline says everything; so does a record without a

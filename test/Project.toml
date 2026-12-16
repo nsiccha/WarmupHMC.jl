@@ -45,7 +45,7 @@ Treebars = "0.1"
 # (test/README.md). Move both entries together; CI reads the root entry.
 [sources.Pathfinder]
 url = "https://github.com/nsiccha/Pathfinder.jl"
-rev = "2bca4aa6468290fb0e542da41faccc9f3039c46f"
+rev = "4168a50a0a6ae5cb8ecd450e5255b22dcbf296b0"
 
 # Enzyme's maintained `dogfood` line, Enzyme and EnzymeCore from ONE commit
 # (enzyme-use, "The dogfood line"). That commit declares its native libEnzyme

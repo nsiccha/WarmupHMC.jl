@@ -22,8 +22,9 @@ resolving. The same setup serves `web/src/test`, `web`, `web/app`, `bench`, `ben
 
 - **Pathfinder** must be the fork that the package's `Project.toml` pins in
   `[sources]`: `nsiccha/Pathfinder.jl` at
-  `2bca4aa6468290fb0e542da41faccc9f3039c46f` on `dogfood`. Its `save_trace=false` keeps no
-  per-iteration history. The fork has the same version number as the
+  `4168a50a0a6ae5cb8ecd450e5255b22dcbf296b0` on `dogfood`. This revision
+  allows FlexiChains 0.7 when a consumer installs it and keeps no per-iteration
+  history with `save_trace=false`. The fork has the same version number as the
   registered 0.10.9, so `[compat]` cannot tell them apart.
   - `test/Project.toml` carries the same `[sources]` entry, so on Julia 1.11
     and later the test environment takes the fork without this step.

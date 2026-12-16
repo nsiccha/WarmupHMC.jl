@@ -123,11 +123,13 @@ WarmupHMC._unsafe_concurrent_gradients(::AutoEnzyme) =
 # On Julia 1.10 the sweep below reaches `chain.curves` through a call dispatched at
 # run time, and Reverse added derivatives into the arrays of that field although
 # the chain is `Const` (Enzyme snag `reverse-writes-i-948aad77`). Dogfood carries the
-# repair from `5296a321`. Julia 1.12 and 1.13 do not compile that shape; 1.11 was not
-# measured, so it asks for the repair too.
+# repair from `5296a321`. Julia 1.13 does not compile that shape, but there the
+# registered Enzyme 0.13.224 returned a NaN derivative in the log-scale of a widened
+# chain and failed the scale-dependent items with `EnzymeRuntimeActivityError`
+# (test.yml run 49840588145, macOS and Windows), so every Julia asks for the repair.
 WarmupHMC._unsafe_scale_dependent_chains(::AutoEnzyme) =
-    VERSION >= v"1.12" || _has_enzyme_repair(:boxed_constant_argument_slot) ? nothing :
-    "On Julia $VERSION this Enzyme ($(pkgversion(Enzyme)), loaded from $(pkgdir(Enzyme))) " *
+    _has_enzyme_repair(:boxed_constant_argument_slot) ? nothing :
+    "This Enzyme ($(pkgversion(Enzyme)), loaded from $(pkgdir(Enzyme))) " *
     "lacks the repair `boxed_constant_argument_slot`."
 _has_enzyme_repair(name) =
     isdefined(Enzyme, :has_dogfood_repair) && Enzyme.has_dogfood_repair(name)

@@ -151,9 +151,10 @@ by default warm-up too and keeps its controls with `nonlinear_adapt = false`;
 build one with the recorded `midpoint` and `kappa` to reuse a selected frame.
 A chain with a `reference` takes no midpoints.
 
-On Julia before 1.12, an Enzyme without the repair `boxed_constant_argument_slot`
-(registered releases lack it) can change these controls while it differentiates
-the chain. [`ReparametrizedProblem`](@ref) therefore refuses such a chain there.
+An Enzyme without the repair `boxed_constant_argument_slot` (registered releases
+lack it) can change these controls while it differentiates the chain on Julia
+1.10, and returned a NaN derivative on Julia 1.13.
+[`ReparametrizedProblem`](@ref) therefore refuses such a chain with it.
 The `dogfood` branch of https://github.com/nsiccha/Enzyme.jl carries the repair
 from `5296a321`.
 
@@ -356,7 +357,7 @@ function _refuse_unsafe_scale_dependent_chains(ir, backend)
         "gradient can add derivatives into the chain's own `midpoint` and `kappa`, so the " *
         "map changes while the chain samples and the draws are silently wrong. Use Enzyme " *
         "from the `dogfood` branch of https://github.com/nsiccha/Enzyme.jl (5296a321 or " *
-        "later), which carries the repair, or Julia 1.12 or later."))
+        "later), which carries the repair."))
 end
 # The same chain, able to take scale-dependent controls (all constant for now):
 # `scale_centering = true` selects on such a copy.

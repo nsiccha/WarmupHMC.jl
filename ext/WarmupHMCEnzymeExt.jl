@@ -119,6 +119,19 @@ WarmupHMC._unsafe_concurrent_gradients(::AutoEnzyme) =
     "This Enzyme ($(pkgversion(Enzyme)), loaded from $(pkgdir(Enzyme))) lacks the " *
     "concurrent-GC repair: `Enzyme.Compiler.RestoreSafepointEffectsPass` is not defined."
 
+# Enzyme's own check of the repair that a chain with scale-dependent controls needs.
+# On Julia 1.10 the sweep below reaches `chain.curves` through a call dispatched at
+# run time, and Reverse added derivatives into the arrays of that field although
+# the chain is `Const` (Enzyme snag `reverse-writes-i-948aad77`). Dogfood carries the
+# repair from `5296a321`. Julia 1.12 and 1.13 do not compile that shape; 1.11 was not
+# measured, so it asks for the repair too.
+WarmupHMC._unsafe_scale_dependent_chains(::AutoEnzyme) =
+    VERSION >= v"1.12" || _has_enzyme_repair(:boxed_constant_argument_slot) ? nothing :
+    "On Julia $VERSION this Enzyme ($(pkgversion(Enzyme)), loaded from $(pkgdir(Enzyme))) " *
+    "lacks the repair `boxed_constant_argument_slot`."
+_has_enzyme_repair(name) =
+    isdefined(Enzyme, :has_dogfood_repair) && Enzyme.has_dogfood_repair(name)
+
 # Add into `gradient` the pairs' terms of the gradient in `x` of
 # `ljac(x) + dot(ybar, y(x))`, where `y` is `y(x)`, read and never written. `ybar`
 # is consumed at the pairs' coordinates, and what their frames read is added to it;
@@ -182,7 +195,7 @@ end
 # One chain's share of `_reparam_objective`: its log-Jacobian plus each state's
 # seed times its model value, by the map's own walk.
 _chain_objective(chain, seed, x, pattern) =
-    _chain_walk!(nothing, seed, chain, chain.phi, chain.psi, chain.c, x,
+    _chain_walk!(nothing, seed, chain, chain.phi, chain.psi, chain.c, chain.curves, x,
                  _chain_frames(chain, x, pattern))
 
 # Accumulate into `gradient` the chains' terms of the gradient of
@@ -209,7 +222,7 @@ end
 # its recovered source value, by the inverse's own walk. It reads only the model
 # point `m`.
 _chain_inverse_objective(chain, seed, m, pattern) =
-    _chain_unwalk!(nothing, seed, chain, chain.phi, chain.psi, chain.c, m,
+    _chain_unwalk!(nothing, seed, chain, chain.phi, chain.psi, chain.c, chain.curves, m,
                    _chain_frames(chain, m, pattern))
 
 # The inverse reads the chains' frames and previous states off the model point

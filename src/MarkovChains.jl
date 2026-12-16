@@ -13,7 +13,7 @@
 """
     MarkovChain(states; log_scale, coefficient = 1.0, drift = 0.0, initial = 0.0,
                 reference = nothing, level = nothing, offset = nothing,
-                phi = 0.0, c = 1.0, psi = 0.0)
+                phi = 0.0, c = 1.0, psi = 0.0, midpoint = nothing, kappa = nothing)
 
 A latent Markov chain, such as a random walk, an AR(1) series or a discretely
 observed Ornstein–Uhlenbeck process, whose states warm-up centres adaptively,
@@ -40,9 +40,30 @@ regression of `w_t` on `m_t` over the window's evidence, bounded to `[0, 1]`
 conditional slope lies), then `c_t` is chosen on the grid `range(0, 1, 11)` by
 the default criterion of
 [`candidate_scoring_losses`](@ref), the smallest position–gradient correlation,
-with the gradients taken in the frame of the new `phi`. A chain thus ends up
-centred where observations pin its states and close to the innovation where they
-do not, such as in an unobserved stretch.
+with the gradients taken in the frame of the new `phi`. The aim is to centre
+states that observations pin down and approach the innovation where the
+observations give little information, such as in an unobserved stretch.
+
+Neither step sees what a share `phi_t < 1` does where the sampled scale is
+small: the coordinate keeps `(1 - phi_t) m_t exp((c_t - 1) log_scale_t)`,
+which grows as the scale falls when `m_t` is far from zero, and moves every
+state's coordinate with the scale (snag `markovchain-leve-166430a8`: shares of
+0.87–0.98 on a weak shared factor around 0.75 gave 28 bulk ESS per chain where
+the innovation gave 238). So each chain's per-state choice is then checked as
+a whole, as blocks of pairs are (see [`adaptive_warmup_mcmc`](@ref)), by the
+loss a diagonal metric fits on the retained states moved into each trial
+frame, against the two exact endpoints, the innovation `(1, 0)` and the state
+as written `(0, 1)` (with a reference also the state relative to it,
+`(phi, psi, c) = (0, 1, 1)`), and against the shares refitted to minimize the
+variance of each state's chosen coordinate. The comparison includes only
+coordinates whose loss term changes across trials, including any affected
+scale, location and reference coordinates. In the 194-coordinate example,
+including unchanged terms reduced the apparent gain to 7% for a frame that
+sampled 2–3 times as efficiently. The best alternative replaces the per-state
+choice only if `1.1 * alternative_loss < per_state_loss`. The check can still
+miss a poor fit at small scales if the retained states never reach them.
+A [`CandidateScoringPlan`](@ref) or
+[`WindowSelectionPlan`](@ref) keeps its own choice.
 
 # Absolute readings with an offset
 
@@ -96,6 +117,46 @@ reference that the readings do not use costs nothing: `psi` then fits to zero.
 The reference must be exactly the state the readings are relative to; the
 consumer knows it from its likelihood.
 
+# Controls that follow the sampled scale
+
+Constant controls fit one scale. When the scale's posterior spans orders of
+magnitude, the Gaussian conditional of a state given its location is the
+innovation where the scale is small and the reading where it is large. A
+state with a finite `midpoint_t` (`μ`) and location `kappa_t` (`κ`) uses, at
+`q = exp(log_scale_t)`,
+
+```
+f = phi_t / (1 + (q / exp(μ))^2)
+x_t = (w_t - f m_t - (1 - f) κ) * sqrt(1 + (q / exp(μ))^2) / exp((1 - c_t) log_scale_t)
+```
+
+which at `(phi_t, c_t) = (1, 0)` is `(w_t - f m_t - (1 - f) κ) / (q sqrt(f))`:
+the standardized Gaussian conditional of a state whose observations put it at
+`κ` with precision `exp(-2μ)`, at every scale. Its log-Jacobian term is
+`(1 - c_t) log_scale_t - log1p((q / exp(μ))^2) / 2`. With an `offset`, `κ` is
+relative to the reading's offset. A `midpoint_t` of `Inf` (with `kappa_t = 0`)
+is the constant rule exactly.
+
+[`adaptive_warmup_mcmc`](@ref)`(rng, lpdf; scale_centering = true)` selects
+them on a copy of every chain without a reference whose `log_scale` is
+callable: at a restarting window such a state, if its log-scale varies over the
+evidence, scores eleven midpoints placed on its log-scales as a pair's
+[`ScaleCentered`](@ref) midpoints are, each with the location `κ` minimizing
+the variance of its coordinate, instead of the eleven constants, and takes
+`(phi_t, c_t) = (1, 0)` with the winner. The whole-chain check then also
+compares the constant choice. Default warm-up scores no scale-dependent
+candidate for a chain built without `midpoint`. A chain built with `midpoint`
+(one number, or a vector with one entry per state) is adapted among midpoints
+by default warm-up too and keeps its controls with `nonlinear_adapt = false`;
+build one with the recorded `midpoint` and `kappa` to reuse a selected frame.
+A chain with a `reference` takes no midpoints.
+
+On Julia before 1.12, an Enzyme without the repair `boxed_constant_argument_slot`
+(registered releases lack it) can change these controls while it differentiates
+the chain. [`ReparametrizedProblem`](@ref) therefore refuses such a chain there.
+The `dogfood` branch of https://github.com/nsiccha/Enzyme.jl carries the repair
+from `5296a321`.
+
 # Arguments
 
 `log_scale`, `coefficient`, `drift`, `initial`, `level` and `offset` are each a `Real`
@@ -125,10 +186,14 @@ for two of them is shared the same way.
 `phi`, `c` and `psi` are the starting controls, one number for every state or a
 vector with one entry per state; the default is the state, shifted by `offset`
 when supplied. `psi` needs a
-reference and is zero there. `nonlinear_adapt = false` keeps them fixed.
+reference and is zero there. `midpoint` and `kappa` are the starting
+scale-dependent controls (see above); `kappa` needs `midpoint` and defaults to
+zero. `nonlinear_adapt = false` keeps them fixed.
 Adaptation writes the controls in place: after an adaptive run, `chain.phi`,
-`chain.c` and `chain.psi` hold them. Checkpoints record the controls and a copy
-of each chain's ordered `states` under `reparam_sources`.
+`chain.c` and `chain.psi` hold them, and `chain.curves.midpoint` and
+`chain.curves.kappa` for a chain built with `midpoint`. Checkpoints record the
+controls and a copy of each chain's ordered `states` under `reparam_sources`,
+and `midpoint` and `kappa` where a state has a finite midpoint.
 
 # Examples
 
@@ -158,7 +223,7 @@ For absolute readings `base + w_t`, use `offset` instead:
 absolute = MarkovChain(1:600; log_scale = x -> x[601], offset = x -> x[602])
 ```
 """
-struct MarkovChain{L,R,D,I,V,B}
+struct MarkovChain{L,R,D,I,V,B,K}
     states::Vector{Int}
     log_scale::L
     coefficient::R
@@ -172,10 +237,25 @@ struct MarkovChain{L,R,D,I,V,B}
     phi::Vector{Float64}
     c::Vector{Float64}
     psi::Vector{Float64}
+    # Scale-dependent controls (`ChainCurves`), or `nothing` for a chain whose
+    # controls are constants, as every chain built without `midpoint` is: its
+    # map, gradient and selection then run exactly the constant-control code.
+    curves::K
 end
 
+# The scale-dependent controls of a chain that can take them: state `t`'s
+# midpoint `midpoint[t]` (`Inf` for a state with constant controls) and the
+# location `kappa[t]` the observations put it at (see `MarkovChain`).
+struct ChainCurves
+    midpoint::Vector{Float64}
+    kappa::Vector{Float64}
+end
+Base.copy(k::ChainCurves) = ChainCurves(copy(k.midpoint), copy(k.kappa))
+Base.:(==)(a::ChainCurves, b::ChainCurves) = a.midpoint == b.midpoint && a.kappa == b.kappa
+
 function MarkovChain(states; log_scale, coefficient=1.0, drift=0.0, initial=0.0,
-                     reference=nothing, level=nothing, offset=nothing, phi=0.0, c=1.0, psi=0.0)
+                     reference=nothing, level=nothing, offset=nothing, phi=0.0, c=1.0, psi=0.0,
+                     midpoint=nothing, kappa=nothing)
     s = collect(Int, states)
     isempty(s) && throw(ArgumentError("a MarkovChain needs at least one state"))
     allunique(s) || throw(ArgumentError(
@@ -183,6 +263,11 @@ function MarkovChain(states; log_scale, coefficient=1.0, drift=0.0, initial=0.0,
     isnothing(offset) || (isnothing(reference) && isnothing(level)) || throw(ArgumentError(
         "MarkovChain: `offset` describes absolute readings `offset_t + w_t`; " *
         "it cannot be combined with `reference` or `level` for relative readings"))
+    isnothing(midpoint) && !isnothing(kappa) && throw(ArgumentError(
+        "MarkovChain: `kappa` is the location of a scale-dependent state; pass `midpoint` with it"))
+    isnothing(midpoint) || isnothing(reference) || throw(ArgumentError(
+        "MarkovChain: scale-dependent controls (`midpoint`) are not available for a chain " *
+        "with a `reference`; its states keep constant controls"))
     if isnothing(reference)
         isnothing(level) || throw(ArgumentError(
             "MarkovChain: `level` is the offset of readings relative to the `reference` " *
@@ -212,8 +297,12 @@ function MarkovChain(states; log_scale, coefficient=1.0, drift=0.0, initial=0.0,
         "pass `reference` with it"))
     r == 0 || iszero(psi[r]) || throw(ArgumentError(
         "MarkovChain: `psi` must be zero at the reference state $r"))
+    curves = isnothing(midpoint) ? nothing :
+        ChainCurves(_chain_midpoints(midpoint, length(s)),
+                    _chain_controls(something(kappa, 0.0), length(s), :kappa))
     MarkovChain(s, log_scale, coefficient, drift, initial, r, level, offset,
-                _chain_controls(phi, length(s), :phi), _chain_controls(c, length(s), :c), psi)
+                _chain_controls(phi, length(s), :phi), _chain_controls(c, length(s), :c), psi,
+                curves)
 end
 
 function _chain_controls(value, n, name)
@@ -223,12 +312,58 @@ function _chain_controls(value, n, name)
     all(isfinite, v) || throw(ArgumentError("MarkovChain: `$name` must be finite"))
     v
 end
+# A midpoint is finite, or `Inf` for a state with constant controls.
+function _chain_midpoints(value, n)
+    v = value isa Real ? fill(Float64(value), n) : collect(Float64, value)
+    length(v) == n || throw(DimensionMismatch(
+        "MarkovChain: `midpoint` has $(length(v)) entries for $n states"))
+    all(m -> isfinite(m) || m == Inf, v) || throw(ArgumentError(
+        "MarkovChain: `midpoint` must be finite, or `Inf` for a state with constant controls"))
+    v
+end
 
 Base.copy(chain::MarkovChain) = MarkovChain(chain.states, chain.log_scale,
     chain.coefficient, chain.drift, chain.initial, chain.reference, chain.level, chain.offset,
-    copy(chain.phi), copy(chain.c), copy(chain.psi))
+    copy(chain.phi), copy(chain.c), copy(chain.psi), _copy_curves(chain.curves))
+_copy_curves(::Nothing) = nothing
+_copy_curves(k::ChainCurves) = copy(k)
 
 _has_reference(chain::MarkovChain) = chain.reference != 0
+_has_curves(chain::MarkovChain) = !isnothing(chain.curves)
+
+"""
+    _unsafe_scale_dependent_chains(backend) -> Union{Nothing,String}
+
+`nothing` when the gradients WarmupHMC takes with `backend` leave a chain's
+scale-dependent controls (`midpoint`, `kappa`) as they are; otherwise why not, in a
+sentence. `WarmupHMCEnzymeExt` answers for an Enzyme backend.
+"""
+_unsafe_scale_dependent_chains(backend) = nothing
+
+# Refuse, before any gradient, a map with scale-dependent chains that `backend`
+# would change while differentiating it: the density would move under the sampler
+# and the draws would come from no single map, with no error. The defect and its
+# repair are Enzyme's (Enzyme snag `reverse-writes-i-948aad77`), so this names the
+# repaired Enzyme rather than working around the defect, as
+# `_refuse_unsafe_concurrent_gradients` does. Maps without such chains never ask.
+function _refuse_unsafe_scale_dependent_chains(ir, backend)
+    any(c -> any(_has_curves, c.chains), _native_components(_indexed_map(ir))) || return nothing
+    reason = _unsafe_scale_dependent_chains(backend)
+    isnothing(reason) && return nothing
+    throw(ArgumentError(
+        "a MarkovChain whose controls follow its scale (built with `midpoint`, or widened " *
+        "by `scale_centering = true`) cannot be differentiated safely here. $reason Such a " *
+        "gradient can add derivatives into the chain's own `midpoint` and `kappa`, so the " *
+        "map changes while the chain samples and the draws are silently wrong. Use Enzyme " *
+        "from the `dogfood` branch of https://github.com/nsiccha/Enzyme.jl (5296a321 or " *
+        "later), which carries the repair, or Julia 1.12 or later."))
+end
+# The same chain, able to take scale-dependent controls (all constant for now):
+# `scale_centering = true` selects on such a copy.
+_with_curves(chain::MarkovChain) = MarkovChain(chain.states, chain.log_scale,
+    chain.coefficient, chain.drift, chain.initial, chain.reference, chain.level, chain.offset,
+    copy(chain.phi), copy(chain.c), copy(chain.psi),
+    ChainCurves(fill(Inf, length(chain.states)), zeros(length(chain.states))))
 
 # --- Validation, as part of `IndexedReparametrization`'s constructor -------------
 
@@ -328,15 +463,43 @@ _chain_share_pattern(chain::MarkovChain) = Val(_share_pattern(_chain_accessors(c
 @inline _shift(phi, location, psi, reference, ::Nothing) = _shift(phi, location, psi, reference)
 @inline _shift(phi, location, psi, reference, offset) =
     _shift(phi, location, psi, reference) - (1 - phi) * offset
+# A scale-dependent state's location `kappa` enters as a constant subtracted
+# from the reading offset: x = (w + b - kappa - share * (m + b - kappa)) / scale.
+@inline _located_shift(share, location, psi, reference, offset, ::Nothing) =
+    _shift(share, location, psi, reference, offset)
+@inline _located_shift(share, location, psi, reference, offset, kappa::Real) =
+    _shift(share, location, psi, reference, _less(offset, kappa))
+@inline _less(::Nothing, kappa) = -kappa
+@inline _less(offset, kappa) = offset - kappa
+
+# State `t`'s rule at the log-scale `log_scale` of its transition: the share of
+# its location it subtracts, its log step (the log-Jacobian term) and its fitted
+# location. Constant controls `(phi, c)` give `(phi, (1 - c) * log_scale)`, and
+# nothing else is computed for a chain built without `midpoint`. A
+# scale-dependent state `(midpoint, kappa)` multiplies the share by
+# `logistic(2 * (midpoint - log_scale))` and lowers the log step by
+# `log1pexp(2 * (log_scale - midpoint)) / 2`; at `(phi, c) = (1, 0)`, as
+# selection sets them, that is the Gaussian conditional
+# `(w - f m - (1 - f) kappa) / (q sqrt(f))` with `f = 1 / (1 + (q / exp(midpoint))^2)`
+# and `q = exp(log_scale)`. A midpoint of `Inf` is the constant rule exactly
+# (with `kappa = 0`).
+@inline _state_rule(phi, c, ::Nothing, log_scale) = phi, (1 - c) * log_scale, nothing
+@inline function _state_rule(phi, c, (midpoint, kappa)::Tuple, log_scale)
+    phi * logistic(2 * (midpoint - log_scale)),
+        (1 - c) * log_scale - log1pexp(2 * (log_scale - midpoint)) / 2, kappa
+end
+@inline _curve_at(::Nothing, t) = nothing
+@inline _curve_at(curves::ChainCurves, t) = (curves.midpoint[t], curves.kappa[t])
+
 # The model value of a state and its log-Jacobian term.
-@inline function _chain_step(phi, psi, c, location, log_scale, reference, xt, offset)
-    log_step = (1 - c) * log_scale
-    log_step, _shift(phi, location, psi, reference, offset) + xt * exp(log_step)
+@inline function _chain_step(phi, psi, c, curve, location, log_scale, reference, xt, offset)
+    share, log_step, kappa = _state_rule(phi, c, curve, log_scale)
+    log_step, _located_shift(share, location, psi, reference, offset, kappa) + xt * exp(log_step)
 end
 # The source value of a state and its inverse log-Jacobian term.
-@inline function _chain_unstep(phi, psi, c, location, log_scale, reference, yt, offset)
-    log_step = (1 - c) * log_scale
-    -log_step, (yt - _shift(phi, location, psi, reference, offset)) * exp(-log_step)
+@inline function _chain_unstep(phi, psi, c, curve, location, log_scale, reference, yt, offset)
+    share, log_step, kappa = _state_rule(phi, c, curve, log_scale)
+    -log_step, (yt - _located_shift(share, location, psi, reference, offset, kappa)) * exp(-log_step)
 end
 
 # Where the walks write their values (`nothing`: nowhere) and what they add to
@@ -350,12 +513,13 @@ end
 # Source to model: the log-Jacobian plus `seed` times the model values, writing
 # the model values into `y` (either may be `nothing`). The map, and the Enzyme
 # extension's objective, which differentiates this.
-function _chain_walk!(y, seed, chain, phi, psi, c, x, frames)
+function _chain_walk!(y, seed, chain, phi, psi, c, curves, x, frames)
     states = chain.states
     T = length(states)
     r = _chain_root(chain)
-    log_step, wr = _chain_step(phi[r], psi[r], c[r], frames[4], _per_state(frames[1], r),
-                               nothing, x[states[r]], _per_state(frames[6], r))
+    log_step, wr = _chain_step(phi[r], psi[r], c[r], _curve_at(curves, r), frames[4],
+                               _per_state(frames[1], r), nothing, x[states[r]],
+                               _per_state(frames[6], r))
     _record!(y, states[r], wr)
     total = zero(eltype(x)) + (log_step + _seeded(seed, states[r], wr))
     previous = wr
@@ -363,7 +527,8 @@ function _chain_walk!(y, seed, chain, phi, psi, c, x, frames)
         t = _walk_state(r, T, j)
         k = _walk_transition(r, t)
         neighbour = t == r - 1 ? wr : previous
-        log_step, yt = _chain_step(phi[t], psi[t], c[t], _transition_location(frames, k, neighbour),
+        log_step, yt = _chain_step(phi[t], psi[t], c[t], _curve_at(curves, t),
+                                   _transition_location(frames, k, neighbour),
                                    _per_state(frames[1], k), _reference_term(frames[5], wr, t),
                                    x[states[t]], _per_state(frames[6], t))
         _record!(y, states[t], yt)
@@ -376,20 +541,21 @@ end
 # Model to source: every location and the reference value are read off the model
 # point `target`, so the states need no order. The inverse, and the Enzyme
 # extension's inverse objective.
-function _chain_unwalk!(source, seed, chain, phi, psi, c, target, frames)
+function _chain_unwalk!(source, seed, chain, phi, psi, c, curves, target, frames)
     states = chain.states
     T = length(states)
     r = _chain_root(chain)
     wr = target[states[r]]
-    log_step, sr = _chain_unstep(phi[r], psi[r], c[r], frames[4], _per_state(frames[1], r),
-                                 nothing, wr, _per_state(frames[6], r))
+    log_step, sr = _chain_unstep(phi[r], psi[r], c[r], _curve_at(curves, r), frames[4],
+                                 _per_state(frames[1], r), nothing, wr, _per_state(frames[6], r))
     _record!(source, states[r], sr)
     total = zero(eltype(target)) + (log_step + _seeded(seed, states[r], sr))
     for j in 1:T-1
         t = _walk_state(r, T, j)
         k = _walk_transition(r, t)
         location = _transition_location(frames, k, target[states[_walk_neighbour(r, t)]])
-        log_step, st = _chain_unstep(phi[t], psi[t], c[t], location, _per_state(frames[1], k),
+        log_step, st = _chain_unstep(phi[t], psi[t], c[t], _curve_at(curves, t), location,
+                                     _per_state(frames[1], k),
                                      _reference_term(frames[5], wr, t), target[states[t]],
                                      _per_state(frames[6], t))
         _record!(source, states[t], st)
@@ -399,7 +565,10 @@ function _chain_unwalk!(source, seed, chain, phi, psi, c, target, frames)
 end
 
 _is_identity(chain::MarkovChain) =
-    isnothing(chain.offset) && all(iszero, chain.phi) && all(isone, chain.c) && all(iszero, chain.psi)
+    isnothing(chain.offset) && all(iszero, chain.phi) && all(isone, chain.c) &&
+    all(iszero, chain.psi) && _constant_curves(chain.curves)
+_constant_curves(::Nothing) = true
+_constant_curves(k::ChainCurves) = all(==(Inf), k.midpoint) && all(iszero, k.kappa)
 
 # Chains of different types come as a tuple. Every path that walks them goes
 # through a tuple element by element (recursion, or `map`, unrolled at compile
@@ -427,7 +596,7 @@ function _chain_forward_or_copy!(ljac, y, chain, x)
         end
         ljac
     else
-        ljac + _chain_walk!(y, nothing, chain, chain.phi, chain.psi, chain.c, x,
+        ljac + _chain_walk!(y, nothing, chain, chain.phi, chain.psi, chain.c, chain.curves, x,
                             _chain_frames(chain, x))
     end
 end
@@ -444,8 +613,8 @@ function _chain_inverse_or_copy!(ljac, source, chain, target)
         end
         ljac
     else
-        ljac + _chain_unwalk!(source, nothing, chain, chain.phi, chain.psi, chain.c, target,
-                              _chain_frames(chain, target))
+        ljac + _chain_unwalk!(source, nothing, chain, chain.phi, chain.psi, chain.c, chain.curves,
+                              target, _chain_frames(chain, target))
     end
 end
 
@@ -458,8 +627,14 @@ end
 function _chain_controls(chain::MarkovChain)
     controls = (; states=copy(chain.states), phi=copy(chain.phi), c=copy(chain.c))
     _has_reference(chain) && return (; controls..., reference=chain.reference, psi=copy(chain.psi))
-    isnothing(chain.offset) ? controls : (; controls..., offset=true)
+    isnothing(chain.offset) || (controls = (; controls..., offset=true))
+    _curve_controls(controls, chain.curves)
 end
+# Scale-dependent controls are recorded only where a state has one, so a chain
+# that selected constants everywhere records what a chain without them does.
+_curve_controls(controls, ::Nothing) = controls
+_curve_controls(controls, k::ChainCurves) = _constant_curves(k) ? controls :
+    (; controls..., midpoint=copy(k.midpoint), kappa=copy(k.kappa))
 function _restore_chain_controls!(chain::MarkovChain, controls, n)
     controls isa NamedTuple || throw(ArgumentError("expected recorded controls for chain $n"))
     # Older standalone indexed maps recorded only the length through phi and c.
@@ -474,20 +649,54 @@ function _restore_chain_controls!(chain::MarkovChain, controls, n)
     get(controls, :offset, false) == !isnothing(chain.offset) || throw(ArgumentError(
         "chain $n and its recorded controls disagree on the absolute-reading `offset`; " *
         "build the chains exactly as the run was given them"))
-    for key in (_has_reference(chain) ? (:phi, :c, :psi) : (:phi, :c))
+    curved = haskey(controls, :midpoint)
+    curved && !_has_curves(chain) && throw(ArgumentError(
+        "chain $n's recorded controls are scale-dependent (`midpoint`, `kappa`), but the " *
+        "chain was built without `midpoint`; build it with `midpoint = controls.midpoint` " *
+        "and `kappa = controls.kappa` to restore them"))
+    for key in (_has_reference(chain) ? (:phi, :c, :psi) : curved ? (:phi, :c, :midpoint, :kappa) : (:phi, :c))
         values = get(controls, key, nothing)
         values isa AbstractVector && length(values) == length(chain.states) ||
             throw(ArgumentError("chain $n needs one $key control per state ($(length(chain.states)))"))
     end
+    if curved
+        all(m -> isfinite(m) || m == Inf, controls.midpoint) && all(isfinite, controls.kappa) ||
+            throw(ArgumentError("chain $n's recorded `midpoint` and `kappa` are not valid controls"))
+    end
     chain.phi .= controls.phi
     chain.c .= controls.c
     _has_reference(chain) && (chain.psi .= controls.psi)
+    if _has_curves(chain)
+        chain.curves.midpoint .= curved ? controls.midpoint : Inf
+        chain.curves.kappa .= curved ? controls.kappa : 0.0
+    end
     chain
 end
 _snapshot_chains(chains::Tuple) = map(copy, chains)
 _snapshot_chains(chains::AbstractVector) = map(copy, chains)
-_restore_chains!(chains, old) =
-    foreach((chain, o) -> (chain.phi .= o.phi; chain.c .= o.c; chain.psi .= o.psi), chains, old)
+_restore_chains!(chains, old) = foreach(_restore_chain!, chains, old)
+function _restore_chain!(chain, old)
+    chain.phi .= old.phi
+    chain.c .= old.c
+    chain.psi .= old.psi
+    _restore_curves!(chain.curves, old.curves)
+    chain
+end
+_restore_curves!(::Nothing, ::Nothing) = nothing
+_restore_curves!(k::ChainCurves, old::ChainCurves) =
+    (k.midpoint .= old.midpoint; k.kappa .= old.kappa; nothing)
+
+# `scale_centering = true` selects on a copy of the map whose chains can take
+# scale-dependent controls: each chain without a reference whose log-scale is a
+# callable. Chains of mixed types come back as a tuple.
+function _scale_centering_chains(chains)
+    chains isa AbstractVector && isempty(chains) && return copy(chains)
+    widened = map(_scale_centering_chain, Tuple(chains))
+    chains isa Tuple || !allequal(map(typeof, widened)) ? widened : collect(widened)
+end
+_scale_centering_chain(chain::MarkovChain) =
+    _has_curves(chain) || _has_reference(chain) || chain.log_scale isa Real ?
+        copy(chain) : _with_curves(chain)
 
 # --- Selection ---------------------------------------------------------------------
 #
@@ -510,47 +719,64 @@ const CHAIN_CENTERINGS = range(0, 1, 11)
 _column_weight(::Nothing, k) = 1.0
 _column_weight(weights, k) = Float64(weights[k])
 
-# A state's derivative in `w_t` under the controls `c0` the column was drawn in.
-@inline _column_adjoint(g, chain, c0, frames, r, t) =
-    g[chain.states[t]] * exp(-((1 - c0[t]) * _per_state(frames[1], _walk_transition(r, t))))
+# A chain's controls as one bundle, `(; phi, psi, c, curves)`: the chain's own
+# vectors (`_controls`) or copies of them (`_copied_controls`), which a selection
+# keeps as the frame its evidence was drawn in.
+_controls(chain::MarkovChain) = (; phi=chain.phi, psi=chain.psi, c=chain.c, curves=chain.curves)
+_copied_controls(chain::MarkovChain) =
+    (; phi=copy(chain.phi), psi=copy(chain.psi), c=copy(chain.c), curves=_copy_curves(chain.curves))
+
+# State `t`'s rule under the controls `ctrl` at the log-scale of its transition
+# in the column whose accessor values are `frames`.
+@inline _rule_at(ctrl, frames, r, t) = _state_rule(ctrl.phi[t], ctrl.c[t], _curve_at(ctrl.curves, t),
+                                                    _per_state(frames[1], _walk_transition(r, t)))
+
+# A state's derivative in `w_t` under the controls `old` the column was drawn in.
+@inline _column_adjoint(g, chain, old, frames, r, t) =
+    g[chain.states[t]] * exp(-_rule_at(old, frames, r, t)[2])
+# What the derivative in the state `t` locates contributes to `t`'s: its share of
+# that state's location, through the transition's coefficient.
+@inline _located_term(g, chain, old, new, a, frames, r, child) =
+    (first(_rule_at(old, frames, r, child)) * _column_adjoint(g, chain, old, frames, r, child) -
+     first(_rule_at(new, frames, r, child)) * a[child]) *
+    _per_state(frames[2], _walk_transition(r, child))
 
 # Model values `w`, locations `m` and reference values `R` (zero without a
-# reference) of one column under `(phi0, psi0, c0)`, and the derivative `a` in
-# `w` through every state the walk reaches under `(phi, psi)`. With an offset,
-# the returned `w` and `m` are shifted into the reading's frame after the walk.
-function _chain_column!(w, m, R, a, chain, phi0, psi0, c0, phi, psi, x, g, frames)
+# reference) of one column under the controls `old`, and the derivative `a` in
+# `w` through every state the walk reaches under the shares of `new` (its `c`
+# is not read). With an offset, the returned `w` and `m` are shifted into the
+# reading's frame after the walk.
+function _chain_column!(w, m, R, a, chain, old, new, x, g, frames)
     states = chain.states
     T = length(states)
     r = _chain_root(chain)
     m[r] = frames[4]
     R[r] = 0.0
-    _, w[r] = _chain_step(phi0[r], psi0[r], c0[r], m[r], _per_state(frames[1], r), nothing,
-                          x[states[r]], _per_state(frames[6], r))
+    _, w[r] = _chain_step(old.phi[r], old.psi[r], old.c[r], _curve_at(old.curves, r), m[r],
+                          _per_state(frames[1], r), nothing, x[states[r]], _per_state(frames[6], r))
     for j in 1:T-1
         t = _walk_state(r, T, j)
         k = _walk_transition(r, t)
         m[t] = _transition_location(frames, k, w[_walk_neighbour(r, t)])
         reference = _reference_term(frames[5], w[r], t)
         R[t] = something(reference, 0.0)
-        _, w[t] = _chain_step(phi0[t], psi0[t], c0[t], m[t], _per_state(frames[1], k),
-                              reference, x[states[t]], _per_state(frames[6], t))
+        _, w[t] = _chain_step(old.phi[t], old.psi[t], old.c[t], _curve_at(old.curves, t), m[t],
+                              _per_state(frames[1], k), reference, x[states[t]],
+                              _per_state(frames[6], t))
     end
     # The reverse of the walk: each state after the one it locates.
     shares = 0.0
     for j in T-1:-1:1
         t = _walk_state(r, T, j)
-        a_old = _column_adjoint(g, chain, c0, frames, r, t)
+        a_old = _column_adjoint(g, chain, old, frames, r, t)
         child = _walk_child(r, T, t)
-        a[t] = child == 0 ? a_old :
-            a_old - (phi0[child] * _column_adjoint(g, chain, c0, frames, r, child) -
-                     phi[child] * a[child]) * _per_state(frames[2], _walk_transition(r, child))
-        _has_reference(chain) && (shares += psi0[t] * a_old - psi[t] * a[t])
+        a[t] = child == 0 ? a_old : a_old - _located_term(g, chain, old, new, a, frames, r, child)
+        _has_reference(chain) && (shares += old.psi[t] * a_old - new.psi[t] * a[t])
     end
-    a_root = _column_adjoint(g, chain, c0, frames, r, r)
+    a_root = _column_adjoint(g, chain, old, frames, r, r)
     for child in (r + 1, r - 1)
         1 <= child <= T || continue
-        a_root -= (phi0[child] * _column_adjoint(g, chain, c0, frames, r, child) -
-                   phi[child] * a[child]) * _per_state(frames[2], _walk_transition(r, child))
+        a_root -= _located_term(g, chain, old, new, a, frames, r, child)
     end
     a[r] = _has_reference(chain) ? a_root - shares : a_root
     _offset_column!(w, m, frames[6])
@@ -653,39 +879,90 @@ function _fit_triangle(s::_ChainRegression, phi0, psi0)
     isempty(candidates) && return phi0, psi0
     candidates[argmin([objective(pq...) for pq in candidates])]
 end
+# `(phi, psi)` from the moments of state `t`: on the triangle with a reference,
+# otherwise the bounded slope.
+_fit_location_shares(s::_ChainRegression, chain, t, phi0, psi0) =
+    _has_reference(chain) && t != _chain_root(chain) ? _fit_triangle(s, phi0, psi0) :
+        (_fit_slope(s, phi0), psi0)
 
-# The fitted `(phi, psi)` of every state, and the candidates' loss accumulators for
-# `c_t` in the frame of those controls. Returns `(phi, psi, losses, groups)`:
-# `losses[j, t]` is candidate `CHAIN_CENTERINGS[j]` of state `t`, and `groups` the
-# number of positive-weight columns.
-function _chain_scores(chain, positions, gradients, weights)
+# The scale-dependent candidates of a chain that can take them (`ChainCurves`).
+# State `t`'s midpoints are placed on the log-scales `ℓ` of its transition over
+# the evidence, as a pair's `ScaleCentered` midpoints are (`_scale_grid`: eleven,
+# evenly over the mean plus or minus two standard deviations and two more units;
+# none where `ℓ` does not vary). For each midpoint `μ`, with
+# `f = logistic(2 (μ - ℓ))` and the scale `s = exp(ℓ) sqrt(f)` of the candidate,
+# the location `kappa` is the one minimizing the variance of the candidate's
+# coordinate `((w - f m) - (1 - f) kappa) / s` over the evidence: the slope of
+# `(w - f m) / s` on `(1 - f) / s`. For a Gaussian posterior whose observations
+# put the state at `kappa` with precision `exp(-2 μ)`, that coordinate is the
+# standardized conditional at every scale; without the location it would keep a
+# mean `(1 - f) kappa / s` that moves with the scale. Returns the grids and the
+# fitted locations, `kappa[j, t]` for midpoint `j` of state `t`.
+function _chain_curve_locations(chain, old, columns, positions, gradients, weights, grids)
     T = length(chain.states)
     r = _chain_root(chain)
-    phi0, psi0, c0 = chain.phi, chain.psi, chain.c
+    w, m, R, a = zeros(T), zeros(T), zeros(T), zeros(T)
+    n = maximum(length, grids)
+    regression = [_ChainRegression() for _ in 1:n, _ in 1:T]
+    for k in columns
+        x = view(positions, :, k)
+        frames = _chain_frames(chain, x)
+        _chain_column!(w, m, R, a, chain, old, old, x, view(gradients, :, k), frames)
+        weight = _column_weight(weights, k)
+        for t in 1:T
+            log_scale = _per_state(frames[1], _walk_transition(r, t))
+            for (j, midpoint) in enumerate(grids[t])
+                share, log_step, _ = _state_rule(1.0, 0.0, (midpoint, 0.0), log_scale)
+                scale = exp(log_step)
+                _observe_regression!(regression[j, t], (w[t] - share * m[t]) / scale,
+                                     (1 - share) / scale, 0.0, weight)
+            end
+        end
+    end
+    [j <= length(grids[t]) ? _fitted_location(regression[j, t]) : 0.0 for j in 1:n, t in 1:T]
+end
+_fitted_location(s::_ChainRegression) =
+    s.mm > 0 && isfinite(s.wm / s.mm) ? s.wm / s.mm : 0.0
+
+# The fitted `(phi, psi)` of every state, and the candidates' loss accumulators for
+# `c_t` in the frame of those controls. Returns `(phi, psi, losses, groups, curve)`:
+# `losses[j, t]` is candidate `CHAIN_CENTERINGS[j]` of state `t`, `groups` the
+# number of positive-weight columns, and `curve` either `nothing` or, for a chain
+# that can take scale-dependent controls (and `curve_candidates`), its
+# candidates: `(; grids, kappa, losses)`, `losses[j, t]` the candidate at
+# midpoint `grids[t][j]` and location `kappa[j, t]`.
+function _chain_scores(chain, positions, gradients, weights; curve_candidates=true)
+    T = length(chain.states)
+    r = _chain_root(chain)
+    old = _controls(chain)
     w, m, R, a = zeros(T), zeros(T), zeros(T), zeros(T)
     columns = [k for k in axes(positions, 2) if _column_weight(weights, k) > 0]
     regression = [_ChainRegression() for _ in 1:T]
+    moments = curve_candidates && _has_curves(chain) ? [_LogScaleMoments() for _ in 1:T] : nothing
     for k in columns
         x = view(positions, :, k)
         frames = _chain_frames(chain, x)
-        _chain_column!(w, m, R, a, chain, phi0, psi0, c0, phi0, psi0, x, view(gradients, :, k), frames)
+        _chain_column!(w, m, R, a, chain, old, old, x, view(gradients, :, k), frames)
         for t in 1:T
             _observe_regression!(regression[t], w[t], m[t], R[t], _column_weight(weights, k))
+            isnothing(moments) ||
+                _observe_log_scale!(moments[t], _per_state(frames[1], _walk_transition(r, t)))
         end
     end
-    phi, psi = copy(phi0), copy(psi0)
+    phi, psi = copy(old.phi), copy(old.psi)
     for t in 1:T
-        if _has_reference(chain) && t != r
-            phi[t], psi[t] = _fit_triangle(regression[t], phi0[t], psi0[t])
-        else
-            phi[t] = _fit_slope(regression[t], phi0[t])
-        end
+        phi[t], psi[t] = _fit_location_shares(regression[t], chain, t, old.phi[t], old.psi[t])
     end
+    grids = isnothing(moments) ? nothing : map(_scale_grid, moments)
+    curve = isnothing(grids) || all(isempty, grids) ? nothing : (; grids,
+        kappa=_chain_curve_locations(chain, old, columns, positions, gradients, weights, grids),
+        losses=[WeightedReparametrizationLoss() for _ in 1:maximum(length, grids), _ in 1:T])
     losses = [WeightedReparametrizationLoss() for _ in CHAIN_CENTERINGS, _ in 1:T]
+    new = (; phi, psi, c=old.c, curves=nothing)
     for k in columns
         x = view(positions, :, k)
         frames = _chain_frames(chain, x)
-        _chain_column!(w, m, R, a, chain, phi0, psi0, c0, phi, psi, x, view(gradients, :, k), frames)
+        _chain_column!(w, m, R, a, chain, old, new, x, view(gradients, :, k), frames)
         weight = _column_weight(weights, k)
         for t in 1:T
             log_scale = _per_state(frames[1], _walk_transition(r, t))
@@ -699,57 +976,100 @@ function _chain_scores(chain, positions, gradients, weights)
                     ((1 - c) * log_scale, residual / scale, a[t] * scale); weight)
                 scale /= factor
             end
+            isnothing(curve) && continue
+            for (j, midpoint) in enumerate(curve.grids[t])
+                kappa = curve.kappa[j, t]
+                share, log_step, _ = _state_rule(1.0, 0.0, (midpoint, kappa), log_scale)
+                scale = exp(log_step)
+                OnlineStatsBase.fit!(curve.losses[j, t],
+                    (log_step, (w[t] - share * m[t] - (1 - share) * kappa) / scale, a[t] * scale);
+                    weight)
+            end
         end
     end
-    phi, psi, losses, length(columns)
+    phi, psi, losses, length(columns), curve
 end
+
+# The index of the smallest finite loss, or `nothing` if none is finite.
+_finite_argmin(values) = any(isfinite, values) ?
+    argmin(j -> isfinite(values[j]) ? values[j] : Inf, eachindex(values)) : nothing
 
 # Choose the chain's new controls from the evidence, as `_minimizing_source!` does
 # for a pair: only finite losses compete, a state with none keeps its centering,
-# and `excluded` collects `index => kept` for `_warn_excluded_candidates`. Returns
-# whether the controls changed.
+# and `excluded` collects `index => kept` for `_warn_excluded_candidates`. A
+# state of a chain that can take scale-dependent controls, whose log-scale
+# varies over the evidence, chooses among its midpoints only, as a pair whose
+# pool places `ScaleCentered` midpoints does (their ends are the constant
+# endpoints over the evidence); it takes `(phi, c) = (1, 0)` with the midpoint
+# and its location. Without a finite midpoint it falls back to the constants.
+# `curve_candidates = false` scores the constants only. Returns whether the
+# controls changed.
 function _select_chain!(excluded, chain, positions, gradients, weights=nothing;
-                        loss_kwargs...)
-    phi, psi, losses, groups = _chain_scores(chain, positions, gradients, weights)
+                        curve_candidates=true, loss_kwargs...)
+    phi, psi, losses, groups, curve = _chain_scores(chain, positions, gradients, weights;
+                                                    curve_candidates)
     groups > 2 || return false
+    T = length(chain.states)
     c = copy(chain.c)
+    midpoint, kappa = _has_curves(chain) ? (fill(Inf, T), zeros(T)) : (nothing, nothing)
     for t in eachindex(c)
+        if !isnothing(curve) && !isempty(curve.grids[t])
+            values = [reparametrization_loss(curve.losses[j, t]; loss_kwargs...)
+                      for j in eachindex(curve.grids[t])]
+            j = _finite_argmin(values)
+            if !isnothing(j)
+                any(!isfinite, values) && push!(excluded, chain.states[t] => false)
+                phi[t], c[t] = 1.0, 0.0
+                midpoint[t], kappa[t] = curve.grids[t][j], curve.kappa[j, t]
+                continue
+            end
+        end
         values = [reparametrization_loss(losses[j, t]; loss_kwargs...)
                   for j in eachindex(CHAIN_CENTERINGS)]
-        finite = any(isfinite, values)
-        any(!isfinite, values) && push!(excluded, chain.states[t] => !finite)
-        finite || continue
-        c[t] = CHAIN_CENTERINGS[argmin(j -> isfinite(values[j]) ? values[j] : Inf,
-                                       eachindex(values))]
+        j = _finite_argmin(values)
+        any(!isfinite, values) && push!(excluded, chain.states[t] => isnothing(j))
+        isnothing(j) || (c[t] = CHAIN_CENTERINGS[j])
     end
-    changed = phi != chain.phi || c != chain.c || psi != chain.psi
+    changed = phi != chain.phi || c != chain.c || psi != chain.psi ||
+        _has_curves(chain) && (midpoint != chain.curves.midpoint || kappa != chain.curves.kappa)
     chain.phi .= phi
     chain.c .= c
     chain.psi .= psi
+    if _has_curves(chain)
+        chain.curves.midpoint .= midpoint
+        chain.curves.kappa .= kappa
+    end
     changed
 end
 
-# Move the chain's states of every pool column from `(phi0, psi0, c0)` into the
+# Move the chain's states of every pool column from the controls `old` into the
 # chain's current controls, positions and gradients, so that what later pairs
 # score reads them in the new frame, as `_select_on_pool!` moves its pairs'
 # coordinates.
-function _move_chain_columns!(chain, phi0, psi0, c0, positions, gradients)
+function _move_chain_columns!(chain, old::NamedTuple, positions, gradients)
     T = length(chain.states)
     r = _chain_root(chain)
+    new = _controls(chain)
     w, m, R, a = zeros(T), zeros(T), zeros(T), zeros(T)
     for k in axes(positions, 2)
         x, g = view(positions, :, k), view(gradients, :, k)
         frames = _chain_frames(chain, x)
-        _chain_column!(w, m, R, a, chain, phi0, psi0, c0, chain.phi, chain.psi, x, g, frames)
+        _chain_column!(w, m, R, a, chain, old, new, x, g, frames)
         for (t, idx) in enumerate(chain.states)
-            log_step = (1 - chain.c[t]) * _per_state(frames[1], _walk_transition(r, t))
+            share, log_step, kappa = _rule_at(new, frames, r, t)
             reference = _has_reference(chain) ? R[t] : nothing
-            x[idx] = (w[t] - _shift(chain.phi[t], m[t], chain.psi[t], reference)) * exp(-log_step)
+            x[idx] = (w[t] - _located_shift(share, m[t], chain.psi[t], reference, nothing, kappa)) *
+                exp(-log_step)
             g[idx] = a[t] * exp(log_step)
         end
     end
     nothing
 end
+# The same from constant controls `(phi0, psi0, c0)`, for a chain without
+# scale-dependent controls.
+_move_chain_columns!(chain, phi0, psi0, c0, positions, gradients) =
+    _move_chain_columns!(chain, (; phi=phi0, psi=psi0, c=c0, curves=_copy_curves(chain.curves)),
+                         positions, gradients)
 
 # The pool search's chain step, before the pairs: each chain is selected on the
 # pool and its states are moved into the new frame.
@@ -757,9 +1077,9 @@ _select_chains_on_pool!(::Tuple{}, xg...; loss_kwargs...) = nothing
 function _select_chains_on_pool!(chains, positions, gradients; loss_kwargs...)
     excluded = Pair{Any,Bool}[]
     for chain in chains
-        phi0, psi0, c0 = copy(chain.phi), copy(chain.psi), copy(chain.c)
+        old = _copied_controls(chain)
         _select_chain!(excluded, chain, positions, gradients; loss_kwargs...) &&
-            _move_chain_columns!(chain, phi0, psi0, c0, positions, gradients)
+            _move_chain_columns!(chain, old, positions, gradients)
     end
     _warn_excluded_candidates(excluded)
     nothing
@@ -810,14 +1130,24 @@ function _chain_candidate_scoring_losses(chains, positions, gradients, weights)
             "nonlinear observation weight must be nonnegative, got $weight"))
     end
     rows = NamedTuple[]
+    row(chain_number, t, index, phi, psi, candidate, accumulator, groups) =
+        (; chain_number, state_number=t, index, phi, psi, candidate,
+           loss=groups > 2 ? reparametrization_loss(accumulator) : missing,
+           groups,
+           effective_n=iszero(accumulator.weight2) ? missing : effective_n(accumulator))
     for (chain_number, chain) in enumerate(chains)
-        phi, psi, losses, groups = _chain_scores(chain, positions, gradients, weights)
-        for (t, index) in enumerate(chain.states), (j, c) in enumerate(CHAIN_CENTERINGS)
-            accumulator = losses[j, t]
-            push!(rows, (; chain_number, state_number=t, index, phi=phi[t], psi=psi[t], candidate=c,
-                loss=groups > 2 ? reparametrization_loss(accumulator) : missing,
-                groups,
-                effective_n=iszero(accumulator.weight2) ? missing : effective_n(accumulator)))
+        phi, psi, losses, groups, curve = _chain_scores(chain, positions, gradients, weights)
+        for (t, index) in enumerate(chain.states)
+            for (j, c) in enumerate(CHAIN_CENTERINGS)
+                push!(rows, row(chain_number, t, index, phi[t], psi[t], c, losses[j, t], groups))
+            end
+            # A scale-dependent candidate's row: `candidate` is its midpoint and
+            # location, scored at `(phi, c) = (1, 0)`.
+            isnothing(curve) && continue
+            for (j, midpoint) in enumerate(curve.grids[t])
+                push!(rows, row(chain_number, t, index, 1.0, psi[t],
+                                (; midpoint, kappa=curve.kappa[j, t]), curve.losses[j, t], groups))
+            end
         end
     end
     rows

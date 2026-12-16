@@ -5,6 +5,36 @@ Notable changes to WarmupHMC.jl. The public compatibility boundary is in
 Released entries describe the version that shipped; historical paths below
 refer to that version's tree.
 
+## 0.3.46
+
+- Each `MarkovChain`'s per-state choice is now checked as a whole at
+  restarting windows, as blocks of pairs are: against the innovation
+  `(1, 0)`, the state as written `(0, 1)` (and, with a reference, the state
+  relative to it), and the shares refitted in the chosen frame's units, by the
+  metric-fit loss on the retained states over the coordinates the trials
+  change, with the 10% margin.
+  This replaces per-state shares near one that left
+  `(1 - phi) m / q^(1 - c)` in every coordinate of a chain located far from
+  zero with a sampled scale (snag `markovchain-leve-166430a8`). Seeded runs
+  with chains can change; `CandidateScoringPlan` and `WindowSelectionPlan`
+  keep their own choices.
+- `scale_centering = true` now also widens Markov chains without a
+  `reference` whose `log_scale` is callable: their states can take controls
+  that follow the sampled scale, the Gaussian conditional
+  `(w - f m - (1 - f) kappa) / (q sqrt(f))` with
+  `f = 1 / (1 + (q / exp(midpoint))^2)`. `MarkovChain(...; midpoint, kappa)`
+  builds such a chain; `selected_centering` records `midpoint` and `kappa`,
+  which only a chain built with `midpoint` restores. Default warm-up scores
+  no scale-dependent candidate for a chain built without `midpoint`, and its
+  map and gradient are unchanged.
+- On Julia before 1.12, `ReparametrizedProblem` refuses a chain with
+  scale-dependent controls, including one that `scale_centering = true` would
+  widen, when its Enzyme lacks the repair `boxed_constant_argument_slot`, as
+  registered releases do. Such a gradient can write derivatives into the chain's
+  `midpoint` and `kappa`, so the map would drift while it samples. The `dogfood`
+  branch of nsiccha/Enzyme.jl carries the repair from `5296a321`, which the test
+  environments and the dashboard now pin.
+
 ## 0.3.45
 
 - A finished chain's progress node now reports the ESS of the draws it

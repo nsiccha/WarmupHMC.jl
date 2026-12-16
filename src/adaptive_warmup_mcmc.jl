@@ -3269,7 +3269,10 @@ neck where the scale is small, and `c = 0` gives up efficiency where it is
 large. [`ScaleCentered`](@ref) lets the centering follow the sampled scale.
 
 With `scale_centering = true` the call runs two passes on a copy of `lpdf`
-whose pairs with a callable log-scale can take a `ScaleCentered` source:
+whose pairs with a callable log-scale can take a `ScaleCentered` source, and
+whose [`MarkovChain`](@ref)s without a `reference` and with a callable
+`log_scale` can take controls that follow their scale (see "Controls that
+follow the sampled scale" there):
 
 1. **Selection.** An ordinary adaptive run, except that at a restarting window
    such a pair scores eleven `ScaleCentered` midpoints placed on the pool's
@@ -3280,8 +3283,9 @@ whose pairs with a callable log-scale can take a `ScaleCentered` source:
    previous restarting window retained, and the first window scores the
    constants. When pass 1 reaches `n_draws`, one more selection is made from
    the evidence of its last window, as a restarting window would. Without it,
-   the midpoints that window scored would never be selected among. Pass 1's
-   draws are discarded.
+   the midpoints that window scored would never be selected among. The states
+   of such a chain score eleven midpoints of their own log-scale, placed on the
+   window's own evidence with or without a plan. Pass 1's draws are discarded.
 2. **Sampling.** A fresh run from `init` with the frame pass 1 ended on held
    fixed, as with `nonlinear_adapt = false`. Its draws are returned.
 
@@ -3317,10 +3321,14 @@ given to all its pairs; under `scale_centering = true`, the block's midpoints)
 by the loss the diagonal metric fits: the mean over all coordinates of
 std(position) · std(gradient), ≈ 1 where a frame fits, on the retained states
 moved into the trial frame. A block-wide candidate replaces the per-pair choice
-only when it lowers that loss by 10%. Blocks are decided in the order of their
-first pair. At most 32 blocks (the largest) and 500 retained states take part,
-one transport of the states per candidate and block, so the cost is linear in
-the dimension. A [`CandidateScoringPlan`](@ref) or a
+only if `1.1 * candidate_loss < per_pair_loss`. Blocks are decided in the order
+of their first pair. Before the blocks, each [`MarkovChain`](@ref) is checked
+as a whole against its exact endpoints and its shares refitted in the chosen
+frame's units. The same margin applies to the mean over coordinates whose
+loss terms change across trials. Each stage checks at most 32 groups of
+consecutive chains and the 32 largest blocks. Each trial transports at most
+500 retained states once, so the cost is linear in the dimension.
+A [`CandidateScoringPlan`](@ref) or a
 [`WindowSelectionPlan`](@ref) keeps its own choice. On a joint model whose
 sites' natural level and Cs-137 inventory are coupled through the data (snag
 `warmuphmc-0-3-4-aeb3d521`), the per-pair choices differed between chains and
@@ -3330,11 +3338,11 @@ blocks in every chain, and the chains mix several times faster.
 Requirements and limits:
 
 * `lpdf` is a [`ReparametrizedProblem`](@ref) over an
-  [`IndexedReparametrization`](@ref), and at least one pair reads its log-scale
-  from a callable. It uses the default candidate scoring or a
-  [`CandidateScoringPlan`](@ref). A [`WindowSelectionPlan`](@ref) is refused,
-  because it chooses the controls itself and so would receive no per-pair
-  candidate. Otherwise the call throws.
+  [`IndexedReparametrization`](@ref), and at least one pair, or one Markov
+  chain without a `reference`, reads its log-scale from a callable. It uses the
+  default candidate scoring or a [`CandidateScoringPlan`](@ref). A
+  [`WindowSelectionPlan`](@ref) is refused, because it chooses the controls
+  itself and so would receive no candidate. Otherwise the call throws.
 * `nonlinear_adapt = true` and `nonlinear_evidence = :linear_pool`.
 * Not with `checkpoint_dir`, `checkpoint_interval`, `resume` or `overwrite`,
   nor with a `PathfinderResult` `init`. A vector or `NamedTuple` `init` is read
@@ -3929,7 +3937,7 @@ end
 
 _scale_centering_problem(lpdf) = throw(ArgumentError(
     "`scale_centering = true` needs a ReparametrizedProblem whose IndexedReparametrization " *
-    "has a pair with a callable log-scale; got a $(nameof(typeof(lpdf)))"))
+    "has a pair or Markov chain with a callable log-scale; got a $(nameof(typeof(lpdf)))"))
 # Both passes share the slot's call counter while the inner model changes frame.
 _scale_centering_problem(p::_CompletionTarget) =
     _CompletionTarget(_scale_centering_problem(parent(p)), p.cost)
@@ -3945,11 +3953,12 @@ function _scale_centering_problem(p::ReparametrizedProblem)
         "WindowSelectionPlan chooses the controls itself, so no midpoint candidate would " *
         "reach it. Use the default scoring or a CandidateScoringPlan"))
     widened = _scale_centering_reparametrizer(ir)
-    any(c -> any(pair -> _admits_scale(last(pair)), c.pairs),
+    any(c -> any(pair -> _admits_scale(last(pair)), c.pairs) || any(_has_curves, c.chains),
         _native_components(_indexed_map(widened))) || throw(ArgumentError(
-        "`scale_centering = true` found no pair whose centering could follow a sampled " *
-        "scale: every pair's log-scale is a constant. Only a pair that reads its " *
-        "log-scale from a callable (a closure, a callable struct, a `SharedAccessor`) has one"))
+        "`scale_centering = true` found no pair or Markov chain whose centering could follow " *
+        "a sampled scale: every log-scale is a constant. Only a pair, or a MarkovChain " *
+        "without a `reference`, that reads its log-scale from a callable (a closure, a " *
+        "callable struct, a `SharedAccessor`) has one"))
     ReparametrizedProblem(widened, p.problem, p.ad_backend, p.scoring_plan)
 end
 

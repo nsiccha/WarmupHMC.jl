@@ -230,6 +230,7 @@ struct ReparametrizedProblem{R,P,B,S}
     scoring_plan::S
     function ReparametrizedProblem(r::R, p::P, b::B, scoring::S) where {R,P,B,S}
         _check_scoring_target(scoring, r)
+        _refuse_unsafe_scale_dependent_chains(r, b)
         _synchronize_scoring!(scoring, r)
         new{R,P,B,S}(r, p, b, scoring)
     end
@@ -804,10 +805,12 @@ _indexed_map(ir) = ir
 # with a `PartiallyCentered` source and a callable log-scale are rebuilt with a
 # source field that holds either, `Union{PartiallyCentered{F},ScaleCentered{F}}`,
 # still a concrete rule type; a constant log-scale cannot vary, so its pairs keep
-# their vector. Only that copy is widened: a default fit's vector, and so its
-# map, gradients and draws, are untouched.
+# their vector. Its Markov chains without a reference whose log-scale is a
+# callable are rebuilt able to take scale-dependent controls
+# (`_scale_centering_chains`). Only that copy is widened: a default fit's vector
+# and chains, and so its map, gradients and draws, are untouched.
 _scale_centering_reparametrizer(ir::IndexedReparametrization) =
-    IndexedReparametrization(_widen_sources(copy(ir.pairs)); chains=_snapshot_chains(ir.chains))
+    IndexedReparametrization(_widen_sources(copy(ir.pairs)); chains=_scale_centering_chains(ir.chains))
 _widen_sources(pairs) = pairs
 function _widen_sources(pairs::AbstractVector{Pair{I,Reparametrization{T,S,A}}}) where
         {I,T,F,S<:PartiallyCentered{F},A<:Tuple{Any,Any}}
@@ -2110,26 +2113,24 @@ end
 _block_candidates(grid) = isempty(grid) ? PartiallyCentered.(range(0, 1, 11)) : ScaleCentered.(grid)
 
 # The whole-frame metric-fit loss of transported pool states: the mean over
-# coordinates of std(position) * std(gradient). A coordinate the pool cannot
-# measure (a zero or nonfinite spread) makes it `Inf`, so such a trial never wins.
-function _frame_fit_loss(position, gradient)
-    total = 0.0
-    for i in axes(position, 1)
-        s1, s2 = std(view(position, i, :)), std(view(gradient, i, :))
-        isfinite(s1) && isfinite(s2) && s1 > 0 && s2 > 0 || return Inf
-        total += s1 * s2
-    end
-    total / size(position, 1)
+# coordinates of std(position) * std(gradient), each coordinate's term from
+# `_frame_fit_terms`. A coordinate the pool cannot measure (a zero or nonfinite
+# spread) has the term `Inf`, so such a trial never wins.
+_frame_fit_loss(position, gradient) = mean(_frame_fit_terms(position, gradient))
+_frame_fit_terms(position, gradient) = map(axes(position, 1)) do i
+    s1, s2 = std(view(position, i, :)), std(view(gradient, i, :))
+    isfinite(s1) && isfinite(s2) && s1 > 0 && s2 > 0 ? s1 * s2 : Inf
 end
 
-# Re-decide the blocks of `reparametrizer(lpdf)`, whose per-pair choice has just
-# been made, on the pool `old_position`/`old_gradient` given in `old_ir`'s source
-# coordinates. Only the default candidate scoring is arbitrated: a
+# Re-decide the chains and blocks of `reparametrizer(lpdf)`, whose per-state and
+# per-pair choice has just been made, on the pool `old_position`/`old_gradient`
+# given in `old_ir`'s source coordinates (chains: "Whole-chain arbitration"
+# below). Only the default candidate scoring is arbitrated: a
 # `CandidateScoringPlan` owns its criterion. Writes the decisions into the
-# reparametrizer's pairs; the caller synchronizes and transports. The indexed
-# stages of an `OrderedReparametrization` are arbitrated in stage order, each
-# block's midpoint grid placed on its stage's frame of the pool, each trial
-# transporting the whole map.
+# reparametrizer's chains and pairs; the caller synchronizes and transports. The
+# indexed stages of an `OrderedReparametrization` are arbitrated in stage order,
+# each stage's chains before its blocks, each block's midpoint grid placed on its
+# stage's frame of the pool, each trial transporting the whole map.
 function _arbitrate_blocks!(lpdf, old_ir, old_position, old_gradient)
     ir = reparametrizer(lpdf)
     candidate_scoring_plan(lpdf) isa DirectCandidateScoring || return ir
@@ -2138,14 +2139,15 @@ function _arbitrate_blocks!(lpdf, old_ir, old_position, old_gradient)
     n = size(old_position, 2)
     n > 2 || return ir
     component_blocks = map(c -> _centering_blocks(c.pairs), components)
-    all(isempty, component_blocks) && return ir
+    component_chain_groups = map(c -> _chain_groups(c.chains), components)
+    all(isempty, component_blocks) && all(isempty, component_chain_groups) && return ir
     columns = n <= _ARBITRATION_COLUMNS ? (1:n) :
         unique(round.(Int, range(1, n, _ARBITRATION_COLUMNS)))
     P = old_position[:, columns]
     G = old_gradient[:, columns]
     old_components = _native_components(_indexed_map(old_ir))
-    frames = _native_frames(_indexed_map(old_ir), P)
-    component_grids = map((c, F) -> _scale_grids_on(c.pairs, F), old_components, Tuple(frames))
+    frames = Tuple(_native_frames(_indexed_map(old_ir), P))
+    component_grids = map((c, F) -> _scale_grids_on(c.pairs, F), old_components, frames)
     trial = snapshot_reparametrization(ir)
     trial_components = _native_components(_indexed_map(trial))
     X, Gx = similar(P), similar(G)
@@ -2154,7 +2156,7 @@ function _arbitrate_blocks!(lpdf, old_ir, old_position, old_gradient)
     _transport_position!(x, model_position, trial, old_ir, view(P, :, 1))
     copyto!(g_old, view(G, :, 1))
     transport_gradient! = _transport_gradient_method(backend, trial, old_ir, x, g_old)
-    trial_loss() = begin
+    trial_terms() = begin
         for j in axes(P, 2)
             _transport_position!(view(X, :, j), model_position, trial, old_ir, view(P, :, j))
             copyto!(x, view(X, :, j))
@@ -2162,14 +2164,35 @@ function _arbitrate_blocks!(lpdf, old_ir, old_position, old_gradient)
             transport_gradient!(g_new, x, g_old)
             Gx[:, j] .= g_new
         end
-        all(isfinite, X) && all(isfinite, Gx) || return Inf
-        _frame_fit_loss(X, Gx)
+        all(isfinite, X) && all(isfinite, Gx) || return fill(Inf, size(X, 1))
+        _frame_fit_terms(X, Gx)
     end
+    trial_loss() = mean(trial_terms())
     set_block!(pairs, block, sources) = for (k, source) in zip(block, sources)
         idx, value = pairs[k]
         pairs[k] = idx => Reparametrization(value.target, source, value.args...)
     end
-    for (blocks, grids, component) in zip(component_blocks, component_grids, trial_components)
+    for (blocks, grids, groups, component, old_component, F) in
+            zip(component_blocks, component_grids, component_chain_groups,
+                trial_components, old_components, frames)
+        # Chains first, as selection takes them: a group's learned controls
+        # against its whole-chain alternatives.
+        chains = component.chains
+        for group in groups
+            chosen = [_copied_controls(chains[k]) for k in group]
+            alternatives = [_chain_alternatives(old_component.chains[k], chains[k], F, G)
+                            for k in group]
+            chosen_terms = trial_terms()
+            proposals, terms = [chosen], [chosen_terms]
+            for i in eachindex(first(alternatives))
+                proposal = [something(alternatives[n][i], chosen[n]) for n in eachindex(group)]
+                all(n -> _same_controls(proposal[n], chosen[n]), eachindex(group)) && continue
+                foreach(_set_chain_controls!, chains[group], proposal)
+                push!(proposals, proposal)
+                push!(terms, trial_terms())
+            end
+            foreach(_set_chain_controls!, chains[group], proposals[_chain_choice(terms)])
+        end
         pairs = component.pairs
         for block in blocks
             chosen = [last(pairs[k]).source for k in block]
@@ -2184,8 +2207,129 @@ function _arbitrate_blocks!(lpdf, old_ir, old_position, old_gradient)
             set_block!(pairs, block, best)
         end
     end
-    foreach((c, t) -> c.pairs .= t.pairs, components, trial_components)
+    foreach((c, t) -> (c.pairs .= t.pairs; _restore_chains!(c.chains, t.chains)),
+            components, trial_components)
     ir
+end
+
+# --- Whole-chain arbitration ---
+#
+# A Markov chain's per-state selection fits each state's location share by an
+# unweighted regression of the state on its location over the window's
+# evidence, then scores each state's scale exponent by its own coordinate's
+# position-gradient correlation, which does not change with the coordinate's
+# scale. Neither sees what a share below one does where the chain's scale is
+# small: the coordinate `(w - phi m) q^(c-1)` keeps `(1 - phi) m q^(c-1)`, which
+# grows as the scale `q` falls and moves every state's coordinate with the
+# scale and the location's own coordinates. On a weak shared AR(1) factor of 75
+# quarters whose level sat near 0.75, the adapted shares of 0.87-0.98 left the
+# scale's lower tail unvisited and gave 28 bulk ESS per chain where the
+# standardized innovations gave 238 (snag markovchain-leve-166430a8).
+#
+# So after the per-state choice every chain (in at most
+# `_MAX_ARBITRATED_CHAIN_GROUPS` groups of consecutive chains per stage, a group
+# trialled as one) is checked, as blocks of pairs are, by the whole-frame
+# metric-fit loss on the retained pool moved into each trial frame, against:
+#
+# - its two exact endpoints, the standardized innovation `(phi, c) = (1, 0)` and
+#   the state as the readings see it `(0, 1)`, and for a chain with a reference
+#   also the state relative to the reference `(phi, psi, c) = (0, 1, 1)`;
+# - the shares refitted in the chosen frame's own units: each state's share
+#   minimizes the variance of its chosen coordinate `(w - phi m) exp(-L)`, a
+#   regression of `w exp(-L)` on `m exp(-L)` (and `R exp(-L)`), keeping each
+#   state's chosen scale;
+# - for a chain that can take scale-dependent controls, the constant per-state
+#   choice it would make without them.
+#
+# The loss is taken over the coordinates the trials change (`_chain_choice`), and
+# the learned loss must exceed the alternative's by the factor
+# `_BLOCK_ARBITRATION_MARGIN`. The learned controls and up to five alternatives
+# each transport at most `_ARBITRATION_COLUMNS` pool states once per group,
+# so the cost stays linear in the dimension.
+const _MAX_ARBITRATED_CHAIN_GROUPS = 32
+
+# The index of the chosen trial among a chain group's trials, given each one's
+# per-coordinate terms; the first trial is the learned controls.
+#
+# A coordinate no trial changes adds the same term to each. In the population,
+# when integration by parts gives Cov(x_i, g_i) = -1, Cauchy-Schwarz bounds the
+# product of the standard deviations below by 1. A finite pool need not satisfy
+# that bound. Averaged over the whole
+# frame, such coordinates dilute the chain's misfit below the margin: on the weak
+# factor (75 states of 194 coordinates, a representative pool) the innovation's
+# whole-frame loss was 7% below the learned controls' and did not replace them,
+# while the sampling it gave was 2-3 times as efficient. So the trials are
+# compared over the coordinates where some trial's term differs from the learned
+# controls' (beyond rounding): the chain's states, and the coordinates its scale,
+# location and reference read. The margin keeps its meaning for a chain alone.
+function _chain_choice(terms)
+    changed = findall(i -> any(t -> !(t[i] ≈ first(terms)[i]), terms), eachindex(first(terms)))
+    isempty(changed) && return 1
+    losses = [mean(view(t, changed)) for t in terms]
+    best = argmin(losses)
+    losses[best] * _BLOCK_ARBITRATION_MARGIN < first(losses) ? best : 1
+end
+
+# The chains of one stage in at most `_MAX_ARBITRATED_CHAIN_GROUPS` groups of
+# consecutive chains.
+function _chain_groups(chains)
+    n = length(chains)
+    groups = min(n, _MAX_ARBITRATED_CHAIN_GROUPS)
+    [(div((i - 1) * n, groups) + 1):div(i * n, groups) for i in 1:groups]
+end
+
+_set_chain_controls!(chain, controls) = (_restore_chain!(chain, controls); nothing)
+_same_controls(a, b) = a.phi == b.phi && a.c == b.c && a.psi == b.psi && a.curves == b.curves
+
+# A chain's alternatives to its chosen controls, in a fixed order (`nothing`
+# where one does not apply): the innovation, the state as read, the state
+# relative to the reference, the refitted shares and the constant choice.
+# `old` is the chain the evidence was drawn in; `positions` are in its stage's
+# frame, `gradients` the sampler's.
+function _chain_alternatives(old, chosen, positions, gradients)
+    T = length(chosen.states)
+    r = _chain_root(chosen)
+    constant(phi, c, psi) = (; phi, psi, c,
+        curves=_has_curves(chosen) ? ChainCurves(fill(Inf, T), zeros(T)) : nothing)
+    [constant(ones(T), zeros(T), zeros(T)),
+     constant(zeros(T), ones(T), zeros(T)),
+     _has_reference(chosen) ? constant(zeros(T), ones(T), [t == r ? 0.0 : 1.0 for t in 1:T]) : nothing,
+     _refitted_shares(old, chosen, positions, gradients),
+     _has_curves(chosen) ? _constant_choice(old, positions, gradients) : nothing]
+end
+
+# The chosen controls with each constant state's shares refitted to minimize
+# the variance of its chosen coordinate over the evidence.
+function _refitted_shares(old, chosen, positions, gradients)
+    T = length(chosen.states)
+    r = _chain_root(chosen)
+    decoded, selected = _controls(old), _controls(chosen)
+    w, m, R, a = zeros(T), zeros(T), zeros(T), zeros(T)
+    regression = [_ChainRegression() for _ in 1:T]
+    for k in axes(positions, 2)
+        x = view(positions, :, k)
+        frames = _chain_frames(old, x)
+        _chain_column!(w, m, R, a, old, decoded, decoded, x, view(gradients, :, k), frames)
+        for t in 1:T
+            scale = exp(-_rule_at(selected, frames, r, t)[2])
+            _observe_regression!(regression[t], w[t] * scale, m[t] * scale, R[t] * scale, 1.0)
+        end
+    end
+    controls = _copied_controls(chosen)
+    for t in 1:T
+        _has_curves(chosen) && chosen.curves.midpoint[t] != Inf && continue
+        controls.phi[t], controls.psi[t] =
+            _fit_location_shares(regression[t], chosen, t, chosen.phi[t], chosen.psi[t])
+    end
+    controls
+end
+
+# The constant per-state controls selection chooses from the evidence when it
+# scores no scale-dependent candidates.
+function _constant_choice(old, positions, gradients)
+    chain = copy(old)
+    _select_chain!(Pair{Any,Bool}[], chain, positions, gradients; curve_candidates=false)
+    _copied_controls(chain)
 end
 
 find_reparametrization!(lpdf, halo_position, halo_gradient, position_and_gradient) = begin

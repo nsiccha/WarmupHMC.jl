@@ -223,6 +223,18 @@ _, x = WarmupHMC._inverse_with_logabsdet_jacobian(
 (; sampler = x[2:3], readings = w[4] .+ (w[2:3] .- w[1]))
 ```
 
+Chains with `midpoint` follow their scale ([`MarkovChain`](@ref)):
+
+```@example coordinates
+curve = MarkovChain(1:3; log_scale = x -> x[4], phi = 1.0, c = 0.0,
+                    midpoint = log(0.5), kappa = 0.25)
+following = IndexedReparametrization([]; chains = [curve])
+z = [0.5, -1.0, 2.0, log(0.5)]
+f = 1 / (1 + (0.5 / 0.5)^2)
+(; states = last(following(z))[1:3],
+   first_state = 0.25 * (1 - f) + 0.5 * sqrt(f) * z[1])
+```
+
 Pass chains to `IndexedReparametrization(pairs; chains = [...])`. Samplers,
 `nonlinear_adapt=false`, checkpoints and `WarmupHMC.back_transform` support them.
 Accessors read only coordinates no chain or pair transforms; `SharedAccessor`s

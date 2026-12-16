@@ -1050,8 +1050,8 @@ version = "3.0.6"
 
 [[deps.Pathfinder]]
 deps = ["ADTypes", "Distributions", "ForwardDiff", "IrrationalConstants", "LinearAlgebra", "LogDensityProblems", "OhMyThreads", "Optim", "OptimizationBase", "OptimizationOptimJL", "PDMats", "PSIS", "ProgressLogging", "Random", "SciMLBase", "Statistics", "StatsBase"]
-git-tree-sha1 = "e3b204ff315e0570dcbef11bd5e4cbf650fc6678"
-repo-rev = "2bca4aa6468290fb0e542da41faccc9f3039c46f"
+git-tree-sha1 = "cbb65b8d4237365c75a0bf7883b85c20eedba07f"
+repo-rev = "4168a50a0a6ae5cb8ecd450e5255b22dcbf296b0"
 repo-url = "https://github.com/nsiccha/Pathfinder.jl.git"
 uuid = "b1d3bc72-d0e7-4279-b92f-7fa5d6d2d454"
 version = "0.10.9"
@@ -1711,7 +1711,7 @@ uuid = "4ec0a83e-493e-50e2-b9ac-8f72acf5a8f5"
 deps = ["CRC32c", "Dates", "DifferentiationInterface", "Distributions", "DocStringExtensions", "DynamicHMC", "ElasticArrays", "FillArrays", "InverseFunctions", "JSON", "LinearAlgebra", "LogDensityProblems", "LogExpFunctions", "MCMCDiagnosticTools", "Mmap", "NearestNeighbors", "OnlineStatsBase", "OptimizationBase", "OptimizationOptimJL", "Pathfinder", "PrecompileTools", "Random", "RecipesBase", "ReparametrizableDistributions", "SciMLBase", "SciMLOperators", "Serialization", "SparseConnectivityTracer", "Statistics", "StatsBase", "TSVD", "Treebars"]
 path = ".."
 uuid = "60658175-6863-4866-a322-ab51a11c0cfe"
-version = "0.3.34"
+version = "0.3.45"
 
     [deps.WarmupHMC.extensions]
     WarmupHMCEnzymeExt = "Enzyme"

@@ -74,7 +74,7 @@ subdir = "lib/OptimizationOptimJL"
 
 [sources.Pathfinder]
 url = "https://github.com/nsiccha/Pathfinder.jl"
-rev = "2bca4aa6468290fb0e542da41faccc9f3039c46f"
+rev = "4168a50a0a6ae5cb8ecd450e5255b22dcbf296b0"
 
 [sources.PrecompileTools]
 url = "https://github.com/nsiccha/PrecompileTools.jl"

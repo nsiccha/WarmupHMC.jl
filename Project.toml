@@ -94,11 +94,12 @@ rev = "65292283d6d5399971f20be3bb9f3c8fa3446790"
 # reached and keeps only the selected one, so the start's memory does not grow
 # with `maxiters`. No Pathfinder release carries it yet (0.10.9 does not), and
 # the fork's version is 0.10.9 too, so [compat] cannot tell them apart: a
-# consumer pins this source itself (warmuphmc-use §2). test/Project.toml
-# carries the same entry for the test environment; move both together.
+# consumer pins this source itself (warmuphmc-use §2). This revision also
+# admits FlexiChains 0.7. Keep this source in sync with test/Project.toml and
+# docs/Project.toml.
 [sources.Pathfinder]
 url = "https://github.com/nsiccha/Pathfinder.jl"
-rev = "2bca4aa6468290fb0e542da41faccc9f3039c46f"
+rev = "4168a50a0a6ae5cb8ecd450e5255b22dcbf296b0"
 
 # Both packages already belong to the runtime dependency closure. Declare their
 # maintained sources explicitly to use current releases while supporting Julia

@@ -50,11 +50,14 @@ function fetch_input(dir, path, expected)
 end
 
 function regenerate(dir)
+    # The producers run with `dir` as their working directory, so a relative
+    # path would be resolved twice.
+    dir = abspath(dir)
     source = joinpath(pkgdir_of(BRM), "research", "historical_model_inventory")
     isdir(source) || error("The loaded BRM has no $source")
     ispath(dir) && !isempty(readdir(dir)) && error("$dir exists and is not empty")
     brm, stanblocks = package_revision(BRM), package_revision(StanBlocks)
-    mkpath(dirname(abspath(dir)))
+    mkpath(dirname(dir))
     # The package directory is read-only; its copies would be too.
     cp(source, dir; force=true)
     run(`chmod -R u+w $dir`)

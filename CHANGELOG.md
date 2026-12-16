@@ -5,6 +5,17 @@ Notable changes to WarmupHMC.jl. The public compatibility boundary is in
 Released entries describe the version that shipped; historical paths below
 refer to that version's tree.
 
+## 0.3.47
+
+- `ReparametrizedProblem` now refuses a chain with scale-dependent controls on
+  every Julia version when its Enzyme lacks the repair
+  `boxed_constant_argument_slot`; 0.3.46 exempted Julia 1.12 and later. On
+  Julia 1.13 the registered Enzyme 0.13.224 returned a NaN derivative in the
+  log-scale of a chain that `scale_centering = true` widened, and failed the
+  scale-dependent chain items with `EnzymeRuntimeActivityError` (macOS and
+  Windows rows of test.yml run 49840588145). The pinned `dogfood` Enzyme
+  (`5296a321`) carries the repair and is unaffected.
+
 ## 0.3.46
 
 - Each `MarkovChain`'s per-state choice is now checked as a whole at

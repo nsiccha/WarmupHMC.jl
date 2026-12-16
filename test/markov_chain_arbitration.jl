@@ -127,7 +127,7 @@ end
 
     # Reverse must not write into the chain's `Const` controls (Enzyme snag
     # `reverse-writes-i-948aad77`); dogfood from 5296a321 carries the repair.
-    repaired = VERSION >= v"1.12" || isdefined(Enzyme, :has_dogfood_repair) &&
+    repaired = isdefined(Enzyme, :has_dogfood_repair) &&
         Enzyme.has_dogfood_repair(:boxed_constant_argument_slot)
     @test include("scale_chains_refused.jl") == !repaired
     @test isnothing(W._unsafe_scale_dependent_chains(nothing))

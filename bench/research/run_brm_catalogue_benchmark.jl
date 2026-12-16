@@ -100,23 +100,7 @@ end
 # Provenance
 # ---------------------------------------------------------------------------
 
-function gitsha(dir)
-    try
-        readchomp(`git -C $dir rev-parse HEAD`)
-    catch
-        "unavailable"
-    end
-end
-
-function gitdirty(dir, paths...)
-    try
-        !isempty(readchomp(`git -C $dir status --porcelain -- $(collect(paths))`))
-    catch
-        true
-    end
-end
-
-pkgdir_of(m) = dirname(dirname(pathof(m)))
+include(joinpath(@__DIR__, "brm", "provenance.jl"))
 
 # ---------------------------------------------------------------------------
 # Measurement
@@ -217,16 +201,14 @@ function main()
         "src_dirty" => gitdirty(whmc_dir, "src", "ext"),
         "worktree_dirty" => gitdirty(whmc_dir),
         # The two packages that make this benchmark possible are UNREGISTERED.
-        # Recording their SHAs is the only pin available; a reader cannot resolve
-        # them from a registry, and this file says so rather than implying a
-        # `Pkg.instantiate` would reproduce the run.
-        "brm_sha" => gitsha(pkgdir_of(BayesianRegressionModels)),
-        "stanblocks_sha" => gitsha(pkgdir_of(StanBlocks)),
+        # Recording their revisions (`brm_sha`, `stanblocks_sha` and their
+        # trees, merged in below from the Manifest) is the only pin available;
+        # a reader cannot resolve them from a registry.
         "unregistered_dependencies" =>
             "BayesianRegressionModels and StanBlocks are not in any registry. " *
-            "Regenerating this artifact requires both at the SHAs above, added " *
-            "with Pkg.develop. The docs BUILD does not need them: it reads this " *
-            "checked-in JSON, like every other page.",
+            "Regenerating this artifact requires both at the commits recorded " *
+            "here, as Git sources of bench/research/brm. The docs BUILD does not " *
+            "need them: it reads this checked-in JSON, like every other page.",
         "ad_backend" => "AutoEnzyme(Reverse, runtime_activity, Const) — used only " *
                         "to differentiate the reparametrization in the " *
                         "adaptive_centering arm; the bare arms use BridgeStan's " *
@@ -251,6 +233,7 @@ function main()
                              "reason" => u.reason) for u in UNREACHED],
         "generated_at" => string(now()),
     )
+    merge!(config, revision_config(BayesianRegressionModels, StanBlocks))
 
     for spec in specs
         t0 = time()

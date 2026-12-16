@@ -1,14 +1,20 @@
 # Benchmark real data through BRM's landed historical-inventory translations.
 #
 # Unlike `run_brm_catalogue_benchmark.jl`, this runner contains no copied model
-# formula. It selects ready rows from BRM's checked-in `translations.tsv`,
+# formula. It selects ready rows from BRM's generated `translations.tsv`,
 # evaluates each row's `current_brm_body` through BRM._brm, and lowers that BRMI
 # through SBBRMI. Only the real-data adapters live here because the inventory's
 # executable probe currently supplies synthetic data and has no generic
 # real-data loader.
 #
-#   BRMI_SEEDS=12 BRMI_DRAWS=500 julia --startup-file=no \
-#     --project=/path/to/pinned/environment \
+# BRM no longer tracks `translations.tsv` or `model_matrix.tsv`. Generate both for
+# the loaded BRM once, outside its read-only package directory, and point the
+# runner at them:
+#
+#   julia --startup-file=no --project=bench/research/brm \
+#     bench/research/brm/regenerate_inventory.jl /path/to/inventory
+#   BRMI_INVENTORY_DIR=/path/to/inventory BRMI_SEEDS=12 BRMI_DRAWS=500 \
+#     julia --startup-file=no --project=bench/research/brm \
 #     bench/research/run_brm_inventory_benchmark.jl
 #
 # Set `BRMI_MODE=standard` to compare WarmupHMC with DynamicHMC's default,
@@ -50,10 +56,8 @@ const RADON_SRRS2_SHA256 =
 const RADON_CTY_SHA256 =
     "5aa648547b9b565d77b9f55defd2f292520441cc6df7a27206802006dade7b63"
 
-pkgdir_of(m) = dirname(dirname(pathof(m)))
-const INVENTORY_DIR = joinpath(pkgdir_of(BRM), "research", "historical_model_inventory")
-const TRANSLATIONS = joinpath(INVENTORY_DIR, "translations.tsv")
-const MODEL_MATRIX = joinpath(INVENTORY_DIR, "model_matrix.tsv")
+include(joinpath(@__DIR__, "brm", "provenance.jl"))
+const INVENTORY = inventory_tables(BRM)
 
 """
 One benchmarked inventory row and the consumer-side data adapter it needs.
@@ -422,8 +426,8 @@ function read_tsv(path)
      for line in Iterators.drop(lines, 1)]
 end
 
-const TRANSLATION_ROWS = read_tsv(TRANSLATIONS)
-const MATRIX_ROWS = read_tsv(MODEL_MATRIX)
+const TRANSLATION_ROWS = read_tsv(INVENTORY.translations)
+const MATRIX_ROWS = read_tsv(INVENTORY.model_matrix)
 
 function inventory_row(spec)
     row = only(r for r in TRANSLATION_ROWS
@@ -546,13 +550,6 @@ function materialize(row, data; centered_groups=Symbol[])
     name = Symbol(replace(row["source"] * "_" * row["key"], r"\W" => "_"))
     descriptor = brm_descriptor(sb; name)
     (; brmi, sb, descriptor)
-end
-
-gitsha(dir) = try readchomp(`git -C $dir rev-parse HEAD`) catch; "unavailable" end
-gitdirty(dir, paths...) = try
-    !isempty(readchomp(`git -C $dir status --porcelain -- $(collect(paths))`))
-catch
-    true
 end
 
 function ess_vec(draws::AbstractMatrix)
@@ -735,16 +732,15 @@ end
 function main()
     overall_started = time()
     run_started_at = now()
-    brm_dir = pkgdir_of(BRM)
     whmc_dir = pkgdir_of(WarmupHMC)
     reproduction = MODE == "standard" ?
         "BRMI_MODE=standard BRMI_SEEDS=$(N_SEEDS) BRMI_DRAWS=$(N_DRAWS) " *
-        "BRMI_PREFLIGHT_DRAWS=$(PREFLIGHT_DRAWS) julia --startup-file=no " *
-        "--project=/path/to/pinned/environment " *
+        "BRMI_PREFLIGHT_DRAWS=$(PREFLIGHT_DRAWS) BRMI_INVENTORY_DIR=<dir> " *
+        "julia --startup-file=no --project=bench/research/brm " *
         "bench/research/run_brm_inventory_benchmark.jl" :
         "BRMI_SEEDS=$(N_SEEDS) BRMI_DRAWS=$(N_DRAWS) " *
-        "BRMI_PREFLIGHT_DRAWS=$(PREFLIGHT_DRAWS) julia --startup-file=no " *
-        "--project=/path/to/pinned/environment " *
+        "BRMI_PREFLIGHT_DRAWS=$(PREFLIGHT_DRAWS) BRMI_INVENTORY_DIR=<dir> " *
+        "julia --startup-file=no --project=bench/research/brm " *
         "bench/research/run_brm_inventory_benchmark.jl"
     run_order = MODE == "standard" ?
         "one untimed preflight per comparison arm; the six recorded arms " *
@@ -770,12 +766,7 @@ function main()
         "reproduction" => reproduction,
         "warmuphmc_sha" => gitsha(whmc_dir),
         "dynamichmc_version" => string(Base.pkgversion(WarmupHMC.DynamicHMC)),
-        "brm_sha" => gitsha(brm_dir),
-        "stanblocks_sha" => gitsha(pkgdir_of(StanBlocks)),
         "warmuphmc_src_dirty" => gitdirty(whmc_dir, "src", "ext"),
-        "brm_inventory_dirty" => gitdirty(brm_dir, "research/historical_model_inventory"),
-        "translations_sha256" => bytes2hex(open(sha256, TRANSLATIONS)),
-        "model_matrix_sha256" => bytes2hex(open(sha256, MODEL_MATRIX)),
         "inventory_contract" => "model bodies are read from translations.tsv and " *
             "cross-checked against model_matrix.tsv; real-data adapters are consumer-side",
         "ad_backend" => "AutoEnzyme(Reverse, runtime_activity, Const), used by " *
@@ -798,6 +789,7 @@ function main()
         "generated_at" => string(run_started_at),
         "run_started_at" => string(run_started_at),
     )
+    merge!(config, revision_config(BRM, StanBlocks; inventory=INVENTORY))
 
     for spec in selected_specs()
         started = time()

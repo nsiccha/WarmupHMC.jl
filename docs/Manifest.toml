@@ -1231,11 +1231,17 @@ version = "1.0.1"
 
 [[deps.ReparametrizableDistributions]]
 deps = ["Distributions", "LinearAlgebra", "LogExpFunctions", "SpecialFunctions"]
-git-tree-sha1 = "725fbeebb1de93e177f1ad15acb11c8675438e49"
-repo-rev = "65292283d6d5399971f20be3bb9f3c8fa3446790"
+git-tree-sha1 = "541f5ac48cf43e150d4a185d52cc65c260d7048a"
+repo-rev = "1724b6454d3c1e4b81a441aa759d88a1f5e12bbf"
 repo-url = "https://github.com/nsiccha/ReparametrizableDistributions.jl.git"
 uuid = "7d03e222-df96-4b80-bcdc-d089be88b5f2"
-version = "0.3.1"
+version = "0.3.4"
+
+    [deps.ReparametrizableDistributions.extensions]
+    ReactiveKernelsExt = "ReactiveKernels"
+
+    [deps.ReparametrizableDistributions.weakdeps]
+    ReactiveKernels = "78e9f072-d36b-4c73-b7a3-751b0eb26cf9"
 
 [[deps.Requires]]
 deps = ["UUIDs"]
@@ -1711,7 +1717,7 @@ uuid = "4ec0a83e-493e-50e2-b9ac-8f72acf5a8f5"
 deps = ["CRC32c", "Dates", "DifferentiationInterface", "Distributions", "DocStringExtensions", "DynamicHMC", "ElasticArrays", "FillArrays", "InverseFunctions", "JSON", "LinearAlgebra", "LogDensityProblems", "LogExpFunctions", "MCMCDiagnosticTools", "Mmap", "NearestNeighbors", "OnlineStatsBase", "OptimizationBase", "OptimizationOptimJL", "Pathfinder", "PrecompileTools", "Random", "RecipesBase", "ReparametrizableDistributions", "SciMLBase", "SciMLOperators", "Serialization", "SparseConnectivityTracer", "Statistics", "StatsBase", "TSVD", "Treebars"]
 path = ".."
 uuid = "60658175-6863-4866-a322-ab51a11c0cfe"
-version = "0.3.45"
+version = "0.3.46"
 
     [deps.WarmupHMC.extensions]
     WarmupHMCEnzymeExt = "Enzyme"

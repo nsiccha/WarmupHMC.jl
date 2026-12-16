@@ -15,8 +15,11 @@
 # gradient on real data or records precisely why it could not. The artifact it
 # writes is the evidence for the negative claim on the published page.
 #
-#   julia --startup-file=no --project=/path/to/pinned/environment \
-#     bench/research/run_brm_high_k_preflight.jl
+#   BRMI_INVENTORY_DIR=/path/to/inventory julia --startup-file=no \
+#     --project=bench/research/brm bench/research/run_brm_high_k_preflight.jl
+#
+# `BRMI_INVENTORY_DIR` names the tables `brm/regenerate_inventory.jl` wrote for
+# the loaded BRM (see `run_brm_inventory_benchmark.jl`).
 #
 # It shares the pinned environment, the inventory contract and the download
 # helper with the main runner. It is deliberately its OWN file: it must be able
@@ -41,10 +44,8 @@ const DATA_CACHE = get(ENV, "BRMI_DATA_CACHE",
                        joinpath(tempdir(), "brm-inventory-data"))
 const PROBE_DRAWS = parse(Int, get(ENV, "BRMI_HIGH_K_DRAWS", "50"))
 
-pkgdir_of(m) = dirname(dirname(pathof(m)))
-const INVENTORY_DIR = joinpath(pkgdir_of(BRM), "research", "historical_model_inventory")
-const TRANSLATIONS = joinpath(INVENTORY_DIR, "translations.tsv")
-const MODEL_MATRIX = joinpath(INVENTORY_DIR, "model_matrix.tsv")
+include(joinpath(@__DIR__, "brm", "provenance.jl"))
+const INVENTORY = inventory_tables(BRM)
 
 tsv_unescape(value) = replace(value,
     "\\t" => "\t", "\\n" => "\n", "\\r" => "\r", "\\\\" => "\\")
@@ -56,8 +57,8 @@ function read_tsv(path)
      for line in Iterators.drop(lines, 1)]
 end
 
-const TRANSLATION_ROWS = read_tsv(TRANSLATIONS)
-const MATRIX_ROWS = read_tsv(MODEL_MATRIX)
+const TRANSLATION_ROWS = read_tsv(INVENTORY.translations)
+const MATRIX_ROWS = read_tsv(INVENTORY.model_matrix)
 
 const RE_BLOCK_PATTERN = r"\(([^()|]*(?:\([^()]*\)[^()|]*)*)\|\|?([^()]*)\)"
 
@@ -262,17 +263,9 @@ sanitize(x) = x isa AbstractFloat && !isfinite(x) ? nothing : x
 sanitize(x::AbstractDict) = Dict(k => sanitize(v) for (k, v) in x)
 sanitize(x::AbstractVector) = [sanitize(v) for v in x]
 
-gitsha(dir) = try readchomp(`git -C $dir rev-parse HEAD`) catch; "unavailable" end
-gitdirty(dir, paths...) = try
-    !isempty(readchomp(`git -C $dir status --porcelain -- $(collect(paths))`))
-catch
-    true
-end
-
 function main()
     started = time()
     whmc_dir = pkgdir_of(WarmupHMC)
-    brm_dir = pkgdir_of(BRM)
 
     candidates = Any[]
     max_ready_historical_k = 0
@@ -358,8 +351,8 @@ function main()
         "julia" => string(VERSION),
         "runner" => "bench/research/run_brm_high_k_preflight.jl",
         "runner_sha256" => bytes2hex(open(sha256, @__FILE__)),
-        "reproduction" => "julia --startup-file=no --project=/path/to/pinned/environment " *
-            "bench/research/run_brm_high_k_preflight.jl",
+        "reproduction" => "BRMI_INVENTORY_DIR=<dir> julia --startup-file=no " *
+            "--project=bench/research/brm bench/research/run_brm_high_k_preflight.jl",
         "question" => "Does any historical-gallery card carry a random-effect block with " *
             "three or more coefficient terms that this stack can benchmark on real data?",
         "method" => "every catalogue card is scanned under BOTH block-width readings — the " *
@@ -371,10 +364,6 @@ function main()
             "exclusion is applied before testing.",
         "warmuphmc_sha" => gitsha(whmc_dir),
         "warmuphmc_src_dirty" => gitdirty(whmc_dir, "src", "ext"),
-        "brm_sha" => gitsha(brm_dir),
-        "stanblocks_sha" => gitsha(pkgdir_of(StanBlocks)),
-        "translations_sha256" => bytes2hex(open(sha256, TRANSLATIONS)),
-        "model_matrix_sha256" => bytes2hex(open(sha256, MODEL_MATRIX)),
         "n_cards_scanned" => n_scanned,
         "n_high_k_cards" => length(candidates),
         "max_historical_k_among_publishable_rows" => max_ready_historical_k,
@@ -383,6 +372,7 @@ function main()
         "generated_at" => string(now()),
         "total_elapsed_s" => round(time() - started; digits=3),
     )
+    merge!(config, revision_config(BRM, StanBlocks; inventory=INVENTORY))
 
     mkpath(dirname(OUT))
     temporary = OUT * ".tmp"

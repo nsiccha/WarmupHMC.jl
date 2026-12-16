@@ -7,6 +7,10 @@
 # 1.10. Current BRM no longer depends on MutatingFunctions/OutputSignatures.
 # Existing result files retain their original revision provenance; resolving
 # this environment does not regenerate them or establish numerical equivalence.
+#
+# BRM no longer tracks its historical-inventory tables; `regenerate_inventory.jl`
+# writes them for the pinned BRM (it runs BRM's `probe.jl`, which imports
+# LogExpFunctions).
 
 [deps]
 BayesianRegressionModels = "cdd3e328-398d-47a6-a87b-6047aaf4b4bc"
@@ -22,7 +26,9 @@ JSON = "682c06a0-de6a-54ab-a142-c8b1cf79cde6"
 LMDB = "11f193de-5e89-5f17-923a-7d207d56daf9"
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
 LogDensityProblems = "6fdf6af0-433a-55f7-b3ed-c6c6e0b8df7c"
+LogExpFunctions = "2ab3a3ac-af41-5b50-aa03-7779005ae688"
 MCMCDiagnosticTools = "be115224-59cd-429b-ad48-344e309966f0"
+Pkg = "44cfe95a-1eb2-52ea-b672-e2afdf69b78f"
 PowerScaling = "ea5902b9-87b7-4ea4-9e46-f9c5bf9e0b31"
 Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
 SHA = "ea8e919c-243c-51af-8825-aaa63cd721ce"
@@ -40,11 +46,11 @@ path = "../../.."
 
 [sources.BayesianRegressionModels]
 url = "https://github.com/nsiccha/BayesianRegressionModels.jl"
-rev = "90eb261ed865e1aaf6a6177853ea8981d97fbdaf"
+rev = "6cfb078c116bf5bf4227fee58f5e1a995b154273"
 
 [sources.StanBlocks]
 url = "https://github.com/nsiccha/StanBlocks.jl"
-rev = "a35975e6a826c4ae869c0757a75d52513acc253e"
+rev = "b7a666eed4bdd08a0380bfb23df885c2e28d9ad8"
 
 [sources.PowerScaling]
 url = "https://github.com/nsiccha/PowerScaling.jl"

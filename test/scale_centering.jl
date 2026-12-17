@@ -187,6 +187,10 @@ end
     @test_throws ArgumentError cooperative_warmup_mcmc(Xoshiro(1), rp(); scale_centering=true)
 end
 
+@testitem "scale_centering = true warns that it is deprecated" begin
+    @test_logs (:warn, r"`scale_centering = true` is deprecated") WarmupHMC._check_scale_centering()
+end
+
 @testitem "scale_centering = true: callback and stop_requested reach both passes" setup=[ScaleCenteringFixtures] begin
     # Snag adaptive-two-lev-635adfff: completion's quorum stops a chain through
     # its callback, so the two passes must answer one.

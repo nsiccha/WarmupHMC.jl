@@ -3262,8 +3262,15 @@ Both schedules return posterior draws in the original parametrization.
 
 # Scale-dependent centering (`scale_centering = true`)
 
-Opt-in, for a hierarchy whose group scale's posterior spans orders of magnitude
-(few groups; an eight-schools-like funnel). One constant centering cannot fit
+!!! warning "Deprecated"
+    This mode will be removed, and it warns when used. It chooses the centering
+    from a first run whose draws are discarded, which is a pilot fit. Use the
+    default warm-up, and leave a level with few groups out of the adapted pairs,
+    in the model's non-centered frame. A ReactiveKernelsPPL model can instead
+    learn its parametrization during warm-up, with PreWarmupHMC.
+
+Opt-in. It was built for a hierarchy whose group scale's posterior spans orders of
+magnitude (few groups; an eight-schools-like funnel). One constant centering cannot fit
 both ends of such a scale: any `PartiallyCentered(c)` with `c > 0` keeps a funnel
 neck where the scale is small, and `c = 0` gives up efficiency where it is
 large. [`ScaleCentered`](@ref) lets the centering follow the sampled scale.
@@ -3908,8 +3915,9 @@ _first_pass_stage(stage::Symbol) =
     stage === :init ? :first_pass_init : stage === :window ? :first_pass_window : stage
 _is_first_pass_stage(stage) = stage === :first_pass_init || stage === :first_pass_window
 
-# What `scale_centering = true` cannot honour, refused before any work. Shared
-# with `completion_warmup_mcmc`, which checks it before starting a chain.
+# What `scale_centering = true` cannot honour, refused before any work, and its
+# deprecation warning (once per session). Shared with `completion_warmup_mcmc`,
+# which checks it before starting a chain.
 function _check_scale_centering(; init=missing, nonlinear_adapt=true, nonlinear_evidence=nothing, centering_schedule=nothing,
         checkpoint_dir=nothing, checkpoint_interval=nothing, resume=false, overwrite=false)
     something(centering_schedule, :window) === :window || throw(ArgumentError(
@@ -3932,6 +3940,11 @@ function _check_scale_centering(; init=missing, nonlinear_adapt=true, nonlinear_
         "`scale_centering = true` cannot start from a `PathfinderResult`: its draws are in " *
         "the coordinates pass 1 starts in, not the ones pass 2 samples in. Pass a draw " *
         "as a vector `init` instead"))
+    @warn "`scale_centering = true` is deprecated and will be removed. It chooses the " *
+          "centering from a first run whose draws are discarded, which is a pilot fit. Use " *
+          "the default warm-up, and keep a level with few groups non-centered. A " *
+          "ReactiveKernelsPPL model can learn its parametrization during warm-up with " *
+          "PreWarmupHMC instead." maxlog=1
     nothing
 end
 

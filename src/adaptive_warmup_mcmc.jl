@@ -3262,8 +3262,15 @@ Both schedules return posterior draws in the original parametrization.
 
 # Scale-dependent centering (`scale_centering = true`)
 
-Opt-in, for a hierarchy whose group scale's posterior spans orders of magnitude
-(few groups; an eight-schools-like funnel). One constant centering cannot fit
+!!! warning "Not recommended for new work"
+    This mode chooses the centering from a first run whose draws are discarded,
+    which amounts to a pilot fit. Prefer the default warm-up, and leave a level
+    with few groups out of the adapted pairs, in the model's non-centered frame.
+    A ReactiveKernelsPPL model can instead learn its parametrization during
+    warm-up, with PreWarmupHMC.
+
+Opt-in. It was built for a hierarchy whose group scale's posterior spans orders of
+magnitude (few groups; an eight-schools-like funnel). One constant centering cannot fit
 both ends of such a scale: any `PartiallyCentered(c)` with `c > 0` keeps a funnel
 neck where the scale is small, and `c = 0` gives up efficiency where it is
 large. [`ScaleCentered`](@ref) lets the centering follow the sampled scale.

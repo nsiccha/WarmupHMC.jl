@@ -199,7 +199,7 @@ stage. `candidate_scoring_losses` reports each indexed stage's rows on its own
 coordinates, with a `stage_number`.
 
 Adaptation runs at restarting windows. The `:online` and `:continuous`
-schedules refuse ordered maps. `scale_centering = true` widens the indexed
+schedules refuse ordered maps. `scale_centering = true` (deprecated) widens the indexed
 stages' pairs, and their chains without a `reference` whose `log_scale` is
 callable.
 
@@ -249,7 +249,7 @@ WarmupHMC.restore_reparam_controls!(fresh, controls)
    phi=fresh.stages[2].chains[1].phi, theta=fresh.stages[3].map.theta)
 ```
 
-With `scale_centering = true` the run samples a widened copy of the map; its
+With the deprecated `scale_centering = true` the run samples a widened copy of the map; its
 result's `selected_centering` holds the controls it selected, in the shape
 `WarmupHMC.reparam_controls` gives them: `(; ordered, layout, stages)` for an
 ordered map, `(; composed, fixed, layout, indexed)` for a composed one. A chain

@@ -5,6 +5,16 @@ Notable changes to WarmupHMC.jl. The public compatibility boundary is in
 Released entries describe the version that shipped; historical paths below
 refer to that version's tree.
 
+## 0.3.48
+
+- `scale_centering = true` (`adaptive_warmup_mcmc`, `completion_warmup_mcmc`) is
+  deprecated, warns once per session and will be removed. It chooses the
+  centering from a first run whose draws are discarded, which is a pilot fit.
+  What it samples is unchanged. Use the default warm-up, and leave a level with
+  few groups out of the adapted pairs, in the model's non-centered frame; a
+  ReactiveKernelsPPL model can learn its parametrization during warm-up with
+  PreWarmupHMC instead.
+
 ## 0.3.47
 
 - `ReparametrizedProblem` now refuses a chain with scale-dependent controls on

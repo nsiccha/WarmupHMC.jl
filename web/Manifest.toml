@@ -434,8 +434,8 @@ version = "1.0.7"
 
 [[deps.Enzyme]]
 deps = ["CEnum", "EnzymeCore", "Enzyme_jll", "GPUCompiler", "InteractiveUtils", "LLVM", "Libdl", "LinearAlgebra", "ObjectFile", "PrecompileTools", "Preferences", "Printf", "Random", "ScopedValues", "SparseArrays", "TOML"]
-git-tree-sha1 = "84574871c803062e49564a131ef898c73deaa2f5"
-repo-rev = "5296a321bc7ab4d1d1ecf2ebfa129416cda41cb5"
+git-tree-sha1 = "861733caad5a8c59ed9684060941e96069a5f6ce"
+repo-rev = "3b6e9ff7b2018cc57cfcce4a7e1c23ff499d60a3"
 repo-url = "https://github.com/nsiccha/Enzyme.jl.git"
 uuid = "7da242da-08ed-463a-9acd-ee780be4f1d9"
 version = "0.13.224"
@@ -467,7 +467,7 @@ version = "0.13.224"
 
 [[deps.EnzymeCore]]
 git-tree-sha1 = "de2f55041de8347a7571ea7010366e40baef2089"
-repo-rev = "5296a321bc7ab4d1d1ecf2ebfa129416cda41cb5"
+repo-rev = "3b6e9ff7b2018cc57cfcce4a7e1c23ff499d60a3"
 repo-subdir = "lib/EnzymeCore"
 repo-url = "https://github.com/nsiccha/Enzyme.jl.git"
 uuid = "f151be2c-9106-41f4-ab19-57ee4f262869"

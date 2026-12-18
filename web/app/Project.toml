@@ -26,11 +26,11 @@ path = ".."
 # commit's native build, written as `Enzyme_jll` preferences, take effect.
 [sources.Enzyme]
 url = "https://github.com/nsiccha/Enzyme.jl.git"
-rev = "5296a321bc7ab4d1d1ecf2ebfa129416cda41cb5"
+rev = "3b6e9ff7b2018cc57cfcce4a7e1c23ff499d60a3"
 
 [sources.EnzymeCore]
 url = "https://github.com/nsiccha/Enzyme.jl.git"
-rev = "5296a321bc7ab4d1d1ecf2ebfa129416cda41cb5"
+rev = "3b6e9ff7b2018cc57cfcce4a7e1c23ff499d60a3"
 subdir = "lib/EnzymeCore"
 
 [extras]

@@ -252,9 +252,23 @@ end
     @test @allocated(pairwise()) < 3 * 8n + 1024
     # positive control: on the same block, the pair loop as it was before runs of
     # shared accessors (snag use-the-public-i-0660224b), every pair applying its
-    # accessors itself, allocates per pair in one pass
-    old_one_pass(); @test @allocated(old_one_pass()) > 4 * (3 * 8n + 1024)
-    # the run-wise map allocates a few working vectors in one pass, not per pair
+    # accessors itself, allocates per pair in one pass. Dogfood Enzyme keeps such a
+    # loop's caches in a pool between calls, so there the pool is off for this check.
+    pool_limit!(bytes) = isdefined(Enzyme.Compiler, :tracked_tape_pool_limit!) ?
+        Enzyme.Compiler.tracked_tape_pool_limit!(bytes) : nothing
+    previous = pool_limit!(0)
+    try
+        old_one_pass(); @test @allocated(old_one_pass()) > 4 * (3 * 8n + 1024)
+    finally
+        isnothing(previous) || pool_limit!(previous)
+    end
+    # the run-wise map allocates a few working vectors in one pass, not per pair.
+    # The caches of its loops come from Enzyme's pool only with this repair (snag
+    # dogfood-5296a321-a69366f2), so a dogfood pin without it stops here by name.
+    isdefined(Enzyme, :require_dogfood_repairs) &&
+        Enzyme.require_dogfood_repairs(:growing_tracked_tapes;
+                                       requester = "the one-pass pair map's allocation bound")
+    one_pass(AutoEnzyme(), ir, x, g)
     @test @allocated(one_pass(AutoEnzyme(), ir, x, g)) < 4 * 8n + 1024
     # and the sampler's gradient goes through the pairwise method: beyond it, only
     # the forward map and the inner problem's few vectors

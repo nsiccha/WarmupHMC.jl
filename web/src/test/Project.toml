@@ -42,7 +42,6 @@ Enzyme = "7da242da-08ed-463a-9acd-ee780be4f1d9"
 EnzymeCore = "f151be2c-9106-41f4-ab19-57ee4f262869"
 FiniteDifferences = "26cc04aa-876d-5657-8c51-4c34ba976000"
 InverseFunctions = "3587e190-3f89-42d0-90ee-14403ec27112"
-LMDB = "11f193de-5e89-5f17-923a-7d207d56daf9"
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
 LogDensityProblems = "6fdf6af0-433a-55f7-b3ed-c6c6e0b8df7c"
 OnlineStatsBase = "925886fa-5bf2-5e8e-b522-a9147a512338"
@@ -68,10 +67,6 @@ rev = "3b6e9ff7b2018cc57cfcce4a7e1c23ff499d60a3"
 url = "https://github.com/nsiccha/Enzyme.jl"
 rev = "3b6e9ff7b2018cc57cfcce4a7e1c23ff499d60a3"
 subdir = "lib/EnzymeCore"
-
-[sources.LMDB]
-url = "https://github.com/nsiccha/LMDB.jl"
-rev = "029c338dab880bae326a35415a87c76984a2ed28"
 
 [sources.SelectiveTests]
 url = "https://github.com/nsiccha/SelectiveTests.jl"

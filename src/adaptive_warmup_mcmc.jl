@@ -2125,8 +2125,9 @@ run_outer_iteration!(state::AWMState, control=nothing) = begin
         _begin_centering_tree!(recording_lpdf.leaves, state)
         trajectory_stepsize = state.stepsize
         # A fresh Hamiltonian per transition: its kinetic energy carries M⁻¹
-        # products along this trajectory only (`TrajectoryEnergy`).
-        hamiltonian = _hamiltonian(state.kinetic_energy, recording_lpdf)
+        # products along this trajectory only (`TrajectoryEnergy`), and the
+        # chain's gradient pool, if the target writes in place (`GradientPool`).
+        hamiltonian = _hamiltonian(state.kinetic_energy, recording_lpdf, state.position_and_gradient)
         before = _call_count(cost)
         state.position_and_gradient, stats = DynamicHMC.sample_tree(state.rng, algorithm, hamiltonian, state.position_and_gradient, state.stepsize)
         trajectory_calls = _call_count(cost) - before

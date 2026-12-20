@@ -330,7 +330,7 @@ _coop_transition!(chain::CoopChain, cfg, total_evaluations) = begin
     recording_lpdf = chain.recording_lpdf
     reset!(recording_lpdf.leaves)
     ε = chain.stepsize
-    hamiltonian = _hamiltonian(chain.kinetic_energy, recording_lpdf)
+    hamiltonian = _hamiltonian(chain.kinetic_energy, recording_lpdf, chain.position_and_gradient)
     chain.position_and_gradient, stats = DynamicHMC.sample_tree(
         chain.rng, cfg.algorithm, hamiltonian, chain.position_and_gradient, ε,
     )

@@ -26,6 +26,21 @@ end
 LogDensityProblems.logdensity_and_gradient(p::CountingPosterior, x) =
     _counted_gradient(p.count, parent(p), x)
 
+# The in-place gradient of a chain whose target writes into a pooled vector
+# (`GradientPool`, kinetic_energy.jl): `call` names how the innermost target
+# writes. The wrappers that pass a gradient through unchanged forward it with
+# their side effects, and `_in_place_target` unwraps exactly these.
+_logdensity_and_gradient!(call, g, ℓ, x) = _call_in_place!(call, g, ℓ, x)
+_logdensity_and_gradient!(call, g, p::NamedPosterior, x) =
+    _logdensity_and_gradient!(call, g, parent(p), x)
+_logdensity_and_gradient!(call, g, p::CountingPosterior, x) =
+    _counted_gradient!(p.count, call, g, parent(p), x)
+_counted_gradient!(counter, call, g, target, x) = begin
+    counter[] += 1
+    _logdensity_and_gradient!(call, g, target, x)
+end
+_in_place_target(p::Union{NamedPosterior,CountingPosterior}) = _in_place_target(parent(p))
+
 """
     count_and_time(f, problem) -> (; elapsed, n_evaluations, result)
 
@@ -80,7 +95,7 @@ The halo is what the linear-transformation selection,
 # running moments and stores nothing.
 abstract type LeafObservingPosterior{P} <: WrappedLogDensityProblem{P} end
 
-struct RecordingPosterior2{P,T,L,R,G} <: LeafObservingPosterior{P}
+struct RecordingPosterior2{P,T,L,R,G,Q} <: LeafObservingPosterior{P}
     posterior::P
     halo_position::ElasticMatrix{T,Vector{T}}
     halo_gradient::ElasticMatrix{T,Vector{T}}
@@ -89,7 +104,15 @@ struct RecordingPosterior2{P,T,L,R,G} <: LeafObservingPosterior{P}
     leaves::L
     recorder::R
     rng::G
+    # The chain's `GradientPool` (kinetic_energy.jl) when `posterior` writes its
+    # gradient in place, else `nothing`. Never checkpointed: a resumed chain
+    # starts a new one.
+    gradient_pool::Q
 end
+RecordingPosterior2(posterior, halo_position, halo_gradient, posterior_position,
+                    posterior_gradient, leaves, recorder, rng) =
+    RecordingPosterior2(posterior, halo_position, halo_gradient, posterior_position,
+                        posterior_gradient, leaves, recorder, rng, _new_gradient_pool(posterior))
 RecordingPosterior2(p; rng, recorder=nothing, leaves=NUTSLeaves(LogDensityProblems.dimension(p))) = begin
     n = LogDensityProblems.dimension(p) 
     RecordingPosterior2(
@@ -104,6 +127,10 @@ RecordingPosterior2(p; rng, recorder=nothing, leaves=NUTSLeaves(LogDensityProble
     )
 end
 Base.parent(p::RecordingPosterior2) = p.posterior
+_gradient_pool(p::RecordingPosterior2) = p.gradient_pool
+_logdensity_and_gradient!(call, g, p::RecordingPosterior2, x) =
+    _logdensity_and_gradient!(call, g, parent(p), x)
+_in_place_target(p::RecordingPosterior2) = _in_place_target(parent(p))
 function DynamicHMC.leaf(trajectory::DynamicHMC.TrajectoryNUTS{DynamicHMC.Hamiltonian{K,P}}, z, is_initial) where {K, P<:LeafObservingPosterior}
     (;H, π₀, min_Δ, turn_statistic_configuration) = trajectory
     p = H.ℓ

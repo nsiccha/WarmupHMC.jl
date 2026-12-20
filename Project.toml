@@ -1,7 +1,7 @@
 name = "WarmupHMC"
 uuid = "60658175-6863-4866-a322-ab51a11c0cfe"
 authors = ["Nikolas Siccha and contributors"]
-version = "0.3.48"
+version = "0.3.49"
 
 [deps]
 CRC32c = "8bf52ea8-c179-5cab-976a-9e18b702a9bc"
@@ -39,9 +39,11 @@ Treebars = "e1e568c4-3a56-40a4-95fa-9b9c6c16fccb"
 
 [weakdeps]
 Enzyme = "7da242da-08ed-463a-9acd-ee780be4f1d9"
+ReactiveKernelsPPL = "e266ea2a-6817-46cd-8bec-6238f0035f44"
 
 [extensions]
 WarmupHMCEnzymeExt = "Enzyme"
+WarmupHMCReactiveKernelsPPLExt = "ReactiveKernelsPPL"
 
 [compat]
 DifferentiationInterface = "0.6.53, 0.7"
@@ -62,6 +64,7 @@ OptimizationBase = "5.10.2"
 OptimizationOptimJL = "0.4.23"
 Pathfinder = "0.9, 0.10.7"
 PrecompileTools = "1.4"
+ReactiveKernelsPPL = "0.2"
 RecipesBase = "1.4"
 ReparametrizableDistributions = "0.3"
 SciMLBase = "3.59.1"

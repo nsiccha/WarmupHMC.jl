@@ -17,6 +17,9 @@ end
 Base.parent(p::_CompletionTarget) = p.target
 LogDensityProblems.logdensity_and_gradient(p::_CompletionTarget, x) =
     _counted_gradient(p.cost.calls, parent(p), x)
+_logdensity_and_gradient!(call, g, p::_CompletionTarget, x) =
+    _counted_gradient!(p.cost.calls, call, g, parent(p), x)
+_in_place_target(p::_CompletionTarget) = _in_place_target(parent(p))
 _completion_cost(p) = nothing
 _completion_cost(p::_CompletionTarget) = p.cost
 # Preserve the chain's original target on the public callback state. Sampler

@@ -22,6 +22,11 @@ The dimension is the length of the unconstrained parameter vector. Transform
 constrained parameters before sampling and include the corresponding Jacobian
 in the log density. A finite starting log density and gradient are required.
 
+A target that writes its gradient into a given vector, such as a
+ReactiveKernelsPPL sampler query, lets the samplers reuse each chain's gradient
+vectors ([In-place gradients](../reference/sampling.md#In-place-gradients)). A
+callback that keeps `state.position_and_gradient` must then copy its gradient.
+
 The log density and gradient must depend on the position alone. A target that
 keeps work buffers between evaluations must not let one evaluation, for example
 a `NaN` at an extreme leapfrog point, change its later answers. At every warm-up

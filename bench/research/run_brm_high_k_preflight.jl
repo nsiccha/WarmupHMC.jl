@@ -30,96 +30,20 @@
 using LinearAlgebra
 BLAS.set_num_threads(1)
 
-using BayesianRegressionModels, CSV, DataFrames, Dates, Distributions, Downloads
+using BayesianRegressionModels, CSV, DataFrames, Dates, Distributions
 using Enzyme, JSON, LogDensityProblems, Random, SHA
 using StanBlocks, Statistics, WarmupHMC
 using DifferentiationInterface: AutoEnzyme
 
 const BRM = BayesianRegressionModels
-const BS = StanBlocks.BridgeStan
 
 const OUT = get(ENV, "BRMI_HIGH_K_OUT",
                 joinpath(@__DIR__, "results", "brm_inventory_high_k", "rows.json"))
-const DATA_CACHE = get(ENV, "BRMI_DATA_CACHE",
-                       joinpath(tempdir(), "brm-inventory-data"))
 const PROBE_DRAWS = parse(Int, get(ENV, "BRMI_HIGH_K_DRAWS", "50"))
 
-include(joinpath(@__DIR__, "brm", "provenance.jl"))
-const INVENTORY = inventory_tables(BRM)
-
-tsv_unescape(value) = replace(value,
-    "\\t" => "\t", "\\n" => "\n", "\\r" => "\r", "\\\\" => "\\")
-
-function read_tsv(path)
-    lines = readlines(path)
-    columns = split(first(lines), '\t'; keepempty=true)
-    [Dict(columns .=> tsv_unescape.(split(line, '\t'; keepempty=true)))
-     for line in Iterators.drop(lines, 1)]
-end
-
-const TRANSLATION_ROWS = read_tsv(INVENTORY.translations)
-const MATRIX_ROWS = read_tsv(INVENTORY.model_matrix)
-
-const RE_BLOCK_PATTERN = r"\(([^()|]*(?:\([^()]*\)[^()|]*)*)\|\|?([^()]*)\)"
-
-block_terms(inner) = filter(!isempty, strip.(split(inner, '+')))
-
-"""
-Block widths under the HISTORICAL `lme4`/`brms` reading, in source order.
-
-An intercept is implied unless the block suppresses it with `0` or `-1`, so
-`(x | g)` is width two here and `(1 + x + I(x^2) || g)` is width three. The inner
-alternative of the pattern tolerates ONE level of nesting so `I(x^2)` and
-`protect(x^2)` count as a single term rather than splitting the block, and both
-`|` and `||` are matched — an uncorrelated block has the same width as its
-correlated twin, and pre-filtering `||` away is exactly the kind of silent
-exclusion this file exists to avoid.
-"""
-function historical_block_widths(formula)
-    out = NamedTuple[]
-    for m in eachmatch(RE_BLOCK_PATTERN, formula)
-        terms = block_terms(m.captures[1])
-        suppressed = any(t -> t in ("0", "-1"), terms)
-        slopes = count(t -> !(t in ("0", "1", "-1")), terms)
-        push!(out, (k = slopes + (suppressed ? 0 : 1), terms = strip(m.captures[1]),
-                    group = strip(m.captures[2])))
-    end
-    out
-end
-
-"""
-Block widths as BRM's verbatim surface actually lowers them, in source order.
-
-Literal term count: BRM adds no implicit intercept, so `(x | g)` is width one
-here while the historical reading above calls the same text width two. Both are
-computed because they answer different questions — the historical width says what
-the publication fitted, the generated width says what this stack would sample —
-and a K>2 screen that used only one of them would miss candidates in one
-direction and invent them in the other.
-"""
-generated_block_widths(body) =
-    [(k = count(t -> t != "0", block_terms(m.captures[1])),
-      terms = strip(m.captures[1]), group = strip(m.captures[2]))
-     for m in eachmatch(RE_BLOCK_PATTERN, body)]
+include(joinpath(@__DIR__, "brm", "inventory.jl"))
 
 max_width(blocks) = maximum((b.k for b in blocks); init = 0)
-
-function dense_int(v)
-    levels = sort(unique(v))
-    code = Dict(x => i for (i, x) in enumerate(levels))
-    [code[x] for x in v]
-end
-
-function cached_download(filename, url; expected_sha256=nothing)
-    mkpath(DATA_CACHE)
-    path = joinpath(DATA_CACHE, filename)
-    isfile(path) || Downloads.download(url, path)
-    actual = bytes2hex(open(sha256, path))
-    isnothing(expected_sha256) || actual == expected_sha256 || error(
-        "dataset checksum mismatch for $url: expected $expected_sha256, got $actual",
-    )
-    path
-end
 
 """
 Kruschke's family-income-by-family-size data, z-scored as the book fits it.
@@ -165,7 +89,7 @@ that cannot express the formula is a BRM-surface gap, while a body that lowers
 and then produces a non-finite gradient is a numerical one, and they call for
 different follow-up work.
 """
-function probe(row_key, body, groups)
+function probe(row_key, body)
     stages = String[]
     record(stage) = (push!(stages, stage); stage)
     try
@@ -180,12 +104,9 @@ function probe(row_key, body, groups)
         data = adapter.adapt(df)
         record("data-adapted")
 
-        brmi = Core.eval(@__MODULE__, BRM._brm(body; df = data))
+        brmi = BRM.brm(data, body; mod=@__MODULE__)
         record("brm-parsed")
-        # Conventional representation, as in run_brm_inventory_benchmark.jl's
-        # `materialize`: BRM's automatic exact totals would marginalize the
-        # population intercept and change what "reached a gradient" means.
-        sb = SBBRMI(brmi; mod = @__MODULE__, centered_groups = Symbol[], total_groups = ())
+        sb = inventory_stan_model(brmi)
         record("sbbrmi-lowered")
         problem = StanBlocks.stan_instantiate(sb.model)
         record("bridgestan-instantiated")
@@ -259,10 +180,6 @@ function blocker_of(matrix, translation, receipts, result)
     "reached `$(result.reached)` without completing a sample"
 end
 
-sanitize(x) = x isa AbstractFloat && !isfinite(x) ? nothing : x
-sanitize(x::AbstractDict) = Dict(k => sanitize(v) for (k, v) in x)
-sanitize(x::AbstractVector) = [sanitize(v) for v in x]
-
 function main()
     started = time()
     whmc_dir = pkgdir_of(WarmupHMC)
@@ -274,18 +191,12 @@ function main()
     for matrix in MATRIX_ROWS
         n_scanned += 1
         formula = matrix["formula_claim"]
-        ready = matrix["inferred_translation_status"] == "ready" &&
-                matrix["inferred_surface_support_class"] == "already-expressible-verbatim" &&
-                matrix["inferred_capability_tier"] == "bridgestan-finite-density-gradient"
-
+        ready = isnothing(matrix_issue(matrix))
         row_key = matrix["row_key"]
-        source, key = split(row_key, ':'; limit = 2)
-        translation = only(r for r in TRANSLATION_ROWS
-                           if r["source"] == source && r["key"] == key &&
-                              r["variant"] == "inferred-family")
+        translation = TRANSLATIONS[row_key]
         body = translation["current_brm_body"]
-        historical = historical_block_widths(formula)
-        generated = generated_block_widths(body)
+        historical = effect_blocks(historical_width, formula)
+        generated = effect_blocks(generated_width, body)
         historical_k = max_width(historical)
         generated_k = max_width(generated)
         if ready
@@ -301,7 +212,7 @@ function main()
         groups = filter(!isempty, split(translation["group_columns"], ','))
         receipts = matrix["dataset_receipt_urls"]
 
-        result = probe(row_key, body, groups)
+        result = probe(row_key, body)
         push!(candidates, Dict(
             "spec" => row_key,
             "historical_formula" => formula,
@@ -359,7 +270,7 @@ function main()
             "historical lme4/brms one, where `(x | g)` implies an intercept, and the " *
             "literal one BRM's verbatim surface lowers — and a card qualifies if EITHER " *
             "is at least three. Each hit is then taken as far as it goes on ACTUAL data: " *
-            "download, adapter, BRM._brm, SBBRMI, BridgeStan instantiation, log density, " *
+            "download, adapter, BRM.brm, SBBRMI, BridgeStan instantiation, log density, " *
             "gradient, a short sample. The stage it stopped at is recorded. No K-based " *
             "exclusion is applied before testing.",
         "warmuphmc_sha" => gitsha(whmc_dir),

@@ -54,3 +54,6 @@ rev = "b7a666eed4bdd08a0380bfb23df885c2e28d9ad8"
 [sources.PowerScaling]
 url = "https://github.com/nsiccha/PowerScaling.jl"
 rev = "a8df7a85d218ba458a3a0a24fc40e8e1e78eaaa4"
+
+[extras]
+Enzyme_jll = "7cc45869-7501-5eee-bdea-0790c847d4ef"

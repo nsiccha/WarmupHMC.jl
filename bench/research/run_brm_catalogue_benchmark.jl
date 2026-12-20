@@ -97,47 +97,10 @@ function selected()
 end
 
 # ---------------------------------------------------------------------------
-# Provenance
-# ---------------------------------------------------------------------------
-
-include(joinpath(@__DIR__, "brm", "provenance.jl"))
-
-# ---------------------------------------------------------------------------
 # Measurement
 # ---------------------------------------------------------------------------
 
-function ess_vec(draws::AbstractMatrix)
-    d, n = size(draws)
-    (n < 10 || !all(isfinite, draws)) && return Float64[]
-    collect(MCMCDiagnosticTools.ess(reshape(permutedims(draws), (n, 1, d))))
-end
-
-"""Minimum over the finite entries, plus how many were not finite."""
-function finite_min(v)
-    w = filter(isfinite, v)
-    (isempty(w) ? NaN : minimum(w), length(v) - length(w))
-end
-
-"""
-Constrain `draws` through BridgeStan and reduce min-ESS over `shared` names only.
-Returns `(min_ess, n_draws_constrained, n_constant)`.
-"""
-function shared_constrained_ess(model, names, shared, draws)
-    keep = [i for (i, nm) in enumerate(names) if nm in shared]
-    out = Matrix{Float64}(undef, length(keep), size(draws, 2))
-    ok = falses(size(draws, 2))
-    for j in axes(draws, 2)
-        try
-            v = BS.param_constrain(model, Vector{Float64}(draws[:, j]); include_tp = true)
-            out[:, j] = v[keep]
-            ok[j] = all(isfinite, @view out[:, j])
-        catch
-            ok[j] = false
-        end
-    end
-    m, ndrop = finite_min(ess_vec(out[:, ok]))
-    (m, count(ok), ndrop)
-end
+include(joinpath(@__DIR__, "brm", "diagnostics.jl"))
 
 function run_arm(; spec_key, arm, problem, model, names, shared, adapt, seed)
     rng = Xoshiro(seed)
@@ -167,10 +130,6 @@ end
 # ---------------------------------------------------------------------------
 # Run
 # ---------------------------------------------------------------------------
-
-sanitize(x) = (x isa AbstractFloat && !isfinite(x)) ? nothing : x
-sanitize(x::AbstractDict) = Dict(k => sanitize(v) for (k, v) in x)
-sanitize(x::AbstractVector) = [sanitize(v) for v in x]
 
 const ROWS = Any[]
 const MODEL_META = Any[]
@@ -284,4 +243,4 @@ function main()
     @info "wrote" OUT rows = length(ROWS)
 end
 
-main()
+abspath(PROGRAM_FILE) == abspath(@__FILE__) && main()

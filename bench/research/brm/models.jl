@@ -31,7 +31,10 @@
 # obtainable. Datasets that failed the last filter are listed in the runner's
 # `unreached` block rather than silently omitted.
 
-using CSV, DataFrames, Downloads, SHA, Statistics
+using CSV, DataFrames, Statistics
+include("provenance.jl")
+record_helper(@__FILE__)
+include("data.jl")
 
 const DATA_CACHE = get(ENV, "BRM_DATA_CACHE",
                        joinpath(@__DIR__, "data"))
@@ -52,21 +55,11 @@ const SOURCES = Dict(
     "radon"      => "https://raw.githubusercontent.com/pymc-devs/pymc-examples/main/examples/data/radon.csv",
 )
 
-function dataset(name::AbstractString)
-    mkpath(DATA_CACHE)
-    path = joinpath(DATA_CACHE, name * ".csv")
-    isfile(path) || Downloads.download(SOURCES[name], path)
-    path
-end
+dataset(name::AbstractString) = cached_download(name * ".csv", SOURCES[name])
 
 data_sha(name) = bytes2hex(open(sha256, dataset(name)))
 
 rd(name) = CSV.read(dataset(name), DataFrame)
-
-# BRM wants integer group codes. Sorted so a rerun on the same CSV produces the
-# same design matrix — an unsorted `unique` would silently permute the columns
-# between runs and make per-coordinate ESS incomparable across seeds.
-codes(v) = (u = sort(unique(v)); m = Dict(x => i for (i, x) in enumerate(u)); [m[x] for x in v])
 
 struct Spec
     key::String
@@ -86,7 +79,7 @@ Spec("sleepstudy", "sleepstudy", "mixed_models_jl",
      [:Subject], function ()
     df = rd("sleepstudy")
     data = (; Reaction = Float64.(df.Reaction) ./ 100,
-              Days = Float64.(df.Days), Subject = codes(df.Subject))
+              Days = Float64.(df.Days), Subject = dense_int(df.Subject))
     b = @brm begin
         sigma ~ Exponential(1)
         mu ~ 1 + Days + (1 + Days | Subject)
@@ -101,7 +94,7 @@ Spec("dyestuff", "dyestuff", "lme4",
      [:Batch], function ()
     df = rd("dyestuff")
     y = Float64.(df.Yield)
-    data = (; Yield = (y .- mean(y)) ./ 100, Batch = codes(df.Batch))
+    data = (; Yield = (y .- mean(y)) ./ 100, Batch = dense_int(df.Batch))
     b = @brm begin
         sigma ~ Exponential(1)
         mu ~ 1 + (1 | Batch)
@@ -116,7 +109,7 @@ Spec("penicillin", "penicillin", "lme4",
      [:plate, :sample], function ()
     df = rd("penicillin")
     y = Float64.(df.diameter)
-    data = (; diameter = y .- mean(y), plate = codes(df.plate), sample = codes(df.sample))
+    data = (; diameter = y .- mean(y), plate = dense_int(df.plate), sample = dense_int(df.sample))
     b = @brm begin
         sigma ~ Exponential(1)
         mu ~ 1 + (1 | plate) + (1 | sample)
@@ -133,7 +126,7 @@ Spec("pastes", "pastes", "lme4",
      [:batch, :sample], function ()
     df = rd("pastes")
     y = Float64.(df.strength)
-    data = (; strength = y .- mean(y), batch = codes(df.batch), sample = codes(df.sample))
+    data = (; strength = y .- mean(y), batch = dense_int(df.batch), sample = dense_int(df.sample))
     b = @brm begin
         sigma ~ Exponential(1)
         mu ~ 1 + (1 | batch) + (1 | sample)
@@ -149,7 +142,7 @@ Spec("dietox", "dietox", "bambi",
      [:Pig], function ()
     df = rd("dietox")
     y = Float64.(df.Weight)
-    data = (; Weight = (y .- mean(y)) ./ 10, Time = Float64.(df.Time), Pig = codes(df.Pig))
+    data = (; Weight = (y .- mean(y)) ./ 10, Time = Float64.(df.Time), Pig = dense_int(df.Pig))
     b = @brm begin
         sigma ~ Exponential(1)
         mu ~ 1 + Time + (1 + Time | Pig)
@@ -165,7 +158,7 @@ Spec("radon-floor", "radon", "bambi",
      [:county], function ()
     df = rd("radon")
     data = (; log_radon = Float64.(df.log_radon), floor = Float64.(df.floor),
-              county = codes(df.county_code))
+              county = dense_int(df.county_code))
     b = @brm begin
         sigma ~ Exponential(1)
         mu ~ 1 + floor + (1 | county)
@@ -180,7 +173,7 @@ Spec("radon-slope", "radon", "bambi",
      [:county], function ()
     df = rd("radon")
     data = (; log_radon = Float64.(df.log_radon), floor = Float64.(df.floor),
-              county = codes(df.county_code))
+              county = dense_int(df.county_code))
     b = @brm begin
         sigma ~ Exponential(1)
         mu ~ 1 + floor + (1 + floor | county)
@@ -197,8 +190,8 @@ Spec("weightgain", "weightgain", "rstanarm",
      [:source, :type, :st], function ()
     df = rd("weightgain")
     y = Float64.(df.weightgain)
-    data = (; weightgain = (y .- mean(y)) ./ 10, source = codes(df.source),
-              type = codes(df.type), st = codes(string.(df.source, ":", df.type)))
+    data = (; weightgain = (y .- mean(y)) ./ 10, source = dense_int(df.source),
+              type = dense_int(df.type), st = dense_int(string.(df.source, ":", df.type)))
     b = @brm begin
         sigma ~ Exponential(1)
         mu ~ 1 + (1 | source) + (1 | type) + (1 | st)

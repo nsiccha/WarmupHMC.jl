@@ -2,7 +2,7 @@
 #
 # Unlike `run_brm_catalogue_benchmark.jl`, this runner contains no copied model
 # formula. It selects ready rows from BRM's generated `translations.tsv`,
-# evaluates each row's `current_brm_body` through BRM._brm, and lowers that BRMI
+# builds each row's `current_brm_body` with BRM.brm, and lowers that BRMI
 # through SBBRMI. Only the real-data adapters live here because the inventory's
 # executable probe currently supplies synthetic data and has no generic
 # real-data loader.
@@ -26,7 +26,7 @@
 using LinearAlgebra
 BLAS.set_num_threads(1)
 
-using BayesianRegressionModels, CSV, DataFrames, Dates, Distributions, Downloads
+using BayesianRegressionModels, CSV, DataFrames, Dates, Distributions
 using Enzyme, JSON, LogDensityProblems, MCMCDiagnosticTools, Random, SHA
 using StanBlocks, Statistics, WarmupHMC
 using DifferentiationInterface: AutoEnzyme
@@ -46,7 +46,6 @@ const OUT = get(ENV, "BRMI_OUT", joinpath(
     @__DIR__, "results",
     MODE == "standard" ? "brm_inventory_standard" : "brm_inventory_generated",
     "rows.json"))
-const DATA_CACHE = get(ENV, "BRMI_DATA_CACHE", joinpath(tempdir(), "brm-inventory-data"))
 const RADON_SRRS2_URL = "https://raw.githubusercontent.com/pymc-devs/pymc-examples/" *
     "5ae7aab3113eb8caa7b95faddb2ecefeaa0f7c9f/examples/data/srrs2.dat"
 const RADON_CTY_URL = "https://raw.githubusercontent.com/pymc-devs/pymc-examples/" *
@@ -56,8 +55,7 @@ const RADON_SRRS2_SHA256 =
 const RADON_CTY_SHA256 =
     "5aa648547b9b565d77b9f55defd2f292520441cc6df7a27206802006dade7b63"
 
-include(joinpath(@__DIR__, "brm", "provenance.jl"))
-const INVENTORY = inventory_tables(BRM)
+include(joinpath(@__DIR__, "brm", "inventory.jl"))
 
 """
 One benchmarked inventory row and the consumer-side data adapter it needs.
@@ -94,12 +92,6 @@ Base.@kwdef struct InventorySpec
     categorical_departures::String = ""
 end
 
-function dense_int(v)
-    levels = sort(unique(v))
-    code = Dict(x => i for (i, x) in enumerate(levels))
-    [code[x] for x in v]
-end
-
 """
 Two-level factor as a 0/1 treatment contrast on the sorted levels.
 
@@ -118,17 +110,6 @@ function treatment_contrast(v)
 end
 
 parse_int(x) = parse(Int, strip(string(x)))
-
-function cached_download(filename, url; expected_sha256=nothing)
-    mkpath(DATA_CACHE)
-    path = joinpath(DATA_CACHE, filename)
-    isfile(path) || Downloads.download(url, path)
-    actual = bytes2hex(open(sha256, path))
-    isnothing(expected_sha256) || actual == expected_sha256 || error(
-        "dataset checksum mismatch for $url: expected $expected_sha256, got $actual",
-    )
-    path
-end
 
 function radon_adapter(srrs2)
     cty_path = cached_download("radon_cty.dat", RADON_CTY_URL;
@@ -416,38 +397,21 @@ selected_specs() = haskey(ENV, "BRMI_SPECS") ?
     [spec for spec in SPECS
      if "$(spec.source):$(spec.key)" in split(ENV["BRMI_SPECS"], ',')] : SPECS
 
-tsv_unescape(value) = replace(value,
-    "\\t" => "\t", "\\n" => "\n", "\\r" => "\r", "\\\\" => "\\")
-
-function read_tsv(path)
-    lines = readlines(path)
-    columns = split(first(lines), '\t'; keepempty=true)
-    [Dict(columns .=> tsv_unescape.(split(line, '\t'; keepempty=true)))
-     for line in Iterators.drop(lines, 1)]
-end
-
-const TRANSLATION_ROWS = read_tsv(INVENTORY.translations)
-const MATRIX_ROWS = read_tsv(INVENTORY.model_matrix)
+const MATRIX_BY_KEY = unique_index(r -> r["row_key"], MATRIX_ROWS)
 
 function inventory_row(spec)
-    row = only(r for r in TRANSLATION_ROWS
-               if r["source"] == spec.source && r["key"] == spec.key &&
-                  r["variant"] == "inferred-family")
+    key = "$(spec.source):$(spec.key)"
+    row = TRANSLATIONS[key]
     row["translation_status"] == "ready" ||
-        error("$(spec.source):$(spec.key) is not a ready translation")
+        error("$key is not a ready translation")
     row["surface_support_class"] == "already-expressible-verbatim" ||
-        error("$(spec.source):$(spec.key) is not a verbatim translation")
+        error("$key is not a verbatim translation")
 
-    matrix = only(r for r in MATRIX_ROWS
-                  if r["row_key"] == "$(spec.source):$(spec.key)")
-    matrix["inferred_translation_status"] == "ready" ||
-        error("authoritative matrix does not mark $(spec.source):$(spec.key) ready")
-    matrix["inferred_surface_support_class"] == "already-expressible-verbatim" ||
-        error("authoritative matrix does not mark $(spec.source):$(spec.key) verbatim")
-    matrix["inferred_capability_tier"] == "bridgestan-finite-density-gradient" ||
-        error("authoritative matrix lacks a finite-gradient receipt for $(spec.source):$(spec.key)")
+    matrix = MATRIX_BY_KEY[key]
+    issue = matrix_issue(matrix)
+    isnothing(issue) || error("authoritative matrix for $key: $issue")
     matrix["inferred_current_brm_body"] == row["current_brm_body"] ||
-        error("matrix/translation body disagreement for $(spec.source):$(spec.key)")
+        error("matrix/translation body disagreement for $key")
     row, matrix
 end
 
@@ -456,129 +420,16 @@ function dataset(spec)
     cached_download(spec.dataset * ".csv", spec.url; expected_sha256=expected)
 end
 
-read_dataset(spec) = CSV.read(dataset(spec), DataFrame; spec.read_options...)
-
-"""
-The grouping factors that actually appear in the generated body.
-
-`group_columns` in `translations.tsv` is a lexical scrape of the historical
-formula's grouping and addition terms, so a response-side addition term can land
-in it. `vasishth:meta_sbi` is the live case: its historical formula is
-`effect | resp_se(SE, sigma = FALSE) ~ 1 + (1 | study_id)`, and the scrape
-returns `resp_se,study_id`. Handing `resp_se` to `centered_groups` would ask BRM
-to centre a grouping factor the generated body does not have.
-
-This returns the tokens on the right of a `|` or `||` inside a random-effect
-term of `current_brm_body`. The caller keeps the inventory's ORDER and records
-both sets in the artifact, so the reconciliation is visible rather than implied.
-"""
-function body_group_columns(body)
-    pattern = r"\(([^()]*(?:\([^()]*\)[^()]*)*)\|\|?\s*([A-Za-z_][A-Za-z0-9_]*)\s*\)"
-    unique(m.captures[2] for m in eachmatch(pattern, body))
-end
-
-const RE_BLOCK_PATTERN =
-    r"\(([^()|]*(?:\([^()]*\)[^()|]*)*)\|(\|?)\s*([A-Za-z_][A-Za-z0-9_]*)\s*\)"
-
-block_terms(inner) = filter(!isempty, strip.(split(inner, '+')))
-
-"""
-Width K of each random-effect block in the GENERATED body, in source order.
-
-K is the number of coefficients sharing one group-level covariance — the
-structural quantity a reparametrization benchmark is actually varying — and it is
-counted LITERALLY from the terms BRM's verbatim surface was given. `(1 | g)` is
-K=1 and `(1 + x | g)` is K=2.
-
-That literal count is BRM's real block width, and it is NOT lme4's reading of the
-same text. `lme4` and `brms` treat `(x | g)` as an implicit intercept plus a slope
-(K=2); BRM's verbatim surface takes the terms as written, so the generated body
-fits one random coefficient per group (K=1). The published dimensions confirm it:
-`loc ~ Days + (Days | Subject)` over 18 subjects lowers to 21 unconstrained
-coordinates — one fixed slope, one `log(sigma)`, 18 subject coefficients, one
-group scale — with no intercept vector and no correlation. `historical_block_widths`
-below computes the lme4 reading of the same formula so the difference is recorded
-per row instead of being silently absorbed.
-
-`run_brm_high_k_preflight.jl` parses the same shape out of the HISTORICAL formula
-of cards that never reach this runner. Deliberately a separate implementation:
-its input is the catalogue's `formula_claim` (brms/lme4 surface syntax, `I(...)`,
-`zerocorr(...)`), not a generated BRM body.
-"""
-function random_effect_blocks(body)
-    [Dict("k" => count(t -> t != "0", block_terms(m.captures[1])),
-          "terms" => strip(m.captures[1]),
-          "group" => m.captures[3],
-          "correlated" => isempty(m.captures[2]))
-     for m in eachmatch(RE_BLOCK_PATTERN, body)]
-end
-
-"""
-Width of each random-effect block under the HISTORICAL `lme4`/`brms` convention.
-
-An intercept is implied unless the block suppresses it with `0` or `-1`, so
-`(x | g)` is width two there while `random_effect_blocks` reports the generated
-body's one. Returned in the same source order so the two lists zip.
-"""
-function historical_block_widths(formula)
-    out = Any[]
-    for m in eachmatch(RE_BLOCK_PATTERN, formula)
-        terms = block_terms(m.captures[1])
-        suppressed = any(t -> t in ("0", "-1"), terms)
-        slopes = count(t -> !(t in ("0", "1", "-1")), terms)
-        push!(out, Dict("k" => slopes + (suppressed ? 0 : 1),
-                        "terms" => strip(m.captures[1]),
-                        "group" => m.captures[3],
-                        "correlated" => isempty(m.captures[2])))
-    end
-    out
-end
-
-# `total_groups=()` keeps the CONVENTIONAL representation. BRM's default became
-# `total_groups=:auto`, which samples exact totals and integrates the population
-# intercept out of eligible independent random effects: a posterior-preserving
-# marginalization, but one coordinate fewer and a different geometry. Taking the
-# default silently turned the "non-centered" arm (and the adaptive wrapper built
-# on it) into that marginalized program on 10 of 16 specs, which the docs build
-# rejects (`dim_noncentered != dim_centered`). The centered build is unaffected --
-# explicit `centered_groups` take precedence -- but is opted out too so both arms
-# state the representation they measure.
 function materialize(row, data; centered_groups=Symbol[])
     body = row["current_brm_body"]
-    brmi = Core.eval(@__MODULE__, BRM._brm(body; df=data))
-    sb = SBBRMI(brmi; mod=@__MODULE__, centered_groups, total_groups=())
+    brmi = BRM.brm(data, body; mod=@__MODULE__)
+    sb = inventory_stan_model(brmi, centered_groups)
     name = Symbol(replace(row["source"] * "_" * row["key"], r"\W" => "_"))
     descriptor = brm_descriptor(sb; name)
     (; brmi, sb, descriptor)
 end
 
-function ess_vec(draws::AbstractMatrix)
-    d, n = size(draws)
-    (n < 10 || !all(isfinite, draws)) && return Float64[]
-    collect(MCMCDiagnosticTools.ess(reshape(permutedims(draws), (n, 1, d))))
-end
-
-function finite_min(v)
-    w = filter(isfinite, v)
-    isempty(w) ? (NaN, length(v)) : (minimum(w), length(v) - length(w))
-end
-
-function shared_constrained_ess(model, names, shared, draws)
-    keep = [i for (i, name) in enumerate(names) if name in shared]
-    out = Matrix{Float64}(undef, length(keep), size(draws, 2))
-    ok = falses(size(draws, 2))
-    for j in axes(draws, 2)
-        try
-            values = BS.param_constrain(model, Vector{Float64}(draws[:, j]); include_tp=true)
-            out[:, j] = values[keep]
-            ok[j] = all(isfinite, @view out[:, j])
-        catch
-            ok[j] = false
-        end
-    end
-    minimum_ess, n_constant = finite_min(ess_vec(out[:, ok]))
-    minimum_ess, count(ok), n_constant
-end
+include(joinpath(@__DIR__, "brm", "diagnostics.jl"))
 
 function sampling_diagnostic_error(draws, n_constrained, ess_unc, ess_con,
                                    n_constant, n_divergent)
@@ -708,10 +559,6 @@ end
 
 run_standard_arm(; kwargs...) = attempt_standard_arm(; kwargs...).row
 
-sanitize(x) = x isa AbstractFloat && !isfinite(x) ? nothing : x
-sanitize(x::AbstractDict) = Dict(k => sanitize(v) for (k, v) in x)
-sanitize(x::AbstractVector) = [sanitize(v) for v in x]
-
 const ROWS = Any[]
 const MODEL_META = Any[]
 
@@ -756,12 +603,7 @@ function main()
             "adaptive_warmup_mcmc vs DynamicHMC.mcmc_with_warmup" :
             "adaptive_warmup_mcmc",
         "runner" => "bench/research/run_brm_inventory_benchmark.jl",
-        # The consumer-side adapters live in the runner, so `warmuphmc_sha` alone
-        # does not pin them: a sweep is normally launched from a worktree whose
-        # HEAD is the sampler revision it measures, with the runner edit still
-        # uncommitted. This checksums the runner's own bytes, which is what makes
-        # "the same adapters produced these rows" checkable independently of which
-        # commit they eventually landed in.
+        # Pin the adapters here and the included helpers in revision_config.
         "runner_sha256" => bytes2hex(open(sha256, @__FILE__)),
         "reproduction" => reproduction,
         "warmuphmc_sha" => gitsha(whmc_dir),
@@ -795,10 +637,13 @@ function main()
         started = time()
         row, matrix = inventory_row(spec)
         path = dataset(spec)
-        df = read_dataset(spec)
+        df = CSV.read(path, DataFrame; spec.read_options...)
         data = spec.adapt(df)
         inventory_groups = filter(!isempty, split(row["group_columns"], ','))
-        present = body_group_columns(row["current_brm_body"])
+        # The inventory can include response terms such as resp_se alongside
+        # study_id. Centre only real group identifiers, in inventory order.
+        blocks = effect_blocks(generated_width, row["current_brm_body"]; identifiers_only=true)
+        present = unique(b.group for b in blocks)
         issubset(present, inventory_groups) || error(
             "$(spec.source):$(spec.key) body groups $(present) are not all listed in " *
             "the inventory's group_columns $(inventory_groups)")
@@ -842,9 +687,9 @@ function main()
             "current_brm_body_sha256" => bytes2hex(sha256(row["current_brm_body"])),
             "grouping_factors" => string.(groups),
             "inventory_group_columns" => string.(inventory_groups),
-            "random_effect_blocks" => random_effect_blocks(row["current_brm_body"]),
+            "random_effect_blocks" => blocks,
             "historical_random_effect_blocks" =>
-                historical_block_widths(row["formula_claim"]),
+                effect_blocks(historical_width, row["formula_claim"]; identifiers_only=true),
             "dataset" => spec.dataset,
             "data_url" => spec.url,
             "data_sha256" => bytes2hex(open(sha256, path)),

@@ -3,6 +3,11 @@
 
 using JSON, Pkg, SHA
 
+# Hash helper files as they load. A long run can outlive a worktree edit.
+const HELPER_SHA256 = Dict{String,String}()
+record_helper(path) = HELPER_SHA256[basename(path)] = bytes2hex(open(sha256, path))
+record_helper(@__FILE__)
+
 pkgdir_of(m) = dirname(dirname(pathof(m)))
 
 gitsha(dir) = try readchomp(`git -C $dir rev-parse HEAD`) catch; "unavailable" end
@@ -105,6 +110,7 @@ end
 function revision_config(brm::Module, stanblocks::Module; inventory=nothing)
     b, s = package_revision(brm), package_revision(stanblocks)
     config = Dict{String,Any}(
+        "helper_sha256" => copy(HELPER_SHA256),
         "brm_sha" => b.sha, "brm_tree_sha1" => b.tree_sha1, "brm_source" => b.source,
         "stanblocks_sha" => s.sha, "stanblocks_tree_sha1" => s.tree_sha1,
         "stanblocks_source" => s.source,

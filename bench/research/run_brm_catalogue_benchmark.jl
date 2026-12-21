@@ -79,8 +79,7 @@ const BS = StanBlocks.BridgeStan
 
 include(joinpath(@__DIR__, "brm", "models.jl"))
 
-const AD_BACKEND = AutoEnzyme(; mode = Enzyme.set_runtime_activity(Enzyme.Reverse),
-                                function_annotation = Enzyme.Const)
+const AD_BACKEND = AutoEnzyme()
 
 const N_SEEDS = parse(Int, get(ENV, "BRMB_SEEDS", "12"))
 const N_DRAWS = parse(Int, get(ENV, "BRMB_DRAWS", "500"))
@@ -168,7 +167,7 @@ function main()
             "Regenerating this artifact requires both at the commits recorded " *
             "here, as Git sources of bench/research/brm. The docs BUILD does not " *
             "need them: it reads this checked-in JSON, like every other page.",
-        "ad_backend" => "AutoEnzyme(Reverse, runtime_activity, Const) — used only " *
+        "ad_backend" => "$AD_BACKEND — used only " *
                         "to differentiate the reparametrization in the " *
                         "adaptive_centering arm; the bare arms use BridgeStan's " *
                         "own gradient",

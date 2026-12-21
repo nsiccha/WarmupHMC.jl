@@ -33,8 +33,7 @@ using DifferentiationInterface: AutoEnzyme
 
 const BRM = BayesianRegressionModels
 const BS = StanBlocks.BridgeStan
-const AD_BACKEND = AutoEnzyme(; mode=Enzyme.set_runtime_activity(Enzyme.Reverse),
-                                function_annotation=Enzyme.Const)
+const AD_BACKEND = AutoEnzyme()
 
 const N_SEEDS = parse(Int, get(ENV, "BRMI_SEEDS", "12"))
 const N_DRAWS = parse(Int, get(ENV, "BRMI_DRAWS", "500"))
@@ -611,8 +610,7 @@ function main()
         "warmuphmc_src_dirty" => gitdirty(whmc_dir, "src", "ext"),
         "inventory_contract" => "model bodies are read from translations.tsv and " *
             "cross-checked against model_matrix.tsv; real-data adapters are consumer-side",
-        "ad_backend" => "AutoEnzyme(Reverse, runtime_activity, Const), used by " *
-                        "BRM.adaptive_centering_problem",
+        "ad_backend" => "$AD_BACKEND, used by BRM.adaptive_centering_problem",
         "controls" => "the six-arm standard matrix separates WarmupHMC's " *
             "linear adaptation on generated non-centered/centered targets from " *
             "the fixed and fitted nonlinear-wrapper paths",

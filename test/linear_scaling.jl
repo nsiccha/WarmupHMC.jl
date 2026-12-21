@@ -160,24 +160,46 @@ end
     # (snag `pathfinder-save-e0ee7944`). This target's
     # L-BFGS runs to the cap.
     if WarmupHMC._PATHFINDER_SAVE_TRACE_OPTIONAL
-        n = 200
-        steep = DiagGaussian(zeros(n), exp.(range(-3, 3, length = n)))
-        start = fill(2.0, n)
-        function retained(maxiters; kw...)
+        function retained(n, maxiters; kw...)
+            steep = DiagGaussian(zeros(n), exp.(range(-3, 3, length=n)))
+            start = fill(2.0, n)
             recorder = WarmupHMC._TrajectoryRecorder(steep)
             result = WarmupHMC._pathfinder_or_refit(steep; rng=Xoshiro(9), init=start,
                 callback=(state, args...) -> false, maxiters, recorder, kw...)
-            @test length(result.optim_trace) == maxiters + 1
+            trace = result.optim_trace
+            @test length(trace) == recorder.n == maxiters + 1
             path = WarmupHMC._pathfinder_path(steep, result, recorder)
-            Base.summarysize((result, recorder, path))
+            if !get(kw, :save_trace, false)
+                @test isempty(trace.points)
+                @test isempty(trace.gradients)
+                @test isempty(trace.log_densities)
+                @test isempty(result.fit_distributions)
+                @test isempty(result.elbo_estimates)
+                @test 1 <= result.fit_iteration <= maxiters
+                @test isfinite(result.fit_elbo_estimate.value)
+                @test isfinite(result.fit_log_density)
+                @test all(isfinite, result.draws)
+                @test path.span.k == result.fit_iteration
+                @test path.n_iterates == recorder.n
+                @test length(recorder.iterates) == WarmupHMC._RECORDED_ITERATES
+                @test length(path.iterates) == length(recorder.iterates) + 1  # plus the start
+            end
+            (; bytes=Base.summarysize((result, recorder, path)),
+               final=result.fit_iteration == maxiters)
         end
-        short, long = retained(50), retained(400)
+        # A winning final fit can share the optimizer's diagonal. An earlier
+        # winner can retain one more vector, regardless of iteration count.
+        # In the small case even one Float64 per extra step exceeds that size.
+        for (n, steps) in ((200, 400), (30, 160))
+            short, long = retained(n, 50), retained(n, steps)
+            extra = (short.final - long.final) * Base.summarysize(zeros(n))
+            @test long.bytes - short.bytes in (0, extra)
+            @test max(short.bytes, long.bytes) < 8 * n * (4 * WarmupHMC._RECORDED_ITERATES + 200)
+        end
         # Positive control: with the trace, the same run retains O(d) words per iterate.
-        traced = retained(400; save_trace=true) - retained(50; save_trace=true)
-        @test traced > 8 * n * 350 * 20
-        # No per-iteration allowance: both runs have filled their bounded histories.
-        @test long == short
-        @test long < 8 * n * (4 * WarmupHMC._RECORDED_ITERATES + 200)
+        short_trace = retained(200, 50; save_trace=true)
+        long_trace = retained(200, 400; save_trace=true)
+        @test long_trace.bytes - short_trace.bytes > 8 * 200 * 350 * 20
     end
 end
 

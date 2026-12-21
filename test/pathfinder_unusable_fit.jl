@@ -90,12 +90,44 @@ try
         @test isfinite(ℓ(stiff, draw))
         @test ℓ(stiff, draw) < -1e10
         @test drops_curvature(stiff, result)
-        @test WarmupHMC._fit_log_weight_change(result, path(stiff, result), draw, ℓ(stiff, draw)) <
-            -WarmupHMC._implausible_drop(2)
         # Overflowing: no draw is finite at all, which the curvature check still sees.
         result = quietly(() -> pathfinder(overflowing, 1))
         @test !isfinite(ℓ(overflowing, result.draws[:, 1]))
         @test drops_curvature(overflowing, result)
+    end
+
+    @testset "a narrow coordinate that L-BFGS never moved" begin
+        # Starting the first coordinate at its mode leaves the recorded
+        # curvature unremarkable. The finite draw still misses by many orders
+        # of magnitude, so the draw check must send this fit to recovery.
+        result = quietly(() -> WarmupHMC.mypathfinder(stiff; rng=Xoshiro(1),
+            init=[0.0, 0.3], maxiters=100))
+        p = path(stiff, result)
+        @test !p.span.drops_curvature
+        @test p.span.position_m2[1] == 0
+        @test -Inf < ℓ(stiff, result.draws[:, 1]) < -1e10
+        @test isnothing(WarmupHMC._finite_pathfinder_start(stiff, result, p, result.rng))
+    end
+
+    @testset "only the target log density at the selected iterate sets the draw limit" begin
+        # Both result layouts give -0.5 at the selected iterate. The trace's
+        # best value is 0. No density for the fitted Gaussian is provided.
+        target = Collapsed(ones(2), 16.0)
+        p = (; span=(; drops_curvature=false))
+        for fit in ((; fit_log_density=-0.5),
+                    (; fit_iteration=1, optim_trace=(; log_densities=[-5.0, -0.5, 0.0])))
+            # Drops of exactly 120 nats and 124.5 nats, respectively.
+            for (q, expected) in (([15.0, 4.0], true), ([15.0, 5.0], false))
+                direct = (; fit..., draws=reshape(q, 2, 1))
+                # The first draw overflows. A one-element collection makes
+                # rand(rng, fit_distribution) return the same finite q.
+                redraw = (; fit..., draws=fill(17.0, 2, 1), fit_distribution=[q])
+                for r in (direct, redraw)
+                    pg = WarmupHMC._finite_pathfinder_start(target, r, p, Xoshiro(1))
+                    @test expected ? pg.q == q : isnothing(pg)
+                end
+            end
+        end
     end
 
     @testset "the start is a draw of the target, the metric its scales" begin
@@ -140,6 +172,7 @@ try
             start = WarmupHMC.initialize_mcmc(target, copy(start_point); rng, progress=nothing)
             @test start.position == result.draws[:, 1]
             @test start.squared_scale isa WarmupHMC.Pathfinder.WoodburyPDMat
+            @test start.squared_scale == result.fit_distribution.Σ
             @test WarmupHMC._xoshiro_words(rng) == WarmupHMC._xoshiro_words(reference)
         end
     end

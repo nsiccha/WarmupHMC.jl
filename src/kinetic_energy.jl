@@ -25,8 +25,10 @@
 # gradient a transition starts from, the selected leaf's final kinetic energy) is
 # multiplied directly and kept in a third slot, so a transition adds two or three
 # products to its one per step. The keys are the vectors themselves (`===`):
-# DynamicHMC never mutates a momentum or gradient after creating it, and the
-# wrapper holds every key it compares, so no address is reused while it is held.
+# DynamicHMC never mutates a momentum or gradient after creating it, a pooled
+# gradient vector (`GradientPool` below) is rewritten only once no slot holds it
+# as a key, and the wrapper holds every key it compares, so no address is reused
+# while it is held.
 #
 # `p♯′` and `M⁻¹ pₘ` equal the direct products in exact arithmetic and differ
 # from them by rounding, so draws differ from a direct-product run by rounding
@@ -41,7 +43,7 @@
 # uninterrupted one bit for bit. The stored kinetic energy stays free of
 # scratch space, so states sharing it may still be stepped concurrently.
 
-mutable struct TrajectoryEnergy{K<:DynamicHMC.GaussianKineticEnergy,V<:AbstractVector} <: DynamicHMC.EuclideanKineticEnergy
+mutable struct TrajectoryEnergy{K<:DynamicHMC.GaussianKineticEnergy,V<:AbstractVector,P} <: DynamicHMC.EuclideanKineticEnergy
     κ::K
     # slot 1: the last leaf reached forward; 2: backward; 3: the last vector
     # multiplied directly
@@ -55,18 +57,122 @@ mutable struct TrajectoryEnergy{K<:DynamicHMC.GaussianKineticEnergy,V<:AbstractV
     # non-finite gradient coordinates.
     nonfinite::Int
     first_nonfinite::Union{Nothing,Tuple{Float64,Vector{Int}}}
+    # The chain's `GradientPool` the target writes this transition's gradients
+    # into, or `nothing`: every leaf then asks the target for a new vector.
+    pool::P
 end
-TrajectoryEnergy(κ::DynamicHMC.GaussianKineticEnergy) = begin
+TrajectoryEnergy(κ::DynamicHMC.GaussianKineticEnergy, pool=nothing) = begin
     V = Vector{eltype(κ.M⁻¹)}
     slots() = Union{Nothing,V}[nothing, nothing, nothing]
-    TrajectoryEnergy{typeof(κ),V}(κ, slots(), slots(), slots(), slots(), 0, nothing)
+    pool = pool isa GradientPool{V} ? pool : nothing
+    TrajectoryEnergy{typeof(κ),V,typeof(pool)}(κ, slots(), slots(), slots(), slots(), 0, nothing, pool)
+end
+
+# ------------------------------------------------------- reused gradient vectors
+#
+# A target that can write its gradient into a vector it is given (snag
+# `warmuphmc-evalua-1b399db6`: ReactiveKernelsPPL's `sampler_value_and_gradient!`,
+# through `ext/WarmupHMCReactiveKernelsPPLExt.jl`) writes each leaf's gradient
+# into a vector of the chain's pool, and the chain reuses a vector once no
+# trajectory point needs it. LogDensityProblems' owning call returns a new
+# vector per leaf instead, because its caller may keep every result.
+#
+# A gradient is needed while it is
+#   * the gradient of the chain's current point (`current`), from the start of
+#     the transition that leaves it until the next transition starts: the
+#     trajectory's edge in both directions until a step is taken each way, and
+#     a candidate draw until another wins;
+#   * a key of `TrajectoryEnergy.g`: the last leaf reached in each direction,
+#     where the next leapfrog in that direction starts, and the vector last
+#     multiplied directly, whose product slot 3 still answers for that key;
+#   * a candidate draw (`proposal`): every leaf starts as its own subtree's, and
+#     stops being one when `combine_proposals` picks the other subtree's.
+# A turn statistic holds momenta only. A divergent or turning subtree ends the
+# transition, so its leaves are simply never reused in it. The draw a
+# transition returns becomes the next `current`. The sampler copies what it
+# keeps (`posterior_gradient`, the halo, the leaf weights); a callback that keeps
+# `state.position_and_gradient` must copy the gradient too.
+#
+# The pool grows to the largest number needed at once: at most the deepest tree
+# so far plus five vectors. Nothing is copied or cleared; the bookkeeping
+# compares vector identities.
+mutable struct GradientPool{V<:AbstractVector,C}
+    # How the innermost target writes in place (`_in_place_gradient_call`).
+    call::C
+    buffers::Vector{V}
+    proposal::Vector{Bool}
+    current::Any
+end
+GradientPool{V}(call) where {V} = GradientPool{V,typeof(call)}(call, V[], Bool[], nothing)
+
+# The in-place call the target `ℓ` (already unwrapped by `_in_place_target`)
+# answers to, or `nothing` for LogDensityProblems' owning call. An extension
+# supplies it; a test target may define its own method.
+_in_place_gradient_call(ℓ) = begin
+    ext = Base.get_extension(@__MODULE__, :WarmupHMCReactiveKernelsPPLExt)
+    isnothing(ext) ? nothing : ext.in_place_gradient_call(ℓ)
+end
+# `_call_in_place!(call, gradient, ℓ, x)`: writes ℓ's gradient at `x` into
+# `gradient` and returns the log density. One method per `call`.
+function _call_in_place! end
+# A new chain's pool, or `nothing` if `lpdf` cannot write in place.
+_new_gradient_pool(lpdf) = begin
+    call = _in_place_gradient_call(_in_place_target(lpdf))
+    isnothing(call) ? nothing : GradientPool{Vector{Float64}}(call)
+end
+# The target under the wrappers that pass a gradient through unchanged
+# (`_logdensity_and_gradient!` forwards through exactly these).
+_in_place_target(ℓ) = ℓ
+
+_begin_transition!(::Nothing, Q) = nothing
+_begin_transition!(pool::GradientPool, Q) = begin
+    fill!(pool.proposal, false)
+    pool.current = Q.∇ℓq
+    pool
+end
+_is_free(e::TrajectoryEnergy, pool::GradientPool, i) = begin
+    b = pool.buffers[i]
+    !pool.proposal[i] && b !== pool.current && _slot(e.g, b) == 0
+end
+function _acquire!(e::TrajectoryEnergy{K,V,<:GradientPool}, n) where {K,V}
+    pool = e.pool
+    for i in eachindex(pool.buffers)
+        if _is_free(e, pool, i)
+            pool.proposal[i] = true
+            return pool.buffers[i]
+        end
+    end
+    b = V(undef, n)
+    push!(pool.buffers, b)
+    push!(pool.proposal, true)
+    b
+end
+_release_proposal!(pool::GradientPool, z) = begin
+    for i in eachindex(pool.buffers)
+        pool.buffers[i] === z.Q.∇ℓq && (pool.proposal[i] = false; return)
+    end
+end
+
+# DynamicHMC's choice between two subtrees' candidate draws, which also frees
+# the loser's gradient. The random draw is DynamicHMC's own.
+function DynamicHMC.combine_proposals(rng,
+        t::DynamicHMC.TrajectoryNUTS{<:DynamicHMC.Hamiltonian{<:TrajectoryEnergy{<:Any,<:Any,<:GradientPool}}},
+        z₁, z₂, logprob2::Real, is_forward)
+    winner, loser = DynamicHMC.rand_bool_logprob(rng, logprob2) ? (z₂, z₁) : (z₁, z₂)
+    _release_proposal!(t.H.κ.pool, loser)
+    winner
 end
 
 # The Hamiltonian a sampler builds for its transitions. Only the Gaussian
 # kinetic energy WarmupHMC stores is wrapped.
-_trajectory_energy(κ::DynamicHMC.GaussianKineticEnergy) = TrajectoryEnergy(κ)
-_trajectory_energy(κ) = κ
+_trajectory_energy(κ::DynamicHMC.GaussianKineticEnergy, pool=nothing) = TrajectoryEnergy(κ, pool)
+_trajectory_energy(κ, pool=nothing) = κ
 _hamiltonian(κ, lpdf) = DynamicHMC.Hamiltonian(_trajectory_energy(κ), lpdf)
+# A chain's transition from `Q`: if the chain has a gradient pool (by default
+# its recording target's, `_gradient_pool`), the transition's gradients go into it.
+_hamiltonian(κ, lpdf, Q, pool=_gradient_pool(lpdf)) =
+    DynamicHMC.Hamiltonian(_trajectory_energy(κ, _begin_transition!(pool, Q)), lpdf)
+_gradient_pool(lpdf) = nothing
 
 Base.size(e::TrajectoryEnergy, args...) = size(e.κ, args...)
 Base.show(io::IO, e::TrajectoryEnergy) = show(io, e.κ)
@@ -140,13 +246,20 @@ end
 # at its first one.
 function _evaluate_leaf!(e::TrajectoryEnergy, ℓ, q)
     all(isfinite, q) || return DynamicHMC.evaluate_ℓ(ℓ, q)   # DynamicHMC's own error
-    ℓq, ∇ℓq = LogDensityProblems.logdensity_and_gradient(ℓ, q)
+    ℓq, ∇ℓq = _leaf_value_and_gradient(e, ℓ, q)
     ((isfinite(ℓq) && all(isfinite, ∇ℓq)) || ℓq == -Inf) &&
         return DynamicHMC.EvaluatedLogDensity(q, ℓq, ∇ℓq)
     e.nonfinite += 1
     isnothing(e.first_nonfinite) &&
         (e.first_nonfinite = (Float64(ℓq), first(findall(!isfinite, ∇ℓq), 5)))
     DynamicHMC.EvaluatedLogDensity(q, oftype(ℓq, -Inf), ∇ℓq)
+end
+
+_leaf_value_and_gradient(::TrajectoryEnergy{K,V,Nothing}, ℓ, q) where {K,V} =
+    LogDensityProblems.logdensity_and_gradient(ℓ, q)
+_leaf_value_and_gradient(e::TrajectoryEnergy{K,V,<:GradientPool}, ℓ, q) where {K,V} = begin
+    g = _acquire!(e, length(q))
+    (_logdensity_and_gradient!(e.pool.call, g, ℓ, q), g)
 end
 
 # The non-finite answers of the transition `H` was built for (`_hamiltonian`).

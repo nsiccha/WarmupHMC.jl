@@ -65,6 +65,30 @@ acceptance across factors gives the same calibration policy, not the same
 numeric step size or total work: recovery may add epochs. Completion reports
 setup, adaptation, retained sampling, and discarded-work costs.
 
+## In-place gradients
+
+Starting with WarmupHMC 0.3.49, `adaptive_warmup_mcmc`, `completion_warmup_mcmc`,
+`cooperative_warmup_mcmc` and `stream_mcmc` can reuse gradient vectors during
+leapfrog steps. With ReactiveKernelsPPL loaded, this happens automatically for
+targets that implement
+`ReactiveKernelsPPL.sampler_value_and_gradient!(target, gradient, position)`.
+The method writes into `gradient` and returns `(logdensity, gradient)`.
+ReactiveKernelsPPL sampler queries from `prepare_sampler` support this call.
+BayesianRegressionModels forwards it for `rk_logdensity_problem` from version
+0.3.105. A wrapper must forward the call and preserve its own handling of
+positions outside the support.
+
+Each chain reuses a vector only after the trajectory has finished reading it.
+The pool holds at most five vectors more than the greatest tree depth reached.
+Once the pool is large enough, leapfrog steps need no new gradient vectors.
+The draws are the same as with `LogDensityProblems.logdensity_and_gradient`.
+Targets without the in-place method and the one-step functions
+`fixed_kernel_nuts_step` and `continuous_nuts_step` keep using that owning call.
+
+A callback that keeps a gradient must save `copy(state.position_and_gradient.∇ℓq)`
+before returning. A later transition can overwrite the original vector.
+Returned results and checkpoints already retain their gradients safely.
+
 ## Independent chains
 
 ```@docs

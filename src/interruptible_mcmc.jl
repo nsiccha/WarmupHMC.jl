@@ -504,8 +504,9 @@ _stream_loop!(rng, lpdf, pg, kinetic_energy, stepsize;
     # iteration; inside the body `__progress__` IS that counter node, so the
     # label merge lands on the advancing bar. On resume it counts this session's
     # draws (n_written already on disk), while the labels report absolute counts.
+    pool = _new_gradient_pool(lpdf)                      # this call's gradient vectors
     @progress progress "$description" for k in (n_written + 1):n_draws
-        hamiltonian = _hamiltonian(kinetic_energy, lpdf)
+        hamiltonian = _hamiltonian(kinetic_energy, lpdf, pg, pool)
         pg, stats = DynamicHMC.sample_tree(rng, algorithm, hamiltonian, pg, stepsize)
         n_nonfinite = _take_nonfinite!(hamiltonian, n_nonfinite)
         @views samples[:, k] .= pg.q                      # raw SOURCE-frame draw

@@ -5,6 +5,22 @@ Notable changes to WarmupHMC.jl. The public compatibility boundary is in
 Released entries describe the version that shipped; historical paths below
 refer to that version's tree.
 
+## 0.3.49
+
+- A target that writes its gradient into a given vector no longer gets a new
+  gradient vector per leapfrog step. With ReactiveKernelsPPL loaded (new weak
+  dependency, extension `WarmupHMCReactiveKernelsPPLExt`), a target with a
+  method of `ReactiveKernelsPPL.sampler_value_and_gradient!`, such as a
+  ReactiveKernelsPPL sampler query or BayesianRegressionModels'
+  `rk_logdensity_problem`, writes each leapfrog gradient of
+  `adaptive_warmup_mcmc`, `completion_warmup_mcmc`, `cooperative_warmup_mcmc`
+  and `stream_mcmc` into one of the chain's own vectors. A vector is reused once
+  no point of the trajectory needs it, so a filled chain allocates no gradient
+  vectors. Draws are unchanged. Every other target keeps
+  `LogDensityProblems.logdensity_and_gradient`. The gradient of a chain's current
+  point is now rewritten in a later transition, so a callback that keeps
+  `state.position_and_gradient` must copy it.
+
 ## 0.3.48
 
 - `scale_centering = true` (`adaptive_warmup_mcmc`, `completion_warmup_mcmc`) is

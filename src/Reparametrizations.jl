@@ -1874,10 +1874,9 @@ function _jointly_transport_halo!(lpdf, old_ir, old_position, old_gradient,
     size(position, 2) == 0 && return gradient
     new_ir = reparametrizer(lpdf)
     backend = _reparametrization_ad_backend(lpdf)
-    # Differentiate at a plain Vector, not the halo column view: Enzyme on Julia
-    # 1.13 cannot prove the storage activity of a view into the ElasticMatrix
-    # halo, nor of the ElasticVector a copy of one becomes
-    # (EnzymeRuntimeActivityError).
+    # Reuse plain Vectors so the AD point and its gradient have matching
+    # storage for every column. A column view can require a shadow of the
+    # entire halo and misses the Enzyme extension's pairwise Vector method.
     model_position, x, g_old, g_new =
         ntuple(_ -> Vector{eltype(position)}(undef, size(position, 1)), 4)
     # Prepared at the first column's values, for backends whose preparation

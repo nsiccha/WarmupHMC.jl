@@ -1,6 +1,7 @@
 # julia --startup-file=no --project=bench/research/brm bench/research/brm/test_inventory.jl
 # Standalone, with tiny local tables. No data downloads or Stan compilation.
 using Test, JSON, SHA
+using DifferentiationInterface: AutoEnzyme
 
 const DIR = mktempdir()
 ENV["BRMI_INVENTORY_DIR"] = ENV["BRMI_DATA_CACHE"] = ENV["BRM_DATA_CACHE"] = DIR
@@ -32,6 +33,11 @@ include("../run_brm_high_k_preflight.jl")
 end
 module Catalogue
 include("../run_brm_catalogue_benchmark.jl")
+end
+
+@testset "Adaptive centering uses the default Enzyme backend" begin
+    @test Sampling.AD_BACKEND === AutoEnzyme()
+    @test Catalogue.AD_BACKEND === AutoEnzyme()
 end
 
 function first_operation(row, groups)

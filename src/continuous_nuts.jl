@@ -83,18 +83,21 @@ end
 
 In-memory state for [`continuous_nuts_step`](@ref): a NUTS chain whose
 diagonal metric and step size keep adapting on every transition, for a target
-that changes between transitions. Initialization is
-[`adaptive_warmup_mcmc`](@ref)'s: `init` takes every form documented there, so
-each chain tries `pathfinder_paths` random starts (default 4) and uses the
-highest finite ELBO. A vector `init` runs
-Pathfinder from it (from a jitter of it when it is a stationary point such as a
-mode; the `init` section of [`adaptive_warmup_mcmc`](@ref)), and
-`init = (; position, squared_scale)` starts exactly there with that diagonal
-covariance. The start position and the diagonal of
-the initializer's covariance give the first metric; DynamicHMC's initial
-step-size search gives the first step size. A Pathfinder start is a point at
-which `lpdf` is finite: a draw a bounded support excludes is redrawn from the
-fit, and failing that an L-BFGS iterate stands in. A fit far wider than the
+that changes between transitions. For random starts, a vector or a Pathfinder
+result, `init` works as in [`adaptive_warmup_mcmc`](@ref). With random
+initialization the chain tries `pathfinder_paths` starts (default 4) and uses
+the highest finite ELBO. A vector gives Pathfinder its starting point, with
+jitter at a stationary point.
+
+To skip Pathfinder, supply `init = (; position, squared_scale)`. The chain
+starts at `position` and uses the diagonal of the supplied covariance for its
+first metric. A vector of variances also works as `squared_scale`. The
+factor-only form `(; position, scale)` is unsupported.
+
+DynamicHMC's initial step-size search gives the first step size.
+A Pathfinder start is a point at which `lpdf` is finite. If a draw falls
+outside the support, the initializer draws again from the fit, then falls
+back to an L-BFGS iterate if necessary. A fit far wider than the
 target (a collapsed variance beside normal ones) gives neither the start nor
 the metric: Pathfinder runs again on the target rescaled by a diagonal from its
 L-BFGS trajectory (see [`adaptive_warmup_mcmc`](@ref)'s `init`). Construction

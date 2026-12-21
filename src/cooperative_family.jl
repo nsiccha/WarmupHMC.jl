@@ -232,12 +232,16 @@ replacement preserves the earlier counts and exposes its predecessor's gate
 scores as `abandoned_freeze_scores`. A budget can leave a slot `:waiting`.
 
 A slot whose replacement also fails ends with status `:recovery_failed`, zero
-draws and both attempts in `abandoned`; the other slots keep sampling. Once
+draws and both attempts in `abandoned`. The other slots keep sampling. Once
 every other slot holds `n_draws` draws the run returns with `stop_reason`
-`:recovery_failed`. The sampler does not refit a failed slot: fit that target
-yourself, for example with [`adaptive_warmup_mcmc`](@ref) from its own
-initializer. A failed first-wave slot is no source: its receivers start from
-the nearest qualified first-wave slot, or cold when none qualified.
+`:recovery_failed`. The sampler leaves the failed slot empty. To refit
+target `i` independently, use
+[`completion_warmup_mcmc`](@ref) with a quorum. For example, with four
+independent random number generators in `rngs` and one initializer per
+chain in `starts`, call
+`completion_warmup_mcmc(rngs, targets[i]; init=starts, min_completed=3, n_draws=100)`.
+Check the fit before using its draws. Receivers of a failed first-wave slot
+start from the nearest qualified first-wave slot, or cold when none qualified.
 
 Family `joint_ess` is `nothing` and `n_pooled` is zero. Use `target_ids` to
 identify the ordered targets when checkpointing and supply the same IDs,

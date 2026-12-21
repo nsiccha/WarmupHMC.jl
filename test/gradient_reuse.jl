@@ -20,10 +20,9 @@
         P::Matrix{Float64}
         edge::Float64
         nan_edge::Float64
-        in_place_calls::Threads.Atomic{Int}
     end
-    Gauss{I}(P; edge=-Inf, nan_edge=Inf) where {I} = Gauss{I}(P, edge, nan_edge, Threads.Atomic{Int}(0))
-    twin(t::Gauss{I}) where {I} = Gauss{!I}(t.P, t.edge, t.nan_edge, Threads.Atomic{Int}(0))
+    Gauss{I}(P; edge=-Inf, nan_edge=Inf) where {I} = Gauss{I}(P, edge, nan_edge)
+    twin(t::Gauss{I}) where {I} = Gauss{!I}(t.P, t.edge, t.nan_edge)
     LogDensityProblems.capabilities(::Type{<:Gauss}) = LogDensityProblems.LogDensityOrder{1}()
     LogDensityProblems.dimension(t::Gauss) = size(t.P, 1)
     value_and_gradient!(g, t::Gauss, x) = begin
@@ -37,10 +36,13 @@
         g = similar(x, Float64)
         (value_and_gradient!(g, t, x), g)
     end
+    # Cooperative chains deep-copy their targets. Count calls in the test
+    # module so those copies report to the same counter as the original.
+    const in_place_calls = Threads.Atomic{Int}(0)
     struct TestInPlace end
     WarmupHMC._in_place_gradient_call(::Gauss{true}) = TestInPlace()
     WarmupHMC._call_in_place!(::TestInPlace, g, t::Gauss, x) =
-        (Threads.atomic_add!(t.in_place_calls, 1); value_and_gradient!(g, t, x))
+        (Threads.atomic_add!(in_place_calls, 1); value_and_gradient!(g, t, x))
 
     d = 12
     A = randn(Xoshiro(1), d, d) ./ sqrt(d) + I
@@ -77,11 +79,12 @@
     @testset "the pool gives the owning call's draws: $name" for (name, target) in pairs(targets)
         n = 300
         owning = run_chain(twin(target), nothing, 7, n)
+        before = in_place_calls[]
         pooled = run_chain(target, pool_for(target), 7, n)
         @test pooled.draws == owning.draws
         @test pooled.steps == owning.steps
         @test pooled.nonfinite == owning.nonfinite
-        @test target.in_place_calls[] == pooled.steps
+        @test in_place_calls[] - before == pooled.steps
         # Trees grow in both directions, so both edges hold gradients.
         @test pooled.both_ways > n ÷ 4
         # The pool holds at most the deepest tree's candidates plus the two
@@ -185,43 +188,51 @@
 
     # The samplers' own chains: the same draws with either call, and the pooled
     # chains really write in place.
+    function run_pair(sample, target)
+        before = in_place_calls[]
+        owning = sample(twin(target))
+        @test in_place_calls[] == before
+        pooled = sample(target)
+        @test in_place_calls[] > before
+        owning, pooled
+    end
     config = (; n_draws=60, n_evaluations=2_000, stepsize_adaptation_limit=8,
               recording_target=32, max_tree_depth=6,
               init=(; position=fill(0.2, d), squared_scale=ones(d)))
     @testset "adaptive_warmup_mcmc" begin
-        target = targets.support
-        owning = adaptive_warmup_mcmc(Xoshiro(3), twin(target); config...)
-        pooled = adaptive_warmup_mcmc(Xoshiro(3), target; config...)
+        owning, pooled = run_pair(targets.support) do t
+            adaptive_warmup_mcmc(Xoshiro(3), t; config...)
+        end
         @test pooled.posterior_position == owning.posterior_position
         @test pooled.posterior_gradient == owning.posterior_gradient
-        @test target.in_place_calls[] > 0
     end
     @testset "completion_warmup_mcmc counts the in-place calls" begin
-        target = targets.plain
-        run(t) = completion_warmup_mcmc([Xoshiro(6)], [t]; config...)
-        owning, pooled = run(twin(target)), run(target)
+        owning, pooled = run_pair(targets.plain) do t
+            completion_warmup_mcmc([Xoshiro(6)], [t]; config...)
+        end
         @test only(pooled.results).posterior_position == only(owning.results).posterior_position
         @test pooled.completion.gradient_calls == owning.completion.gradient_calls > 0
-        @test target.in_place_calls[] > 0
     end
     @testset "cooperative_warmup_mcmc" begin
-        target = targets.plain
-        run(t) = cooperative_warmup_mcmc(Xoshiro(4), t; n_chains=2, n_cores=2, n_draws=100)
-        owning, pooled = run(twin(target)), run(target)
+        owning, pooled = run_pair(targets.plain) do t
+            cooperative_warmup_mcmc(Xoshiro(4), t; n_chains=2, n_cores=2, n_draws=100)
+        end
         for (a, b) in zip(owning.results, pooled.results)
             @test b.posterior_position == a.posterior_position
         end
-        @test target.in_place_calls[] > 0
     end
     @testset "stream_mcmc" begin
-        target = targets.plain
         mktempdir() do dir
-            run(t, name) = stream_mcmc(Xoshiro(5), t, fill(0.2, d); path=joinpath(dir, name),
-                                       n_draws=80, metric=Diagonal(ones(d)), stepsize=0.25)
-            owning, pooled = run(twin(target), "owning"), run(target, "pooled")
-            @test pooled.draws == owning.draws
-            close_stream(owning); close_stream(pooled)
+            owning, pooled = run_pair(targets.plain) do t
+                stream = stream_mcmc(Xoshiro(5), t, fill(0.2, d); path=tempname(dir),
+                                     n_draws=80, metric=Diagonal(ones(d)), stepsize=0.25)
+                try
+                    copy(stream.draws)
+                finally
+                    close_stream(stream)
+                end
+            end
+            @test pooled == owning
         end
-        @test target.in_place_calls[] > 0
     end
 end

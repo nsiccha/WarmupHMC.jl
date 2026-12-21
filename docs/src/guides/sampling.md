@@ -2,15 +2,16 @@
 
 Initialize independent chains and interpret retained draws.
 
-## Target
+## Installation
 
-The installation command on [Start](../index.md) adds the checked-out revision
-and the dependency revisions its `Project.toml` pins under `[sources]`, our
-Pathfinder fork among them (see Initialization), to Julia's active environment. Use
-`julia --project=path/to/your/environment WarmupHMC.jl/scripts/install.jl` to
-choose a project explicitly. The script reads dependency revisions from the
-package's `Project.toml` rather than relying on Julia's transitive handling of
-`[sources]` tables.
+The [installation command](../index.md) runs in your project directory.
+The script passes each repository URL, revision and optional subdirectory
+from WarmupHMC's `[sources]` table to Julia's package manager, including on
+Julia 1.10. It installs RecipesBase from the `RecipesBase` directory in
+Plots.jl and selects two packages at the same Optimization.jl commit from
+`lib/OptimizationBase` and `lib/OptimizationOptimJL`.
+
+## Target
 
 A target implements `LogDensityProblems.dimension`, `capabilities`, `logdensity`,
 and `logdensity_and_gradient`. The last method returns a scalar log density and
@@ -43,7 +44,7 @@ and geometry directly. Its `scale` maps standard normal vectors to displacements
 The released Pathfinder retains the trajectory, fits and draws (about 34 words
 per coordinate per iteration). The pinned `nsiccha/Pathfinder.jl` fork keeps
 only the selected fit, so memory stays linear in dimension regardless of
-`maxiters`. Use the installation script or pin the fork in your own `[sources]`.
+`maxiters`. The [installation script](../index.md) selects this fork.
 
 Request retained draws with `n_draws`. Warm-up may restart and discard an earlier
 sampling epoch; the returned positions belong to the retained epoch. Treat the

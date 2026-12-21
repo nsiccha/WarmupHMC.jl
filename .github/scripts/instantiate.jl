@@ -26,6 +26,7 @@
 using Pkg, TOML
 
 const root = normpath(joinpath(@__DIR__, "../.."))
+include(joinpath(root, "scripts", "source_specs.jl"))
 const project_file = Base.active_project()
 project_file === nothing && error("Run with --project=<environment>")
 const original_project = read(project_file, String)
@@ -124,9 +125,7 @@ try
     # Restoring a URL/rev Project entry over a developed path makes source
     # metadata unreadable on Julia 1.13. The developed checkouts above supply
     # the complete unregistered closure before this batched source conversion.
-    Pkg.add([PackageSpec(; url=source["url"], rev=source["rev"],
-                        subdir=get(source, "subdir", nothing))
-             for (_, source) in sort!(collect(sources); by=first)])
+    Pkg.add(git_source_specs(sources))
     # Develop may preserve an installed older registry release. Refresh the
     # entire manifest, including indirect dependencies and Git sources.
     Pkg.update(; mode=Pkg.PKGMODE_MANIFEST)

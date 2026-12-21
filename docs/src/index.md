@@ -2,12 +2,16 @@
 
 WarmupHMC adapts NUTS with learned linear transformations and step sizes, plus optional partial centering for hierarchical models.
 
+From your Julia project directory, install the checked-out WarmupHMC commit
+and its [dependencies](guides/sampling.md#Installation) together.
+
 ```sh
 git clone --branch dev https://github.com/nsiccha/WarmupHMC.jl
-julia WarmupHMC.jl/scripts/install.jl
+julia --project=. WarmupHMC.jl/scripts/install.jl
 ```
 
-Sample a standard Gaussian with a supplied gradient:
+Start Julia with `julia --project=.` in the same directory to sample a standard
+Gaussian with a supplied gradient.
 
 ```@eval
 using WarmupHMC

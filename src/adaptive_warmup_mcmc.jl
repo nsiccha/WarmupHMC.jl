@@ -271,8 +271,8 @@ function _pathfinder_candidate(lpdf, init; rng=init.rng, progress=nothing, maxit
     # The start is a point at which the target is finite: the draw, a redraw, or
     # an L-BFGS iterate (`_finite_pathfinder_start`). `rng` is the stream
     # Pathfinder drew on, so a redraw continues it as a second draw would have.
-    # A finite draw the fit cannot have produced means the fit is unusable, and
-    # Pathfinder runs again on a rescaled target (`_rescaled_pathfinder_start`).
+    # A fit can be too wide even when its draw is finite. In that case retry
+    # on a rescaled target (`_rescaled_pathfinder_start`).
     position_and_gradient = _finite_pathfinder_start(lpdf, init, path, rng)
     isnothing(position_and_gradient) &&
         return _rescaled_pathfinder_start(lpdf, init, path; rng, progress, maxiters, kwargs...)
@@ -750,20 +750,12 @@ end
 #   than at the selected fit. Comparing that fit against them falsely rejects
 #   it and sends a usable start through recovery. When all pairs were rejected,
 #   the whole trajectory still counts, preserving the collapsed-scale check.
-# * The draw. Between the iterate the fit was made at, x, and a draw θ, the fit
-#   q predicts the target's log density to change by `log q(θ) - log q(x)`; the
-#   target actually changes by `ℓ(θ) - ℓ(x)` (both values are already known: ℓ(θ)
-#   from the evaluation that checks the draw is finite, ℓ(x) from Pathfinder's
-#   trace). Their difference is the importance log-weight of θ relative to x,
-#   zero for a fit that matches the target up to its normalization. Over 14
-#   healthy targets (Gaussian with scales e^±3 and correlated, Neal's funnel,
-#   Student-t with ν = 1.5 and 3, banana, Poisson and logistic regression
-#   conditionals; d = 2 to 100) and 40 random starts each, it never fell below
-#   -24 nats (funnel, d = 50); the collapsed-variance fits above put it at -1e18
-#   to -1e24. A draw more than `_implausible_drop(d)` nats below is refused. The
-#   reference is the fit's own iterate, never the best one: on a funnel L-BFGS
-#   climbs the neck, and a sound draw then lies up to 1.9e3 nats below the best
-#   iterate.
+# * The draw. A narrow coordinate can stay at its mode throughout L-BFGS.
+#   No pair then measures its curvature, yet the fit can draw far out in that
+#   coordinate. Compare the target log density at the first finite draw with
+#   the one recorded at the selected fit's own iterate. Using the highest
+#   density on the path instead can reject a sound draw on a funnel, where
+#   L-BFGS climbs the neck after the selected iterate.
 
 """
 Largest `y'Σy / s'y` over the L-BFGS curvature pairs the fit is built from at
@@ -1004,26 +996,10 @@ end
 """
     _implausible_drop(dimension)
 
-How many nats the target may fall below what Pathfinder's fit predicts at a
-draw (`_fit_log_weight_change`) before the fit counts as unusable: `10 (d + 10)`.
+Maximum drop in target log density (nats) from the selected iterate to the
+first finite draw. Allow a wide margin over the typical order-`d` drop.
 """
 _implausible_drop(dimension) = 10 * (dimension + 10)
-
-"""
-    _fit_log_weight_change(result, path, θ, ℓθ)
-
-The importance log-weight of `θ` (log density `ℓθ`) under Pathfinder's fit,
-relative to the iterate the fit was made at (`path.span.fit_point`):
-`(ℓθ - ℓ(x)) - (log q(θ) - log q(x))`. Zero for a fit equal to the target up to
-normalization; far below zero where the fit is far too wide.
-"""
-function _fit_log_weight_change(result, path, θ, ℓθ)
-    q = result.fit_distribution
-    x = path.span.fit_point
-    ℓx = hasproperty(result, :fit_log_density) ? result.fit_log_density :
-        result.optim_trace.log_densities[result.fit_iteration + 1]
-    (ℓθ - ℓx) - (logpdf(q, θ) - logpdf(q, x))
-end
 
 """
     _finite_pathfinder_start(lpdf, result, path, rng)
@@ -1036,14 +1012,17 @@ made at and then the other iterates `path` kept from the latest back to the star
 (all of them when Pathfinder kept its trace), with a warning.
 `nothing` when the fit is unusable, and the caller recovers
 (`_rescaled_pathfinder_start`): when it is far wider than the curvature its
-L-BFGS history measured (`path.span.drops_curvature`), or when its first finite
-draw is implausible under it (more than `_implausible_drop` nats below what the
-fit predicts).
+L-BFGS history measured (`path.span.drops_curvature`), or when the target log
+density at its first finite draw is more than `_implausible_drop(d)` nats
+below that at the selected iterate.
 """
 function _finite_pathfinder_start(lpdf, result, path, rng)
     path.span.drops_curvature && return nothing
-    usable(pg) = _fit_log_weight_change(result, path, pg.q, pg.ℓq) >=
-        -_implausible_drop(length(pg.q))
+    # The bounded fork saves this value even without the trace. In the
+    # original trace the initial point occupies index 1 (iteration zero).
+    ℓfit = hasproperty(result, :fit_log_density) ? result.fit_log_density :
+        result.optim_trace.log_densities[result.fit_iteration + 1]
+    usable(pg) = pg.ℓq - ℓfit >= -_implausible_drop(length(pg.q))
     pg = _evaluate_if_finite(lpdf, collect(Float64, result.draws[:, 1]))
     isnothing(pg) || return usable(pg) ? pg : nothing
     for _ in 1:_PATHFINDER_REDRAWS
@@ -1161,11 +1140,10 @@ function _rescaled_pathfinder_start(lpdf, result, path; rng, progress, maxiters,
     scale = _trajectory_scale(path.span)
     scaled = _DiagonallyScaled(lpdf, scale)
     start = path.start
-    why = "Pathfinder's fit is unusable: its covariance is far wider than the target, " *
-        "either along a curvature its L-BFGS trajectory measured or at its draw, where the " *
-        "log density lies more than $(_implausible_drop(length(scale))) nats below what the " *
-        "fit predicts (typical of a target whose scales span more than Pathfinder's fit " *
-        "accepts, such as a collapsed variance)"
+    why = path.span.drops_curvature ?
+        "Pathfinder's fit is far wider than the curvature measured along its L-BFGS trajectory" :
+        "the target log density at Pathfinder's first finite draw is more than " *
+        "$(_implausible_drop(length(scale))) nats below that at the selected iterate"
     recorder = _TrajectoryRecorder(scaled)
     rescaled = with_progress(progress, maxiters; description="Pathfinder (rescaled)", transient=true) do pprogress
         _pathfinder_or_refit(scaled; rng, init=start ./ scale,
@@ -3433,16 +3411,14 @@ so its draw can land outside a bounded support, or where the model answers
 `NaN`; such a draw is replaced by a fresh draw from the same fit, up to ten
 times, and failing that by the L-BFGS iterate the fit was made at (then the
 other iterates, from the trajectory's end back to the start), with a warning.
-The fit's covariance gives the initial metric either way, and a run whose first
-draw is finite is unchanged.
+The fit's covariance gives the initial metric if the fit passes the checks below.
 
-Finite is not enough on a target whose scales span more than Pathfinder's fit
-accepts, such as a collapsed variance beside normal ones: Pathfinder drops the
-L-BFGS curvature pairs above 1e12, and its fit is then far too wide. Such a fit
-is unusable, neither its draw nor its scale is used: when its covariance is far
-wider than a curvature its own L-BFGS trajectory measured, or when the log
-density at its draw lies more than `10 (d + 10)` nats below what the fit
-predicts. Pathfinder then runs again from the same start on the target
+On a target with a collapsed variance, Pathfinder's fit can be far too wide.
+The initializer discards both the draw and the scale if the fit is far wider
+than the curvature measured by its retained L-BFGS history, or if the target
+log density at the first finite draw lies more than `10 (d + 10)` nats below
+that at the iterate used to fit the Gaussian (`d` is the dimension).
+Pathfinder then runs again from the same start on the target
 rescaled by a diagonal estimated from that trajectory, and the chain starts
 from that run's draw with its metric; if that run is unusable too, the chain
 starts at the first run's fit iterate with that diagonal as its metric, with a

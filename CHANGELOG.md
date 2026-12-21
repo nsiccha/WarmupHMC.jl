@@ -5,6 +5,14 @@ Notable changes to WarmupHMC.jl. The public compatibility boundary is in
 Released entries describe the version that shipped; historical paths below
 refer to that version's tree.
 
+## 0.3.50
+
+- Pathfinder initialization now compares the target log density at the first
+  finite draw with its value at the selected optimizer iterate. A drop of more
+  than `10 (d + 10)` nats triggers the existing rescaled retry, as does a fit
+  that misses curvature measured by the optimizer. The draw check no longer
+  uses an importance weight. Seeded runs can change when the checks disagree.
+
 ## 0.3.49
 
 - A target that writes its gradient into a given vector no longer gets a new

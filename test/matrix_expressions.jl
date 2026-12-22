@@ -213,14 +213,16 @@ end
 @testset "a one-row block gets its singular vector without tsvd's error" begin
     rng = Xoshiro(1)
     blocks = [randn(rng, 1, 1000) .* exp(randn(rng)) .+ randn(rng) for _ in 1:100]
-    # Positive control: these blocks include ones `tsvd` itself throws on.
+    # Positive control: these blocks include ones TSVD 0.4.4 itself throws on. A
+    # later release may handle them (its issue 25); the results below hold for both.
+    tsvd_fails_on_one_row = pkgversion(parentmodule(WarmupHMC.tsvd)) <= v"0.4.4"
     tsvd_throws(g) = try
         WarmupHMC.tsvd(g; initvec=ones(1))
         false
     catch
         true
     end
-    @test count(tsvd_throws, blocks) > 0
+    tsvd_fails_on_one_row && @test count(tsvd_throws, blocks) > 0
     for g in blocks
         v = @test_logs WarmupHMC.grad_cov_ev(nothing, g)
         @test v == [1.0]
@@ -238,7 +240,7 @@ end
         @test isempty(t.reflections)
         @test t.transformation_losses[1] > log(2) > maximum(t.transformation_losses[2:3])
     end
-    @test n_throwing > 0
+    tsvd_fails_on_one_row && @test n_throwing > 0
 end
 
 # Strongly correlated pairs with scales over two decades, as a window `update_loss!`
@@ -335,6 +337,26 @@ end
         # The `:adaptive` candidate's loss drops with it.
         stl(; kwargs...) = WarmupHMC.update_loss!(MF(SR(3), Diagonal(ones(3))), copy(p), copy(g); kwargs...)
         @test stl() < stl(n_directions=1)
+    end
+end
+
+# The search asks for `k` directions of a block with one column per draw. A block
+# of fewer draws has fewer singular directions, and so has one whose earlier
+# reflections used some up (rank `r` below). `tsvd` cannot compute the rest:
+# TSVD 0.4.4 returns repeated ones, the fix for its issue 47 throws.
+@testset "the direction search returns the directions a short window has" begin
+    rng = Xoshiro(7)
+    k = WarmupHMC._DEFAULT_N_DIRECTIONS
+    for (m, n, r) in ((60, 2, 2), (60, 3, 3), (60, k - 1, k - 1), (60, k, k), (60, k + 1, k + 1),
+                      (60, k + 2, k + 2), (60, 60, 60), (k + 2, 3, 3), (3, 60, 3),
+                      (60, k, k - 3), (60, 2k, k - 2), (60, 2k, 2k))
+        g = exp.(randn(rng, m)) .* randn(rng, m, r) * (r == n ? I(n) : randn(rng, r, n))
+        directions = @test_logs WarmupHMC._leading_directions(g, k)
+        @test length(directions) == min(k, m, n)
+        U = reduce(hcat, directions)
+        @test norm(U'U - I) < 1e-6
+        reference = svd(g).U
+        @test all(j -> abs(dot(view(U, :, j), view(reference, :, j))) > 1 - 1e-6, 1:min(k, m, r))
     end
 end
 

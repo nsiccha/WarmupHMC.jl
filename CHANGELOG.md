@@ -5,6 +5,17 @@ Notable changes to WarmupHMC.jl. The public compatibility boundary is in
 Released entries describe the version that shipped; historical paths below
 refer to that version's tree.
 
+## 0.3.53
+
+- The adaptive metric's direction search no longer asks TSVD.jl for more
+  directions than a short window of draws has. TSVD.jl 0.4.4 answers with
+  repeated directions. A corrected TSVD.jl refuses, which would have limited such
+  windows to one direction. Seeded runs can change where a window holds 30 draws
+  or fewer, for example with a small `recording_target`.
+- SciMLBase comes from the General registry again, with `[compat]` 3.60. That
+  release allows DocStringExtensions 0.10, so WarmupHMC no longer needs its own
+  SciMLBase source.
+
 ## 0.3.52
 
 - `stream_mcmc` started from an in-memory checkpoint payload no longer advances

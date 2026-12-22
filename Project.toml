@@ -1,7 +1,7 @@
 name = "WarmupHMC"
 uuid = "60658175-6863-4866-a322-ab51a11c0cfe"
 authors = ["Nikolas Siccha and contributors"]
-version = "0.3.52"
+version = "0.3.53"
 
 [deps]
 CRC32c = "8bf52ea8-c179-5cab-976a-9e18b702a9bc"
@@ -67,7 +67,7 @@ PrecompileTools = "1.4"
 ReactiveKernelsPPL = "0.2"
 RecipesBase = "1.4"
 ReparametrizableDistributions = "0.3, 0.4"
-SciMLBase = "3.59.1"
+SciMLBase = "3.60"
 SciMLOperators = "1.30.4"
 SparseConnectivityTracer = "1.2.5"
 Statistics = "1"
@@ -117,16 +117,13 @@ rev = "27d626b6ee13fc89bac5a318dba45071931c311f"
 subdir = "RecipesBase"
 
 # These packages already belong to the runtime closure through Pathfinder.
-# The maintained SciMLBase/Optimization bounds and current upstream operator/
-# tracer bounds permit DocStringExtensions 0.10. Keep Optimization's two
-# subpackages at the same maintained revision, preserving its existing fixes.
+# The maintained Optimization bounds and current upstream operator/tracer
+# bounds permit DocStringExtensions 0.10; registered SciMLBase does from 3.60.
+# Keep Optimization's two subpackages at the same maintained revision,
+# preserving its existing fixes.
 [sources.DocStringExtensions]
 url = "https://github.com/JuliaDocs/DocStringExtensions.jl"
 rev = "7c7eb4eb364c26c3dbca3df57a46272aa5742377"
-
-[sources.SciMLBase]
-url = "https://github.com/nsiccha/SciMLBase.jl"
-rev = "2b957c12f4b7b48ab835bc1ce0f28435e146489f"
 
 [sources.OptimizationBase]
 url = "https://github.com/nsiccha/Optimization.jl"

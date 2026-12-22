@@ -958,7 +958,7 @@ version = "1.8.1"
 [[deps.OpenBLAS_jll]]
 deps = ["Artifacts", "CompilerSupportLibraries_jll", "Libdl"]
 uuid = "4536629a-c528-5b80-bd46-f80d51c5b363"
-version = "0.3.23+5"
+version = "0.3.34+1"
 
 [[deps.OpenLibm_jll]]
 deps = ["Artifacts", "Libdl"]
@@ -1749,7 +1749,7 @@ uuid = "4ec0a83e-493e-50e2-b9ac-8f72acf5a8f5"
 deps = ["CRC32c", "Dates", "DifferentiationInterface", "Distributions", "DocStringExtensions", "DynamicHMC", "ElasticArrays", "FillArrays", "InverseFunctions", "JSON", "LinearAlgebra", "LogDensityProblems", "LogExpFunctions", "MCMCDiagnosticTools", "Mmap", "NearestNeighbors", "OnlineStatsBase", "OptimizationBase", "OptimizationOptimJL", "Pathfinder", "PrecompileTools", "Random", "RecipesBase", "ReparametrizableDistributions", "SciMLBase", "SciMLOperators", "Serialization", "SparseConnectivityTracer", "Statistics", "StatsBase", "TSVD", "Treebars"]
 path = ".."
 uuid = "60658175-6863-4866-a322-ab51a11c0cfe"
-version = "0.3.53"
+version = "0.3.54"
 
     [deps.WarmupHMC.extensions]
     WarmupHMCEnzymeExt = "Enzyme"

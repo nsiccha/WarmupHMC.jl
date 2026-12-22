@@ -5,6 +5,16 @@ Notable changes to WarmupHMC.jl. The public compatibility boundary is in
 Released entries describe the version that shipped; historical paths below
 refer to that version's tree.
 
+## 0.3.54
+
+- A window now also restarts on `centering_restart_gap` when a
+  `CandidateScoringPlan` scores the centerings, as models from
+  BayesianRegressionModels have. Before, only the default scorer had this test,
+  so such a chain could keep a poor centering while its linear metric fit.
+  Seeded runs change where the test fires and are unchanged elsewhere.
+  `centering_restart_gap=Inf` restores the previous behavior. A
+  `WindowSelectionPlan` scores no candidates and still has no such test.
+
 ## 0.3.53
 
 - The adaptive metric's direction search no longer asks TSVD.jl for more

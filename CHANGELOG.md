@@ -10,6 +10,9 @@ refer to that version's tree.
 - `stream_mcmc` started from an in-memory checkpoint payload no longer advances
   the payload's own random generator. Two streams from one payload now start
   alike, as two streams from its file already did.
+- `cooperative_warmup_mcmc` and `ContinuousNUTSState` refuse the factor-only
+  `init = (; position, scale)` with an `ArgumentError` that names the supported
+  form, instead of a missing-field error.
 
 ## 0.3.50
 

@@ -291,7 +291,7 @@ _coop_chain(index, rng, lpdf, init, cfg; progress, adapt_centering=false, waitin
         position_and_gradient = nothing
         stepsize = log_kappa = NaN
     else
-        (; position, squared_scale) = initialize_mcmc(lpdf, init; rng, progress, cfg.initializer_kw...)
+        (; position, squared_scale) = _covariance_start(initialize_mcmc(lpdf, init; rng, progress, cfg.initializer_kw...))
         position_and_gradient = DynamicHMC.evaluate_ℓ(lpdf, position; strict=true)
         if !isnothing(current_sources) && reparam_sources(lpdf) != current_sources
             original = snapshot_reparametrization(reparametrizer(lpdf))
@@ -1368,8 +1368,9 @@ and `abandoned` attempt summaries.
   barriers (a budget or an interrupt also stops a round early). At least one
   bound must be finite. The returned `stop_reason` names the one that fired.
   The `target_ess` stop needs `monitor_ess` (the default).
-* `init` (as for [`adaptive_warmup_mcmc`](@ref)) is shared by every chain, or a
-  vector of per-chain inits; a position vector of reals is one shared start.
+* `init` (as for [`adaptive_warmup_mcmc`](@ref), except that the factor-only form
+  `(; position, scale)` is refused) is shared by every chain, or a vector of
+  per-chain inits; a position vector of reals is one shared start.
 * With `nonlinear_adapt=true`, every running chain contributes to one shared
   centering refit at a batch end where all of them already need to restart.
   `nonlinear_evidence=:linear_pool` uses their combined retained halos.

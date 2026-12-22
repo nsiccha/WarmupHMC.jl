@@ -283,6 +283,12 @@ function _pathfinder_candidate(lpdf, init; rng=init.rng, progress=nothing, maxit
     start = initialize_mcmc(lpdf, (;position, position_and_gradient, scale, squared_scale))
     (; start, elbo=estimate.value)
 end
+# What a sampler whose first metric is diagonal reads from an initializer: its
+# covariance. Only the adaptive sampler applies a bare factor `scale`.
+_covariance_start(initial) = hasproperty(initial, :squared_scale) ? initial : throw(ArgumentError(
+    "`init=(; position, scale)` starts `adaptive_warmup_mcmc` and `completion_warmup_mcmc` only. " *
+    "This sampler starts from a diagonal metric: pass `init=(; position, squared_scale)`, " *
+    "a covariance or a vector of variances."))
 initialize_mcmc(lpdf, init::NamedTuple; kwargs...) = begin
     haskey(init, :position) && (haskey(init, :squared_scale) || haskey(init, :scale)) || throw(ArgumentError(
         "init NamedTuple must contain `position` and `squared_scale` or `scale`; got keys $(keys(init))"

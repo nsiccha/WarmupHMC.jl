@@ -69,6 +69,8 @@ try
         @test_throws ArgumentError ContinuousNUTSState(Xoshiro(1), target; init=unit_start, half_life=0)
         @test_throws ArgumentError ContinuousNUTSState(Xoshiro(1), target; init=unit_start, prior_weight=-1)
         @test_throws ArgumentError ContinuousNUTSState(Xoshiro(1), target; init=unit_start, blas_threads=0)
+        # refused: the first metric is diagonal, so a bare factor has no covariance to read
+        @test_throws ArgumentError ContinuousNUTSState(Xoshiro(1), target; init=(; position=zeros(d), scale=ones(d)))
         # refused: no silent keyword forwarding (there is no `kwargs...`)
         @test_throws MethodError ContinuousNUTSState(Xoshiro(1), target; init=unit_start, n_draws=10)
     end

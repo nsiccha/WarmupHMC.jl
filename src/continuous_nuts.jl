@@ -156,8 +156,8 @@ function ContinuousNUTSState(rng, lpdf; init=missing, target_acceptance_rate::Re
     _with_blas_threads(blas_threads) do
         rng = copy(rng)
         dimension = LogDensityProblems.dimension(lpdf)
-        (; position, squared_scale) = initialize_mcmc(lpdf, init; rng, progress=nothing,
-            pathfinder_paths=_check_pathfinder_paths(pathfinder_paths), pathfinder_kw...)
+        (; position, squared_scale) = _covariance_start(initialize_mcmc(lpdf, init; rng, progress=nothing,
+            pathfinder_paths=_check_pathfinder_paths(pathfinder_paths), pathfinder_kw...))
         scale = _initial_diagonal_scale(squared_scale)
         q = collect(Float64, position)
         kinetic_energy = _scale_energy(scale)

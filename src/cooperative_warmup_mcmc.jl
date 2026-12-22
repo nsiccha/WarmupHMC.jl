@@ -195,16 +195,16 @@ One chain of a [`cooperative_warmup_mcmc`](@ref) run. `status` is `:warming`
 (adapting its step size since its last restart), `:sampling` (kernel fixed,
 keeping draws) or `:done` (holds `n_draws` draws).
 """
-mutable struct CoopChain{R,L,RL,N}
+Base.@kwdef mutable struct CoopChain{R,L,RL,N}
     const chain_index::Int
     const rng::R
     const lpdf::L
     const recording_lpdf::RL
     const nonlinear_recorder::N
-    geometry_current::Bool          # may lend source-frame geometry to the shared fit
+    geometry_current::Bool = true   # may lend source-frame geometry to the shared fit
     const dimension::Int
     const monitor_ess::Bool
-    const start_time::UInt64
+    const start_time::UInt64 = time_ns()
     # This chain's Treebars node (`nothing` without progress); a runtime handle,
     # never checkpointed.
     const progress::Any
@@ -216,38 +216,38 @@ mutable struct CoopChain{R,L,RL,N}
     stepsize::Float64
     log_kappa::Float64
     kappa_prior::Float64            # pooled log κ, fixed at the last barrier
-    backoff::Float64                # halved by a failed warm-up transition
-    stepsizes::Vector{Float64}      # every transition since the last restart
-    acceptances::Vector{Float64}
-    sampling_start::Int             # pairs up to this index are warm-up
-    moments::CoopMoments            # leapfrog states since the last restart
+    backoff::Float64 = 1.0          # halved by a failed warm-up transition
+    stepsizes::Vector{Float64} = Float64[]  # every transition since the last restart
+    acceptances::Vector{Float64} = Float64[]
+    sampling_start::Int = 0         # pairs up to this index are warm-up
+    moments::CoopMoments = CoopMoments(dimension)  # leapfrog states since the last restart
     status::Symbol
-    current_transition_counter::Int
-    total_transition_counter::Int
-    total_evaluation_counter::Int
-    round_evaluations::Int
-    n_divergent::Int
-    n_divergent_samples::Int
-    n_samples::Int
-    steps_per_draw
-    ess::Vector{Float64}            # per coordinate, source frame, coordinate order
-    scale_changes::Vector{Float64}  # relative condition number at each restart
-    n_restarts::Int
-    batches::Vector{NamedTuple}     # one entry per batch end
-    dropped_posterior_position::Matrix{Float64}
-    dropped_posterior_gradient::Matrix{Float64}
-    dropped_n_divergent_samples::Int
+    current_transition_counter::Int = 0
+    total_transition_counter::Int = 0
+    total_evaluation_counter::Int = 0
+    round_evaluations::Int = 0
+    n_divergent::Int = 0
+    n_divergent_samples::Int = 0
+    n_samples::Int = 0
+    steps_per_draw = OnlineStatsBase.Mean()
+    ess::Vector{Float64} = zeros(dimension)  # per coordinate, source frame, coordinate order
+    scale_changes::Vector{Float64} = Float64[]  # relative condition number at each restart
+    n_restarts::Int = 0
+    batches::Vector{NamedTuple} = NamedTuple[]  # one entry per batch end
+    dropped_posterior_position::Matrix{Float64} = zeros(dimension, 0)
+    dropped_posterior_gradient::Matrix{Float64} = zeros(dimension, 0)
+    dropped_n_divergent_samples::Int = 0
     # The reparametrization controls the dropped draws were sampled under
     # (`AWMState.dropped_reparam_sources`); `nothing` while there are none.
-    dropped_reparam_sources::Any
+    dropped_reparam_sources::Any = nothing
     freeze::CoopFreeze
-    generation::Int
-    abandoned::Vector{NamedTuple}
-    rescue_prior::Union{Nothing,Float64}
+    generation::Int = 1
+    abandoned::Vector{NamedTuple} = NamedTuple[]
+    rescue_prior::Union{Nothing,Float64} = nothing
     # Leapfrog points where the target answered +Inf or NaN, or a finite log
     # density with a non-finite gradient, over every generation of this index
     # (`_take_nonfinite!`). Checkpointed; ADDITIVE.
-    n_nonfinite_leaves::Int
+    n_nonfinite_leaves::Int = 0
 end
 
 chain_draws(chain::CoopChain) = chain.recording_lpdf.posterior_position
@@ -300,14 +300,11 @@ _coop_chain(index, rng, lpdf, init, cfg; progress, adapt_centering=false, waitin
     end
     nonlinear_recorder = adapt_centering ? _coop_nonlinear_recorder(
         (;), lpdf, cfg.recording_target, cfg.nonlinear_settings, rng) : nothing
-    chain = CoopChain(
-        index, rng, lpdf, recording_lpdf, nonlinear_recorder, true, dimension, cfg.monitor_ess, start_time, progress,
-        position_and_gradient, scale, kinetic_energy, stepsize, log_kappa, log_kappa, 1.0,
-        Float64[], Float64[], 0, CoopMoments(dimension), waiting ? :waiting : :warming,
-        0, 0, 0, 0, 0, 0, 0, OnlineStatsBase.Mean(), zeros(dimension), Float64[], 0,
-        NamedTuple[], Matrix{Float64}(undef, dimension, 0), Matrix{Float64}(undef, dimension, 0), 0,
-        nothing, CoopFreeze(get(cfg, :stepsize_adaptation_limit, 50)),
-        1, NamedTuple[], nothing, 0,
+    chain = CoopChain(;
+        chain_index=index, rng, lpdf, recording_lpdf, nonlinear_recorder, dimension,
+        cfg.monitor_ess, start_time, progress, position_and_gradient, scale, kinetic_energy,
+        stepsize, log_kappa, kappa_prior=log_kappa, status=waiting ? :waiting : :warming,
+        freeze=CoopFreeze(get(cfg, :stepsize_adaptation_limit, 50)),
     )
     _initial_chain_progress!(progress, nothing, chain)
     update_progress!(progress, waiting ? "waiting for first wave" : "warming · initialized")
@@ -1256,18 +1253,19 @@ _restore_coop_chain(p, lpdf, cfg; progress, adapt_centering, geometry_current) =
         freeze.anchor = copy(last(freeze.pilot))
     end
     scale = p.scale_options[p.active_transformation]
-    chain = CoopChain(
+    chain = CoopChain(;
         p.chain_index, p.rng, lpdf, recording_lpdf, nonlinear_recorder, geometry_current,
-        d, cfg.monitor_ess, time_ns(), progress,
-        p.position_and_gradient, scale, _scale_energy(scale), p.stepsize, p.log_kappa, p.kappa_prior,
+        p.dimension, cfg.monitor_ess, progress, p.position_and_gradient,
+        scale, kinetic_energy=_scale_energy(scale), p.stepsize, p.log_kappa, p.kappa_prior,
         p.backoff, p.stepsizes, p.acceptances, p.sampling_start, p.moments, status,
-        p.current_transition_counter, p.total_transition_counter, p.total_evaluation_counter, 0,
-        p.n_divergent, legacy_pilot ? 0 : p.n_divergent_samples, legacy_pilot ? 0 : p.n_samples, p.steps_per_draw, p.ess,
+        p.current_transition_counter, p.total_transition_counter, p.total_evaluation_counter,
+        p.n_divergent, n_divergent_samples=legacy_pilot ? 0 : p.n_divergent_samples,
+        n_samples=legacy_pilot ? 0 : p.n_samples, p.steps_per_draw, p.ess,
         p.scale_changes, p.n_restarts, p.batches, p.dropped_posterior_position,
-        p.dropped_posterior_gradient, p.dropped_n_divergent_samples,
-        get(p, :dropped_reparam_sources, nothing), freeze,
-        get(p, :generation, 1), get(p, :abandoned, NamedTuple[]), get(p, :rescue_prior, nothing),
-        get(p, :n_nonfinite_leaves, 0),
+        p.dropped_posterior_gradient, p.dropped_n_divergent_samples, freeze,
+        # Later writers added these; the field's default stands in for an absent one.
+        _saved_keys(p, (:dropped_reparam_sources, :generation, :abandoned, :rescue_prior,
+                        :n_nonfinite_leaves))...,
     )
     _initial_chain_progress!(progress, nothing, chain)
     update_progress!(progress, "$(chain.status) · restored at batch $(p.window + 1)")

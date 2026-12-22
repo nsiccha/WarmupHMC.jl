@@ -12,6 +12,9 @@ refer to that version's tree.
   repeated directions. A corrected TSVD.jl refuses, which would have limited such
   windows to one direction. Seeded runs can change where a window holds 30 draws
   or fewer, for example with a small `recording_target`.
+- SciMLBase comes from the General registry again, with `[compat]` 3.60. That
+  release allows DocStringExtensions 0.10, so WarmupHMC no longer needs its own
+  SciMLBase source.
 
 ## 0.3.52
 

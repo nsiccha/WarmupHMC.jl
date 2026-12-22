@@ -89,10 +89,6 @@ subdir = "RecipesBase"
 url = "https://github.com/nsiccha/ReparametrizableDistributions.jl"
 rev = "8d58a9337328cc8c9bf2508c039c132cfa3535ed"
 
-[sources.SciMLBase]
-url = "https://github.com/nsiccha/SciMLBase.jl"
-rev = "2b957c12f4b7b48ab835bc1ce0f28435e146489f"
-
 [sources.SciMLOperators]
 url = "https://github.com/SciML/SciMLOperators.jl"
 rev = "1059c2d049d0270c8ca8283b3375fd01ec0a64c3"

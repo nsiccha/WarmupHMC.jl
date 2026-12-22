@@ -1367,8 +1367,6 @@ function _fit_transformed_observation!(adaptation, position_memory, gradient_mem
     OnlineStatsBase.fit!(adaptation, position_memory, gradient_memory; dw=weight)
 end
 
-const _GOOD_LEAF_MIN_DH = log(1e-2)
-
 function _fit_transformed_trajectory!(adaptation, position_memory, gradient_memory,
                                       scale, leaves,
                                       source, weighting, stepsize)
@@ -2918,7 +2916,7 @@ _restore_nonlinear_recorder(p, lpdf, capacity;
     )
     restored_threshold = something(
         nonlinear_good_leaf_threshold,
-        isnothing(saved) ? log(1e-2) : saved.good_leaf_threshold,
+        isnothing(saved) ? _GOOD_LEAF_MIN_DH : saved.good_leaf_threshold,
     )
     restored_weighting = something(
         nonlinear_trajectory_weighting,
@@ -3750,7 +3748,7 @@ _adaptive_warmup_mcmc(
                     nonlinear_trajectory_weighting, :unit,
                 ),
                 nonlinear_good_leaf_threshold=something(
-                    nonlinear_good_leaf_threshold, log(1e-2),
+                    nonlinear_good_leaf_threshold, _GOOD_LEAF_MIN_DH,
                 ),
                 variance_cond_target, max_divergent_fraction, divergence_tolerance,
                 max_log_density_rise, centering_restart_gap,
@@ -4034,52 +4032,6 @@ end
 # Per-chain checkpoint subdirectory, so chains never collide on `cp_*.jls`.
 _chain_dir(::Nothing, i) = nothing
 _chain_dir(dir, i) = joinpath(dir, "chain_$i")
-
-# Sorted chain indices present under a run directory (`chain_<i>/`). Names that
-# are not exactly `chain_<digits>` are ignored — a stray file must not kill a
-# resume.
-_chain_dir_indices(dir) = begin
-    idxs = Int[]
-    for f in readdir(dir)
-        m = match(r"^chain_(\d+)$", f)
-        isnothing(m) && continue
-        isdir(joinpath(dir, f)) || continue
-        push!(idxs, parse(Int, m.captures[1]))
-    end
-    sort!(idxs)
-end
-
-# Read chain `i`'s restorable state, or `nothing` when the chain never wrote one
-# (crash before its first window completed — its slot restarts fresh).
-#
-# Every boundary writes `cp_window_<n>.jls` FIRST and then overwrites
-# `cp_latest.jls`, so a crash between the two leaves the latest pointer one
-# window BEHIND a durable window file (or absent, at the first boundary). The
-# newer of the two wins: zero windows lost instead of one, and the resumed run
-# never re-writes a window file that already exists (those are immutable). The
-# latest pointer still wins when it is newer than every window file — a consumer
-# may prune window files. A payload without a `window` key is returned as-is so
-# the restore's sampler-tag check, not this reader, rejects a foreign directory.
-# A present-but-unreadable file is corruption, not a crash artifact (writes are
-# atomic), so deserialization errors propagate loudly.
-_read_chain_payload(dir, i) = begin
-    d = joinpath(dir, "chain_$i")
-    isdir(d) || return nothing
-    newest = nothing
-    for f in readdir(d)
-        m = match(r"^cp_window_(\d+)\.jls$", f)
-        isnothing(m) && continue
-        n = parse(Int, m.captures[1])
-        (isnothing(newest) || n > first(newest)) && (newest = (n, joinpath(d, f)))
-    end
-    latest = joinpath(d, "cp_latest.jls")
-    if isfile(latest)
-        p = deserialize(latest)
-        w = get(p, :window, nothing)
-        (isnothing(newest) || isnothing(w) || first(newest) <= w) && return p
-    end
-    isnothing(newest) ? nothing : deserialize(last(newest))
-end
 
 # Stack chains for pooled `MCMCDiagnosticTools` diagnostics, which need equal-length
 # chains laid out as (draws, chains, params). `draws` are `dimension × n` matrices,

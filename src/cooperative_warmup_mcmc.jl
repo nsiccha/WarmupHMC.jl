@@ -80,7 +80,7 @@ end
 _fit_leaves!(m::CoopMoments, leaves::NUTSLeaves) = begin
     for k in 2:length(leaves)
         dH = leaves.dH[k]
-        isfinite(dH) && dH > log(1e-2) || continue
+        isfinite(dH) && dH > _GOOD_LEAF_MIN_DH || continue
         _fit_moments!(m, view(leaves.position, :, k), view(leaves.gradient, :, k))
     end
     m

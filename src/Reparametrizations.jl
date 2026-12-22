@@ -1506,7 +1506,7 @@ function _check_nonlinear_evidence(mode, trajectory_weighting)
 end
 
 function NonlinearRecorder(lpdf; mode=:linear_pool, trajectory_weighting=:unit,
-                           good_leaf_threshold=log(1e-2), capacity=1000)
+                           good_leaf_threshold=_GOOD_LEAF_MIN_DH, capacity=1000)
     _check_nonlinear_evidence(mode, trajectory_weighting)
     plan = candidate_scoring_plan(lpdf)
     # Chains keep a leaf sample only where the evidence streams in.

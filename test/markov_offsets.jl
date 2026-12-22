@@ -135,8 +135,7 @@ end
         @test Gnew ≈ direct atol=1e-9
         @test last(new(Pnew[:, 1])) ≈ last(ir(P[:, 1])) atol=1e-12
         movedP, movedG = copy(P), copy(G)
-        old = ir.chains[1]
-        W._move_chain_columns!(new.chains[1], old.phi, old.psi, old.c, movedP, movedG)
+        W._move_chain_columns!(new.chains[1], W._controls(ir.chains[1]), movedP, movedG)
         @test movedP[1:T, :] ≈ Pnew[1:T, :] atol=1e-12
         @test movedG[1:T, :] ≈ Gnew[1:T, :] atol=1e-10
 

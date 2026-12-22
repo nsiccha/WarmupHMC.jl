@@ -179,25 +179,3 @@ function _refit_progress!(report, state, losses, nonlinear_changed, fallback)
         "window $(state.outer_counter), $(report.active) → $selected$choice | losses $scores ($reflection_label)" *
         incoming * " | $range | $limits")
 end
-
-struct Speeds
-    n::Vector{Int}
-    dt::Float64
-    Speeds(n, dt::UInt64) = new(n, Float64(dt))
-end
-@views Base.string(x::Speeds) = begin
-    p = sortperm(x.n)
-    dt = (time_ns() - x.dt)/1e9
-    "$(short_string(x.n[p])) in $(short_string(dt)) seconds ($(short_string(x.n[p]./(dt))) / s)"
-end
-
-struct Speeds2{T}
-    n::T
-    dt::Float64
-    Speeds2(n, dt::UInt64) = new{typeof(n)}(n, Float64(dt))
-end
-@views Base.string(x::Speeds2) = begin
-    p = sortperm(x.n)
-    dt = (time_ns() - x.dt)/1e9
-    "$(short_string(x.n[p])) in $(short_string(dt)) seconds ($(short_string(x.n[p]./(dt))) / s)"
-end

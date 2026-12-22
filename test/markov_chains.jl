@@ -592,8 +592,7 @@ end
         @test g1 ≈ direct atol = 1e-10
         # The selection's own move of a column agrees with the transport.
         positions, gradients = reshape(copy(x), :, 1), reshape(copy(g_old), :, 1)
-        chain0 = old.chains[1]
-        W._move_chain_columns!(new.chains[1], chain0.phi, chain0.psi, chain0.c, positions, gradients)
+        W._move_chain_columns!(new.chains[1], W._controls(old.chains[1]), positions, gradients)
         @test positions[1:8] ≈ x_new[1:8] atol = 1e-12
     end
 
@@ -851,9 +850,8 @@ end
             # The selection's own move of a column agrees with the transport.
             new = build(shared; reference, offset, seed=20)
             positions, gradients = copy(P), copy(G)
-            old_chain = ir.chains[1]
-            @test counted(() -> W._move_chain_columns!(new.chains[1], old_chain.phi, old_chain.psi,
-                                                       old_chain.c, positions, gradients)) == 6
+            @test counted(() -> W._move_chain_columns!(new.chains[1], W._controls(ir.chains[1]),
+                                                       positions, gradients)) == 6
             @test positions[1:8, :] ≈ shared_moved[1][1:8, :] atol = 1e-12
         end
     end

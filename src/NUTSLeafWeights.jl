@@ -1,3 +1,9 @@
+# The energy error above which a trajectory's leaf is a "good" one: every
+# consumer of leaf evidence (the halo, the running scale estimators, the
+# cooperative and continuous moments, nonlinear selection) uses this threshold
+# unless its caller sets another.
+const _GOOD_LEAF_MIN_DH = log(1e-2)
+
 mutable struct NUTSLeaves{T}
     position::ElasticMatrix{T,Vector{T}}
     gradient::ElasticMatrix{T,Vector{T}}
@@ -111,19 +117,4 @@ function expected_stat(f, leaves::NUTSLeaves)
         iszero(weight) || (result += weight * f(leaf_state(leaves, i)))
     end
     result
-end
-
-function sample_leaf(rng, leaves::NUTSLeaves)
-    threshold = rand(rng)
-    cumulative = 0.0
-    last_positive = nothing
-    for (i, weight) in pairs(leaves.weights)
-        if weight > 0
-            last_positive = i
-            cumulative += weight
-            threshold < cumulative && return i
-        end
-    end
-    isnothing(last_positive) && throw(ArgumentError("leaf weights have not been finalized"))
-    last_positive
 end

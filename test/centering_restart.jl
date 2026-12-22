@@ -3,7 +3,7 @@ using LogDensityProblems, Random, WarmupHMC
 using WarmupHMC: reparametrizer
 using DifferentiationInterface, Enzyme
 export FunnelTarget, funnel_map, ordered_funnel_map, funnel_problem, exact_halo, centerings,
-    reparametrizer
+    reparametrizer, funnel_plan, declining_plan
 
 # Neal's funnel in MODEL coordinates: v ~ N(0, 3²), x_i ~ N(0, exp(v)), with an
 # analytic gradient. Snag window-centering-d8bb2388: on this target a chain whose
@@ -30,7 +30,18 @@ ordered_funnel_map(d, c) = OrderedReparametrization(
     IndexedReparametrization([pair(i, c) for i in 4:d]))
 map_dimension(map::IndexedReparametrization) = 1 + length(map.pairs)
 map_dimension(map::OrderedReparametrization) = 1 + sum(s -> length(s.pairs), map.stages)
-funnel_problem(map) = ReparametrizedProblem(map, FunnelTarget(map_dimension(map)), AutoEnzyme())
+funnel_problem(map; scoring_plan=nothing) =
+    ReparametrizedProblem(map, FunnelTarget(map_dimension(map)), AutoEnzyme(); scoring_plan)
+
+# A plan that scores the funnel's pairs itself: it moves the observed coordinate
+# and gradient to the candidate's frame, from the log-scale v/2.
+funnel_plan() = CandidateScoringPlan((ir, q, g) -> (q, g),
+    ((q, g), pair_number, i, rule, candidate) -> begin
+        shift = (candidate.c - rule.source.c) * q[1] / 2
+        ((1 - candidate.c) * q[1] / 2, q[i] * exp(shift), g[i] * exp(-shift))
+    end)
+# A plan that hands every pair to WarmupHMC's own score.
+declining_plan() = CandidateScoringPlan((ir, q, g) -> nothing, (f, j, i, rule, c) -> nothing)
 
 # Exact posterior draws mapped into the problem's source frame, with the source
 # frame's gradients: the evidence a well-mixed window's halo holds.
@@ -147,6 +158,33 @@ end
         @test all(<=(0.5), centerings(refit))
         @test 2.4 < std(res.posterior_position[1, :]) < 3.6
     end
+
+    # A `CandidateScoringPlan` fills the curve the refit selects from, with its own
+    # scores or, for a pair it declines, WarmupHMC's.
+    for plan in (funnel_plan, declining_plan), seed in 1:3
+        frozen = funnel_problem(funnel_map(5, 1.0); scoring_plan=plan())
+        n_frozen = Ref(0)
+        adaptive_warmup_mcmc(Xoshiro(seed), frozen; config...,
+                             centering_restart_gap=Inf, callback=restarts(n_frozen))
+        @test n_frozen[] == 0
+        @test all(==(1.0), centerings(frozen))
+
+        refit = funnel_problem(funnel_map(5, 1.0); scoring_plan=plan())
+        n_refit = Ref(0)
+        res = adaptive_warmup_mcmc(Xoshiro(seed), refit; config..., callback=restarts(n_refit))
+        @test n_refit[] >= 1
+        @test all(<=(0.5), centerings(refit))
+        @test 2.4 < std(res.posterior_position[1, :]) < 3.6
+    end
+
+    # A `WindowSelectionPlan` scores no candidates, so there is nothing to test:
+    # no window restarts and its rule is never asked.
+    asked = Ref(0)
+    selected = funnel_problem(funnel_map(5, 1.0);
+        scoring_plan=WindowSelectionPlan((ir, P, G) -> (asked[] += 1; false)))
+    n_selected = Ref(0)
+    adaptive_warmup_mcmc(Xoshiro(1), selected; config..., callback=restarts(n_selected))
+    @test n_selected[] == 0 && asked[] == 0
 
     # A target without a reparametrization: the test has nothing to read, and the
     # run is the same with it switched off.

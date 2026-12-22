@@ -1824,15 +1824,17 @@ end
 # evidence the refit would read with the same per-pair scorer
 # (`candidate_scoring_losses`, the position-gradient correlation of each candidate
 # centering): the window's halo under the default `:linear_pool` evidence, the
-# recorder's pending curve under a streaming mode. It restarts when some pair's
+# recorder's pending curve under a streaming mode or a `CandidateScoringPlan`
+# (whose own scores fill it). It restarts when some pair's
 # current centering scores worse than its best candidate by more than
 # `centering_restart_gap`. It takes no linear factor, so two square roots of the
 # same metric decide alike on the same evidence. A pair whose current centering
 # is not among its scored candidates (an initial value off the grid, or a
 # `ScaleCentered` source the pool's midpoints do not reproduce) and a pair whose
-# current loss is not finite are not tested; Markov chain states and custom
-# scoring or selection plans keep the linear tests alone. The window that reaches
-# `n_draws` returns its draws whatever this test says, so it is not run there.
+# current loss is not finite are not tested; Markov chain states and a
+# `WindowSelectionPlan`, which scores no candidates, keep the linear tests alone.
+# The window that reaches `n_draws` returns its draws whatever this test says, so
+# it is not run there.
 const _DEFAULT_CENTERING_RESTART_GAP = 0.1
 
 _validate_centering_restart_gap(gap) = begin
@@ -1850,7 +1852,7 @@ _centering_restart(state) = begin
     size(recording_lpdf.posterior_position, 2) < state.n_draws || return false
     state.nonlinear_adapt && _window_centering(recording_lpdf.leaves) || return false
     lpdf = parent(recording_lpdf)
-    candidate_scoring_plan(lpdf) isa DirectCandidateScoring || return false
+    candidate_scoring_plan(lpdf) isa WindowSelectionPlan && return false
     ir = _indexed_map(reparametrizer(lpdf))
     ir isa Union{IndexedReparametrization,OrderedReparametrization} || return false
     _centering_loss_gap(ir, _centering_evidence_losses(state, lpdf)) > state.centering_restart_gap
@@ -3500,10 +3502,11 @@ independent adaptation, or `fill(lpdf, n)` to deliberately share one object.
   improvement can also meet the shape test's threshold.
 * `centering_restart_gap=0.1` — the centering restart test at an ordinary window
   boundary (one that has not reached `n_draws`), with windowed centering,
-  `nonlinear_adapt=true` and the default candidate scorer: the window restarts,
+  `nonlinear_adapt=true` and the default candidate scorer or a
+  [`CandidateScoringPlan`](@ref): the window restarts,
   and so refits the centering, when on the evidence that refit would select
   from (the window's halo for `:linear_pool`, the pending candidate curve for
-  `:all_good_leaves` and `:nuts_weighted`) some pair's current centering has a
+  `:all_good_leaves`, `:nuts_weighted` and every plan) some pair's current centering has a
   per-pair selection loss (a position-gradient correlation, from -1 to 1)
   larger than its best candidate's by more than this. The test reads no
   linear factor, so two square roots of the same metric decide alike on the
@@ -3511,8 +3514,8 @@ independent adaptation, or `fill(lpdf, n)` to deliberately share one object.
   linear-only restart test; with `variance_cond_target=Inf` too, no window
   restarts on either test. Pairs of an [`IndexedReparametrization`](@ref) or of
   the indexed stages of an [`OrderedReparametrization`](@ref) are tested;
-  Markov chain states, custom `CandidateScoringPlan`s and `WindowSelectionPlan`s
-  are not, and a pair whose current centering is not one of its scored
+  Markov chain states are not, nor is a [`WindowSelectionPlan`](@ref), which scores
+  no candidates, and a pair whose current centering is not one of its scored
   candidates (an initial value off the `0:0.1:1` grid, a `ScaleCentered`
   source) is skipped until a refit places it on one. A refit's block
   arbitration can still keep the old centering. Config, not checkpoint state.

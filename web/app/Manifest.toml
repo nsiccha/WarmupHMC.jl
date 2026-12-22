@@ -1287,12 +1287,18 @@ uuid = "05181044-ff0b-4ac5-8273-598c1e38db00"
 version = "1.0.1"
 
 [[deps.ReparametrizableDistributions]]
-deps = ["Distributions", "LinearAlgebra", "LogExpFunctions", "SpecialFunctions"]
-git-tree-sha1 = "8de792c99cec4f058f2fe3101f9bce4fc7764193"
-repo-rev = "1d7b0a1d2a8d5b2e7a3a6a0f45ddd62524943b89"
+deps = ["LogExpFunctions", "SpecialFunctions"]
+git-tree-sha1 = "40e0ffd11480276aa21e42ece62c6d9f4247f35b"
+repo-rev = "8d58a9337328cc8c9bf2508c039c132cfa3535ed"
 repo-url = "https://github.com/nsiccha/ReparametrizableDistributions.jl.git"
 uuid = "7d03e222-df96-4b80-bcdc-d089be88b5f2"
-version = "0.3.1"
+version = "0.4.0"
+
+    [deps.ReparametrizableDistributions.extensions]
+    ReactiveKernelsExt = "ReactiveKernels"
+
+    [deps.ReparametrizableDistributions.weakdeps]
+    ReactiveKernels = "78e9f072-d36b-4c73-b7a3-751b0eb26cf9"
 
 [[deps.Requires]]
 deps = ["UUIDs"]
@@ -1812,11 +1818,15 @@ version = "0.4.1"
 deps = ["CRC32c", "Dates", "DifferentiationInterface", "Distributions", "DocStringExtensions", "DynamicHMC", "ElasticArrays", "FillArrays", "InverseFunctions", "JSON", "LinearAlgebra", "LogDensityProblems", "LogExpFunctions", "MCMCDiagnosticTools", "Mmap", "NearestNeighbors", "OnlineStatsBase", "OptimizationBase", "OptimizationOptimJL", "Pathfinder", "PrecompileTools", "Random", "RecipesBase", "ReparametrizableDistributions", "SciMLBase", "SciMLOperators", "Serialization", "SparseConnectivityTracer", "Statistics", "StatsBase", "TSVD", "Treebars"]
 path = "../.."
 uuid = "60658175-6863-4866-a322-ab51a11c0cfe"
-version = "0.3.47"
-weakdeps = ["Enzyme"]
+version = "0.3.51"
 
     [deps.WarmupHMC.extensions]
     WarmupHMCEnzymeExt = "Enzyme"
+    WarmupHMCReactiveKernelsPPLExt = "ReactiveKernelsPPL"
+
+    [deps.WarmupHMC.weakdeps]
+    Enzyme = "7da242da-08ed-463a-9acd-ee780be4f1d9"
+    ReactiveKernelsPPL = "e266ea2a-6817-46cd-8bec-6238f0035f44"
 
 [[deps.WarmupHMCWeb]]
 deps = ["BridgeStan", "DifferentiationInterface", "Distributions", "Documenter", "DynamicHMC", "DynamicObjects", "ElasticArrays", "Enzyme", "FillArrays", "HTMX", "HTMXObjects", "InverseFunctions", "JSON", "LinearAlgebra", "LogDensityProblems", "LogExpFunctions", "MCMCDiagnosticTools", "OnlineStatsBase", "Pathfinder", "Pkg", "PosteriorDB", "PrecompileTools", "Random", "StanLogDensityProblems", "Statistics", "StatsBase", "TSVD", "Term", "Test", "Treebars", "WarmupHMC"]

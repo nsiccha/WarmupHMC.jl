@@ -322,10 +322,7 @@ _adapt_continuous!(state::ContinuousNUTSState, ε, acceptance) = begin
         popfirst!(state.stepsizes)
         popfirst!(state.acceptances)
     end
-    # A divergence alone is not a step-size failure: leaving the support
-    # diverges at any step size (the cooperative sampler's rule).
-    failed = acceptance < 0.1
-    state.backoff = failed ? state.backoff / 2 : min(1.0, 1.5 * state.backoff)
+    state.backoff = _next_backoff(state.backoff, acceptance)
     n = length(state.acceptances)
     weights = _CONTINUOUS_KAPPA_DECAY .^ (n-1:-1:0)
     log_kappa = _fit_log_kappa(state.stepsizes, state.acceptances, weights,

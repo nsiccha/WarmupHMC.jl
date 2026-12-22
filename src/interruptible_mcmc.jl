@@ -91,8 +91,7 @@ function _triangular_scale(m::AbstractMatrix)
 end
 
 function _check_kernel_checkpoint(payload)
-    check_checkpoint_compatible(payload, :adaptive, (:adaptive, :cooperative))
-    _check_schema_version(payload)
+    _check_checkpoint(payload, :adaptive, (:adaptive, :cooperative))
     if checkpoint_sampler(payload) === :cooperative &&
             get(payload, :status, nothing) in (:waiting, :piloting, :probing, :needs_replacement, :recovery_failed)
         throw(ArgumentError("cooperative chain $(payload.chain_index) has status $(payload.status) and no usable NUTS kernel"))
@@ -106,10 +105,7 @@ end
 # copy) in the multi-chain forms, which is why it takes and mutates `lpdf`.
 _checkpoint_kernel!(payload::NamedTuple, lpdf) = begin
     _check_kernel_checkpoint(payload)
-    dimension = LogDensityProblems.dimension(lpdf)
-    dimension == payload.dimension || throw(DimensionMismatch(
-        "checkpoint holds a $(payload.dimension)-dimensional problem but the " *
-        "supplied lpdf has dimension $dimension."))
+    _check_checkpoint_dimension(payload, lpdf)
     restore_reparam_sources!(lpdf, get(payload, :reparam_sources, Pair[]))
     (_scale_energy(payload.scale_options[payload.active_transformation]), float(payload.stepsize))
 end

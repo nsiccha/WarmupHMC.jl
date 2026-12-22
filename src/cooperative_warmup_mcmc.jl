@@ -179,6 +179,12 @@ _fit_log_kappa(stepsizes, acceptances, weights, previous, prior, prior_weight;
     fine[argmin(loss.(fine))]
 end
 
+# The factor on the prescribed step size after a warm-up transition with this
+# acceptance rate: halved by a failed one, recovering by half again otherwise. A
+# divergence alone is not a failure: leaving the support diverges at any step
+# size. Shared with `continuous_nuts_step`.
+_next_backoff(backoff, acceptance) = acceptance < 0.1 ? backoff / 2 : min(1.0, 1.5backoff)
+
 # Efficiency of a step size under the model: distance per leapfrog step times the
 # predicted acceptance (the floor cancels in a ratio). The original measured this
 # gain with its squared-jump regression; here the κ fit supplies it.
@@ -191,9 +197,12 @@ _kappa_efficiency(log_kappa, ε) = ε * _kappa_acceptance(log_kappa, ε)
 """
     CoopChain
 
-One chain of a [`cooperative_warmup_mcmc`](@ref) run. `status` is `:warming`
-(adapting its step size since its last restart), `:sampling` (kernel fixed,
-keeping draws) or `:done` (holds `n_draws` draws).
+One chain of a [`cooperative_warmup_mcmc`](@ref) run. `status` is `:waiting`
+(for its first wave), `:warming` (adapting its step size since its last restart),
+`:piloting` or `:probing` (taking the disposable draws its kernel is checked on),
+`:sampling` (kernel fixed, keeping draws), `:done` (holds `n_draws` draws),
+`:needs_replacement` (failed its checks) or `:recovery_failed` (so did its
+replacement).
 """
 Base.@kwdef mutable struct CoopChain{R,L,RL,N}
     const chain_index::Int
@@ -348,10 +357,7 @@ _coop_transition!(chain::CoopChain, cfg, total_evaluations) = begin
             length(h) == _COOP_CHECK_DRAWS && popfirst!(h)
             push!(h, chain.position_and_gradient.ℓq)
         end
-        # A divergence alone is not a step-size failure: leaving the support
-        # diverges at any step size.
-        failed = acceptance < 0.1
-        chain.backoff = failed ? chain.backoff / 2 : min(1.0, 1.5chain.backoff)
+        chain.backoff = _next_backoff(chain.backoff, acceptance)
         n = length(chain.acceptances)
         weights = cfg.kappa_decay .^ (n-1:-1:0)
         chain.log_kappa = _fit_log_kappa(chain.stepsizes, chain.acceptances, weights,
@@ -445,10 +451,7 @@ _restart!(chain::CoopChain, scale::AbstractMatrix, cc, cfg;
     _reset_moments!(chain.moments)
     isnothing(chain.nonlinear_recorder) || reset!(chain.nonlinear_recorder)
     recording_lpdf = chain.recording_lpdf
-    chain.dropped_posterior_position = Matrix{Float64}(recording_lpdf.posterior_position)
-    chain.dropped_posterior_gradient = Matrix{Float64}(recording_lpdf.posterior_gradient)
-    chain.dropped_n_divergent_samples = chain.n_divergent_samples
-    chain.dropped_reparam_sources = sampled_under
+    _keep_dropped_draws!(chain, sampled_under)
     reset!(recording_lpdf)
     chain.status = :warming
     chain.current_transition_counter = 0
@@ -1224,17 +1227,14 @@ _write_coop_summary(dir::AbstractString, run::CoopRun, result) = _write_json(
 # A chain from its payload and a fresh `lpdf`; the configuration comes from the
 # resuming call. A finished chain resumes sampling when the call raises `n_draws`.
 _restore_coop_chain(p, lpdf, cfg; progress, adapt_centering, geometry_current) = begin
-    check_checkpoint_compatible(p, :cooperative, (:cooperative,))
-    _check_schema_version(p)
-    d = LogDensityProblems.dimension(lpdf)
-    p.dimension == d || throw(DimensionMismatch(
-        "the checkpoint holds a $(p.dimension)-dimensional problem but the supplied lpdf has dimension $d."))
+    _check_checkpoint(p, :cooperative, (:cooperative,))
+    _check_checkpoint_dimension(p, lpdf)
     _check_candidate_scoring_compatible(p, lpdf)
     restore_reparam_sources!(lpdf, p.reparam_sources)
     nonlinear_recorder = adapt_centering ? _coop_nonlinear_recorder(
         p, lpdf, p.recorder.target, cfg.nonlinear_settings, p.rng) : nothing
     recording_lpdf = RecordingPosterior2(lpdf, p.halo_position, p.halo_gradient,
-        p.posterior_position, p.posterior_gradient, NUTSLeaves(d), p.recorder, p.rng)
+        p.posterior_position, p.posterior_gradient, NUTSLeaves(p.dimension), p.recorder, p.rng)
     freeze = _restore_freeze(p, cfg.stepsize_adaptation_limit)
     status = p.status in (:done, :sampling) ?
         (p.n_samples >= cfg.n_draws && length(freeze.pilot) >= freeze.pilot_quota ? :done : :sampling) : p.status
@@ -1274,8 +1274,7 @@ end
 
 _restore_coop_run(dir, lpdf, cfg, init, progress, description, adapt_centering) = begin
     state = deserialize(joinpath(dir, "run_latest.jls"))
-    check_checkpoint_compatible(state, :cooperative, (:cooperative,))
-    _check_schema_version(state)
+    _check_checkpoint(state, :cooperative, (:cooperative,))
     length(state.chains) == cfg.n_chains || throw(ArgumentError(
         "resume needs the run's n_chains = $(length(state.chains)); got n_chains = $(cfg.n_chains)."))
     isequal(get(state, :family, nothing), _family_checkpoint(lpdf)) ||

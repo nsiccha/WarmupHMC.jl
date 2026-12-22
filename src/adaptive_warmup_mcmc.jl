@@ -1660,6 +1660,17 @@ _measure_target_acceptance!(state::AWMState) = begin
     state
 end
 
+# Copy the retained draws of `chain` (an `AWMState` or a `CoopChain`), about to be
+# discarded, to its `dropped_*` fields. `sampled_under` is the reparametrization
+# controls they were sampled under.
+_keep_dropped_draws!(chain, sampled_under) = begin
+    chain.dropped_posterior_position = Matrix{Float64}(chain.recording_lpdf.posterior_position)
+    chain.dropped_posterior_gradient = Matrix{Float64}(chain.recording_lpdf.posterior_gradient)
+    chain.dropped_n_divergent_samples = chain.n_divergent_samples
+    chain.dropped_reparam_sources = sampled_under
+    chain
+end
+
 # Move the retained draws to `dropped_*` and zero what counts them: at a restart
 # and at a step-size halving. The recorder's halo is NOT touched here.
 _drop_retained_draws!(state::AWMState) = begin
@@ -1668,12 +1679,9 @@ _drop_retained_draws!(state::AWMState) = begin
     # checkpoint is written after the window ends, so without this copy its
     # payload carries no draws at all — see `AWMState.dropped_posterior_position`
     # and `checkpoint_payload`.
-    state.dropped_posterior_position = Matrix{Float64}(recording_lpdf.posterior_position)
-    state.dropped_posterior_gradient = Matrix{Float64}(recording_lpdf.posterior_gradient)
-    state.dropped_n_divergent_samples = state.n_divergent_samples
     # Their coordinates, read HERE: every caller drops before it refits the
     # centering, and the checkpoint's `reparam_sources` is read after the refit.
-    state.dropped_reparam_sources = deepcopy(reparam_sources(state.lpdf))
+    _keep_dropped_draws!(state, deepcopy(reparam_sources(state.lpdf)))
     state.steps_per_draw = OnlineStatsBase.Mean()
     state.n_divergent_samples = 0
     state.retained_acceptance_sum = 0.0
@@ -2671,11 +2679,7 @@ _back_transform_reparametrizer(payload, lpdf, n_rows, controls) = begin
         "checkpoint holds a $(payload.dimension)-dimensional problem but the supplied " *
         "positions have $n_rows rows. Positions are dimension × ndraws — draws are COLUMNS."
     ))
-    lpdf_dimension = LogDensityProblems.dimension(lpdf)
-    lpdf_dimension == payload.dimension || throw(DimensionMismatch(
-        "checkpoint holds a $(payload.dimension)-dimensional problem but the supplied " *
-        "lpdf has dimension $lpdf_dimension."
-    ))
+    _check_checkpoint_dimension(payload, lpdf)
     ir = _with_reparam_controls(reparametrizer(lpdf), controls)
     ir isa IndexedReparametrization && !has_reparametrization(ir) ? nothing : ir
 end
@@ -2882,6 +2886,19 @@ _check_schema_version(p) = begin
     ))
 end
 
+# What every reader checks before it uses a payload: a writer it can read, at a
+# schema it knows. A reader given the target also checks its dimension.
+_check_checkpoint(p, reader::Symbol, accepted) = begin
+    check_checkpoint_compatible(p, reader, accepted)
+    _check_schema_version(p)
+end
+_check_checkpoint_dimension(p, lpdf) = begin
+    dimension = LogDensityProblems.dimension(lpdf)
+    p.dimension == dimension || throw(DimensionMismatch(
+        "checkpoint holds a $(p.dimension)-dimensional problem but the supplied " *
+        "lpdf has dimension $dimension."))
+end
+
 function _check_candidate_scoring_compatible(p, lpdf)
     checkpoint_custom = get(p, :custom_candidate_scoring, false)
     supplied_custom = _has_custom_candidate_scoring(lpdf)
@@ -2963,8 +2980,7 @@ restore_state(p, lpdf, progress;
     nonlinear_good_leaf_threshold=nothing,
     kwargs...
 ) = begin
-    check_checkpoint_compatible(p, :adaptive, (:adaptive,))
-    _check_schema_version(p)
+    _check_checkpoint(p, :adaptive, (:adaptive,))
     adaptation, nonlinear_adapt = _resolve_adaptation(adaptation, nonlinear_adapt, centering_schedule; saved=p)
     _check_candidate_scoring_compatible(p, lpdf)
     saved_continuous = get(p, :continuous_centering, nothing)
@@ -2975,11 +2991,7 @@ restore_state(p, lpdf, progress;
     target_acceptance = halvings > 0 ?
         max(Float64(target_acceptance_rate), get(p, :target_acceptance, 0.0)) :
         target_acceptance_rate
-    lpdf_dimension = LogDensityProblems.dimension(lpdf)
-    p.dimension == lpdf_dimension || throw(DimensionMismatch(
-        "checkpoint holds a $(p.dimension)-dimensional problem but the supplied " *
-        "lpdf has dimension $lpdf_dimension."
-    ))
+    _check_checkpoint_dimension(p, lpdf)
     # `recording_target` sizes the recorder's ring buffer, and `outer_count` (the
     # next destination) is persisted with it — so shrinking it below the retained
     # contents would corrupt the ring. `nothing` (the default) inherits the

@@ -446,14 +446,19 @@ _reflection_direction(v_f, p, g, threshold, n_directions) = begin
     v, l
 end
 
-# The leading `k` left singular vectors of `g` (m × n), in singular order. A block
-# of at most `k + 1` rows takes a dense SVD of the block, O(m² n) for m ≤ k + 1;
-# a larger one a truncated SVD, O(k m n) per Lanczos step. If the truncated SVD
-# fails, only the top direction is returned (power iteration), as in `grad_cov_ev`.
+# The leading `k` left singular vectors of `g` (m × n), in singular order, or all
+# `min(m, n)` of them when there are fewer. A block of at most `k + 1` rows or `3k`
+# draws takes a dense SVD, linear in the larger dimension; a larger one a truncated
+# SVD, O(k m n) per Lanczos step. `tsvd` must not be asked for more directions than
+# the block has: 0.4.4 returns repeated ones, and the fix for its issue 47 throws,
+# which would leave a short window with its top direction only. Each reflection uses
+# up one direction of the draws, so the bound on `n` leaves room for the reflections
+# before this search. If the truncated SVD fails, only the top direction is returned
+# (power iteration), as in `grad_cov_ev`.
 _leading_directions(g, k) = begin
-    m = size(g, 1)
+    m, n = size(g)
     m == 1 && return [ones(1)]
-    U = if m <= k + 1
+    U = if m <= k + 1 || n <= 3k
         svd(Matrix(g)).U
     else
         try

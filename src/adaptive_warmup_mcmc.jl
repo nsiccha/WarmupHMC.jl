@@ -1906,8 +1906,6 @@ init_state(
     _validate_linear_trajectory_weighting(linear_trajectory_weighting)
     _validate_linear_restart_source(linear_restart_source, linear_trajectory_weighting)
     start_time = time_ns()
-    # Standard Stepsize Search
-    stepsize_search = DynamicHMC.InitialStepsizeSearch()
     # Standard Dual Averaging
     stepsize_adaptation = DynamicHMC.DualAveraging(δ=target_acceptance_rate)
     # Standard NUTS
@@ -1949,9 +1947,7 @@ init_state(
         adaptive=MatrixFactorization(SuccessiveReflections(dimension), Diagonal(ones(dimension)))
     )
     # This is needed to make DynamicHMC "accept" our linear transformations
-    energy_options = map(scale_options) do L
-        DynamicHMC.GaussianKineticEnergy(MatrixFactorization(L, L'), MatrixInverse(L'))
-    end
+    energy_options = map(_scale_energy, scale_options)
     # At the beginning, we will use Pathfinder's transformation.
     active_transformation = centering_schedule === :continuous ? :diagonal : :pathfinder
     kinetic_energy = energy_options[active_transformation]
@@ -1971,13 +1967,7 @@ init_state(
                                                        scale_options.diagonal.diag, centering_initial_ensemble)
         position = position_and_gradient.q
     end
-    position_gradient_and_momentum = DynamicHMC.PhasePoint(position_and_gradient, DynamicHMC.rand_p(rng, kinetic_energy))
-    stepsize = DynamicHMC.find_initial_stepsize(
-        stepsize_search,
-        DynamicHMC.local_log_acceptance_ratio(
-            _hamiltonian(kinetic_energy, lpdf), position_gradient_and_momentum
-        )
-    )
+    stepsize = _initial_stepsize(rng, kinetic_energy, lpdf, position_and_gradient)
     # For monitoring purposes: Keep track of the number of gradient evaluations during warm-up
     total_evaluation_counter = 0
     # ... and of the gradient evaluations behind the RETAINED draws only (see
@@ -2102,12 +2092,10 @@ run_outer_iteration!(state::AWMState, control=nothing) = begin
         # One MCMC transition
         _begin_centering_tree!(recording_lpdf.leaves, state)
         trajectory_stepsize = state.stepsize
-        # A fresh Hamiltonian per transition: its kinetic energy carries M⁻¹
-        # products along this trajectory only (`TrajectoryEnergy`), and the
-        # chain's gradient pool, if the target writes in place (`GradientPool`).
-        hamiltonian = _hamiltonian(state.kinetic_energy, recording_lpdf, state.position_and_gradient)
         before = _call_count(cost)
-        state.position_and_gradient, stats = DynamicHMC.sample_tree(state.rng, algorithm, hamiltonian, state.position_and_gradient, state.stepsize)
+        (; next, stats, divergent, hamiltonian) = _nuts_transition(state.rng, algorithm,
+            state.kinetic_energy, recording_lpdf, state.position_and_gradient, trajectory_stepsize)
+        state.position_and_gradient = next
         trajectory_calls = _call_count(cost) - before
         state.total_evaluation_counter += stats.steps
         state.n_nonfinite_leaves = _take_nonfinite!(hamiltonian, state.n_nonfinite_leaves)
@@ -2120,8 +2108,7 @@ run_outer_iteration!(state::AWMState, control=nothing) = begin
         )
         state.current_evaluation_counter += stats.steps
         OnlineStatsBase.fit!(state.steps_per_draw, stats.steps)
-        is_divergent = DynamicHMC.is_divergent(stats.termination)
-        is_divergent && (state.n_divergent += 1)
+        divergent && (state.n_divergent += 1)
         if state.adaptation === :all && _uses_running_linear_restart(state.linear_restart_source)
             _fit_transformed_trajectory!(
                 state.transformed_adaptation,
@@ -2147,7 +2134,7 @@ run_outer_iteration!(state::AWMState, control=nothing) = begin
             append!(recording_lpdf.posterior_position, state.position_and_gradient.q)
             append!(recording_lpdf.posterior_gradient, state.position_and_gradient.∇ℓq)
             push!(state.posterior_log_density, state.position_and_gradient.ℓq)
-            is_divergent && (state.n_divergent_samples += 1)
+            divergent && (state.n_divergent_samples += 1)
             state.retained_acceptance_sum += stats.acceptance_rate
             # ... and charge this transition's gradient evaluations to the
             # retained-epoch sampling counter: this is the ONLY arm that appends
@@ -3063,9 +3050,7 @@ restore_state(p, lpdf, progress;
     can_reuse_linear = !isnothing(saved_linear_recorder) &&
         saved_linear_recorder.source === restored_linear_source &&
         saved_linear_recorder.trajectory_weighting === restored_linear_weighting
-    energy_options = map(p.scale_options) do L
-        DynamicHMC.GaussianKineticEnergy(MatrixFactorization(L, L'), MatrixInverse(L'))
-    end
+    energy_options = map(_scale_energy, p.scale_options)
     kinetic_energy = energy_options[p.active_transformation]
     transformed_adaptation = can_reuse_linear ?
         saved_linear_recorder.adaptation : WeightedScaleAdaptation(p.dimension)

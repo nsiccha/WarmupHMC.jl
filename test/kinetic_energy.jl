@@ -84,7 +84,7 @@
     end
 
     @testset "carried products equal direct ones to rounding: $name" for (name, L) in pairs(scales)
-        κ = WarmupHMC._stream_kinetic_energy(L)
+        κ = WarmupHMC._scale_energy(L)
         direct = DynamicHMC.Hamiltonian(κ, lpdf)
         carried = WarmupHMC._hamiltonian(κ, lpdf)
         @test carried.κ isa WarmupHMC.TrajectoryEnergy

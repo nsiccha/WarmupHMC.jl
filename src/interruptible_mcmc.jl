@@ -62,15 +62,6 @@
 
 # ------------------------------------------------------------------- kernel
 
-# The WarmupHMC-native kinetic energy from a mass-matrix SCALE `L` — identical to
-# the construction the adaptive and cooperative samplers use, so a scale
-# `L` learned by warm-up (`scale_options[active_transformation]`) plugs straight
-# in. `L * L'` is the inverse mass matrix (≈ the posterior covariance), so
-# momenta are drawn with covariance `inv(L * L')`; a diagonal `L`'s entries are
-# per-coordinate standard deviations (cf. `_initial_diagonal_scale`).
-_stream_kinetic_energy(L) =
-    DynamicHMC.GaussianKineticEnergy(MatrixFactorization(L, L'), MatrixInverse(L'))
-
 # Normalize a caller-supplied `metric` to a DynamicHMC kinetic energy. Accepted:
 #   * a `DynamicHMC.GaussianKineticEnergy` — used as-is (full control);
 #   * a `Diagonal`, a triangular matrix or a WarmupHMC matrix expression — the
@@ -80,9 +71,9 @@ _stream_kinetic_energy(L) =
 #   * an `AbstractVector` — per-coordinate scales (std devs), i.e. `Diagonal(v)`.
 _stream_energy(m::DynamicHMC.GaussianKineticEnergy) = m
 _stream_energy(m::Union{Diagonal,LinearAlgebra.AbstractTriangular,AbstractMatrixExpression}) =
-    _stream_kinetic_energy(m)
-_stream_energy(m::AbstractMatrix) = _stream_kinetic_energy(_triangular_scale(m))
-_stream_energy(m::AbstractVector) = _stream_kinetic_energy(Diagonal(collect(float.(m))))
+    _scale_energy(m)
+_stream_energy(m::AbstractMatrix) = _scale_energy(_triangular_scale(m))
+_stream_energy(m::AbstractVector) = _scale_energy(Diagonal(collect(float.(m))))
 
 # The kinetic energy solves with `L'` and multiplies by `L` in place
 # (`mul!(y, L, y)`). A diagonal or triangular `L` supports both; a plain dense
@@ -120,7 +111,7 @@ _checkpoint_kernel!(payload::NamedTuple, lpdf) = begin
         "checkpoint holds a $(payload.dimension)-dimensional problem but the " *
         "supplied lpdf has dimension $dimension."))
     restore_reparam_sources!(lpdf, get(payload, :reparam_sources, Pair[]))
-    (_stream_kinetic_energy(payload.scale_options[payload.active_transformation]), float(payload.stepsize))
+    (_scale_energy(payload.scale_options[payload.active_transformation]), float(payload.stepsize))
 end
 
 # N independent, reproducible RNGs derived from one base RNG (a checkpoint's
@@ -209,7 +200,7 @@ FixedKernelNUTSState(payload::NamedTuple;
         "start `position` has length $(length(position)) but the checkpoint holds " *
         "a $(payload.dimension)-dimensional problem."))
     _fixed_nuts_state(rng, position,
-        _stream_kinetic_energy(payload.scale_options[payload.active_transformation]),
+        _scale_energy(payload.scale_options[payload.active_transformation]),
         payload.stepsize, max_tree_depth, get(payload, :reparam_sources, Pair[]))
 end
 
@@ -274,13 +265,11 @@ fixed_kernel_nuts_step(state::FixedKernelNUTSState, lpdf; blas_threads=_DEFAULT_
     end
     pg = _evaluate_transition_start(active_lpdf, copy(state.position), "the state's position")
     rng = copy(state.rng)
-    hamiltonian = _hamiltonian(state.kinetic_energy, active_lpdf)
-    next_pg, stats = DynamicHMC.sample_tree(
-        rng, state.algorithm, hamiltonian, pg, state.stepsize)
-    next_state = FixedKernelNUTSState(rng, copy(next_pg.q), state.kinetic_energy,
+    (; next, stats, divergent, hamiltonian) = _nuts_transition(
+        rng, state.algorithm, state.kinetic_energy, active_lpdf, pg, state.stepsize)
+    next_state = FixedKernelNUTSState(rng, copy(next.q), state.kinetic_energy,
         state.stepsize, state.algorithm, state.reparam_sources)
-    (; state=next_state, divergent=DynamicHMC.is_divergent(stats.termination),
-       nonfinite=_nonfinite_leaves(hamiltonian), stats)
+    (; state=next_state, divergent, nonfinite=_nonfinite_leaves(hamiltonian), stats)
 end
 
 _stream_lpdfs(lpdf, n_chains) =
@@ -506,14 +495,14 @@ _stream_loop!(rng, lpdf, pg, kinetic_energy, stepsize;
     # draws (n_written already on disk), while the labels report absolute counts.
     pool = _new_gradient_pool(lpdf)                      # this call's gradient vectors
     @progress progress "$description" for k in (n_written + 1):n_draws
-        hamiltonian = _hamiltonian(kinetic_energy, lpdf, pg, pool)
-        pg, stats = DynamicHMC.sample_tree(rng, algorithm, hamiltonian, pg, stepsize)
+        (; next, stats, divergent, hamiltonian) = _nuts_transition(
+            rng, algorithm, kinetic_energy, lpdf, pg, stepsize, pool)
+        pg = next
         n_nonfinite = _take_nonfinite!(hamiltonian, n_nonfinite)
         @views samples[:, k] .= pg.q                      # raw SOURCE-frame draw
-        diverged = DynamicHMC.is_divergent(stats.termination)
-        divergences[k] = diverged ? Int8(1) : Int8(0)     # per-draw divergent flag
+        divergences[k] = divergent ? Int8(1) : Int8(0)    # per-draw divergent flag
         @views rng_states[:, k] .= _xoshiro_words(rng)    # per-draw RNG state (post-draw)
-        diverged && (n_divergent += 1)
+        divergent && (n_divergent += 1)
         # Columns are in the page cache. For machine-crash durability, force them
         # to DISK before the ring is allowed to point at them.
         durable && (Mmap.sync!(samples); Mmap.sync!(rng_states); Mmap.sync!(divergences))

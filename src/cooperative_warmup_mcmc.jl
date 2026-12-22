@@ -188,8 +188,6 @@ _kappa_efficiency(log_kappa, ε) = ε * _kappa_acceptance(log_kappa, ε)
 # Chains
 # =============================================================================
 
-_coop_energy(scale) = DynamicHMC.GaussianKineticEnergy(MatrixFactorization(scale, scale'), MatrixInverse(scale'))
-
 """
     CoopChain
 
@@ -280,7 +278,7 @@ _coop_chain(index, rng, lpdf, init, cfg; progress, adapt_centering=false, waitin
     if waiting
         # Leave the target and its initializer untouched until its donor is ready.
         scale = Diagonal(ones(dimension))
-        kinetic_energy = _coop_energy(scale)
+        kinetic_energy = _scale_energy(scale)
         position_and_gradient = nothing
         stepsize = log_kappa = NaN
     else
@@ -296,14 +294,8 @@ _coop_chain(index, rng, lpdf, init, cfg; progress, adapt_centering=false, waitin
             squared_scale = Diagonal(ones(dimension))
         end
         scale = _initial_diagonal_scale(squared_scale)
-        kinetic_energy = _coop_energy(scale)
-        stepsize = DynamicHMC.find_initial_stepsize(
-            DynamicHMC.InitialStepsizeSearch(),
-            DynamicHMC.local_log_acceptance_ratio(
-                _hamiltonian(kinetic_energy, lpdf),
-                DynamicHMC.PhasePoint(position_and_gradient, DynamicHMC.rand_p(rng, kinetic_energy)),
-            ),
-        )
+        kinetic_energy = _scale_energy(scale)
+        stepsize = _initial_stepsize(rng, kinetic_energy, lpdf, position_and_gradient)
         log_kappa = _kappa_log(stepsize, cfg.target_acceptance_rate)
     end
     nonlinear_recorder = adapt_centering ? _coop_nonlinear_recorder(
@@ -330,10 +322,9 @@ _coop_transition!(chain::CoopChain, cfg, total_evaluations) = begin
     recording_lpdf = chain.recording_lpdf
     reset!(recording_lpdf.leaves)
     ε = chain.stepsize
-    hamiltonian = _hamiltonian(chain.kinetic_energy, recording_lpdf, chain.position_and_gradient)
-    chain.position_and_gradient, stats = DynamicHMC.sample_tree(
-        chain.rng, cfg.algorithm, hamiltonian, chain.position_and_gradient, ε,
-    )
+    (; next, stats, divergent, hamiltonian) = _nuts_transition(
+        chain.rng, cfg.algorithm, chain.kinetic_energy, recording_lpdf, chain.position_and_gradient, ε)
+    chain.position_and_gradient = next
     chain.n_nonfinite_leaves = _take_nonfinite!(hamiltonian, chain.n_nonfinite_leaves)
     finalize_leaf_recording!(recording_lpdf, stats.depth)
     isnothing(chain.nonlinear_recorder) ||
@@ -346,7 +337,6 @@ _coop_transition!(chain::CoopChain, cfg, total_evaluations) = begin
     chain.current_transition_counter += 1
     chain.total_transition_counter += 1
     OnlineStatsBase.fit!(chain.steps_per_draw, steps)
-    divergent = DynamicHMC.is_divergent(stats.termination)
     if divergent
         chain.n_divergent += 1
         chain.freeze.divergences += 1
@@ -448,7 +438,7 @@ _restart!(chain::CoopChain, scale::AbstractMatrix, cc, cfg;
     # Several chains may select the same factor. Each published chain state
     # owns its mutable reflection vectors and diagonal.
     chain.scale = deepcopy(scale)
-    chain.kinetic_energy = _coop_energy(chain.scale)
+    chain.kinetic_energy = _scale_energy(chain.scale)
     chain.stepsize *= sqrt(minimum(_principal_scales(old)) / minimum(_principal_scales(scale)))
     chain.log_kappa = _kappa_log(chain.stepsize, cfg.target_acceptance_rate)
     chain.backoff = 1.0
@@ -1269,7 +1259,7 @@ _restore_coop_chain(p, lpdf, cfg; progress, adapt_centering, geometry_current) =
     chain = CoopChain(
         p.chain_index, p.rng, lpdf, recording_lpdf, nonlinear_recorder, geometry_current,
         d, cfg.monitor_ess, time_ns(), progress,
-        p.position_and_gradient, scale, _coop_energy(scale), p.stepsize, p.log_kappa, p.kappa_prior,
+        p.position_and_gradient, scale, _scale_energy(scale), p.stepsize, p.log_kappa, p.kappa_prior,
         p.backoff, p.stepsizes, p.acceptances, p.sampling_start, p.moments, status,
         p.current_transition_counter, p.total_transition_counter, p.total_evaluation_counter, 0,
         p.n_divergent, legacy_pilot ? 0 : p.n_divergent_samples, legacy_pilot ? 0 : p.n_samples, p.steps_per_draw, p.ess,

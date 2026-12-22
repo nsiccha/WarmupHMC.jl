@@ -783,7 +783,8 @@ stream_mcmc(payload::NamedTuple, lpdf; path, n_draws::Integer,
         progress=nothing, description::AbstractString="stream_mcmc",
         blas_threads=_DEFAULT_BLAS_THREADS) = _with_blas_threads(blas_threads) do
     kinetic_energy, stepsize = _checkpoint_kernel!(payload, lpdf)
-    _stream_run(lpdf, payload.rng, payload.position_and_gradient.q; path, overwrite,
+    # A copy: sampling advances the rng, and the payload is the caller's.
+    _stream_run(lpdf, copy(payload.rng), payload.position_and_gradient.q; path, overwrite,
         kinetic_energy, stepsize, n_draws, max_tree_depth, durable, progress, description)
 end
 

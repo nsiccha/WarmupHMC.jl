@@ -2,7 +2,7 @@
     using Test, WarmupHMC
     using Random, LinearAlgebra, Statistics
     using LogDensityProblems
-    using Pkg, TOML
+    using Pkg, TOML, Serialization
     using Distributions
     using DifferentiationInterface, Enzyme
 
@@ -176,6 +176,16 @@ try
         rs2 = stream_mcmc(cp, problem; path = p, n_draws = 160)   # resume the seeded run
         @test rs2.n_drawn == 160
         @test Matrix(rs2.draws)[:, 1:80] == Matrix(rs.draws)[:, 1:80]
+
+        # Sampling from a payload the caller holds leaves its rng alone, so two
+        # streams from one payload start alike.
+        payload = deserialize(cp)
+        before = copy(payload.rng)
+        one = stream_mcmc(payload, problem; path = tempname(), n_draws = 20)
+        two = stream_mcmc(payload, problem; path = tempname(), n_draws = 20)
+        at = stream_mcmc(payload, problem, payload.position_and_gradient.q; path = tempname(), n_draws = 20)
+        @test payload.rng == before
+        @test one.draws == two.draws == at.draws == rs.draws[:, 1:20]
 
         # A changed target uses the last position/RNG with a fresh gradient.
         shifted = DiagGaussian(problem.mu .+ 2, problem.sigma .* 1.2)

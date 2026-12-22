@@ -5,6 +5,12 @@ Notable changes to WarmupHMC.jl. The public compatibility boundary is in
 Released entries describe the version that shipped; historical paths below
 refer to that version's tree.
 
+## 0.3.51
+
+- `stream_mcmc` started from an in-memory checkpoint payload no longer advances
+  the payload's own random generator. Two streams from one payload now start
+  alike, as two streams from its file already did.
+
 ## 0.3.50
 
 - Pathfinder initialization now compares the target log density at the first

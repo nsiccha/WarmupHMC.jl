@@ -127,7 +127,8 @@ plot_data = (
 )
 figure = data(plot_data) * mapping(:transition => "Transition (count)",
     :value => "Position (dimensionless)"; color=:series => "Sequence") *
-    visual(Lines) * config(width=420, height=240, font_scale=1.3,
+    visual(Lines) * config(width=360, height=240, font_scale=1.3,
+        encoding=(; x=(; axis=(; values=2:2:12))),
         scales=scales(Color=(; categories=["Target location", "Saved position"],
             palette=["#2a78d6", "#eb6834"])))
 Markdown.MD(Markdown.Code("vega-lite", AlgebraOfVega.to_json(figure)))

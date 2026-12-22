@@ -102,7 +102,7 @@ points = (
 figure = data(points) * mapping(:mean => "Mean (dimensionless)",
     :sd => "Standard deviation (dimensionless)"; color=:series => "Summary") *
     visual(Scatter; markersize=10) *
-    config(width=380, height=240, font_scale=1.3,
+    config(width=360, height=240, font_scale=1.3,
         axis=(; limits=((-0.06, 0.02), (0.995, 1.025))),
         scales=scales(Color=(; categories=points.series,
             palette=["#2a78d6", "#eb6834", "#eb6834"])))

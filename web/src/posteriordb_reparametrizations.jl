@@ -18,21 +18,8 @@ single assignment and captures a `Core.Box` — a mutable heap cell read as `Any
 captured by value.
 
 These closures run under AD on the gradient hot path (see the
-`ReparametrizedProblem` docstring), so the boxing was not a micro-detail. On
-`radon_partially_pooled`, same 85 pairs and same indices, gradients agreeing to
-exactly `0.0`:
-
-| spec | ForwardDiff | Enzyme/`Const` |
-|---|---|---|
-| boxed    | 339590 ns | 429477 ns |
-| de-boxed |  79567 ns |  27911 ns |
-
-It also **inverted the apparent backend ranking** — Enzyme measured 1.25–1.52×
-slower than ForwardDiff on that target while boxed, and 2.85× faster de-boxed —
-and since the boxed specs happened to be the larger models, it manufactured a
-convincing "reverse mode loses at high dimension" pattern out of nothing. Two
-docstrings published that artifact as a property of the AD backend before this
-was found. Found by `reparam-bench` auditing its own benchmark.
+`ReparametrizedProblem` docstring), so a boxed index slows every gradient. The
+values stay correct, so only a benchmark or `@code_warntype` shows it.
 """
 _index_getter(i::Integer) = x -> x[i]
 

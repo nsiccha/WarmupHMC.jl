@@ -156,20 +156,14 @@ function ContinuousNUTSState(rng, lpdf; init=missing, target_acceptance_rate::Re
     _with_blas_threads(blas_threads) do
         rng = copy(rng)
         dimension = LogDensityProblems.dimension(lpdf)
-        (; position, squared_scale) = initialize_mcmc(lpdf, init; rng, progress=nothing,
-            pathfinder_paths=_check_pathfinder_paths(pathfinder_paths), pathfinder_kw...)
+        (; position, squared_scale) = _covariance_start(initialize_mcmc(lpdf, init; rng, progress=nothing,
+            pathfinder_paths=_check_pathfinder_paths(pathfinder_paths), pathfinder_kw...))
         scale = _initial_diagonal_scale(squared_scale)
         q = collect(Float64, position)
-        kinetic_energy = _stream_kinetic_energy(scale)
+        kinetic_energy = _scale_energy(scale)
         # A start outside the support cannot be stepped from, and says so.
         pg = _evaluate_transition_start(lpdf, q, "the initial position")
-        stepsize = DynamicHMC.find_initial_stepsize(
-            DynamicHMC.InitialStepsizeSearch(),
-            DynamicHMC.local_log_acceptance_ratio(
-                _hamiltonian(kinetic_energy, lpdf),
-                DynamicHMC.PhasePoint(pg, DynamicHMC.rand_p(rng, kinetic_energy)),
-            ),
-        )
+        stepsize = _initial_stepsize(rng, kinetic_energy, lpdf, pg)
         target = Float64(target_acceptance_rate)
         ContinuousNUTSState(
             rng, dimension, DynamicHMC.NUTS(; max_depth=max_tree_depth), target,
@@ -230,12 +224,11 @@ continuous_nuts_step(state::ContinuousNUTSState, lpdf; adapt::Bool=true,
     end
     target = adapt ? LeafMomentsPosterior(lpdf, state.moments) : lpdf
     ε = state.stepsize
-    hamiltonian = _hamiltonian(state.kinetic_energy, target)
-    next_pg, stats = DynamicHMC.sample_tree(state.rng, state.algorithm, hamiltonian, pg, ε)
-    state.position = copy(next_pg.q)
+    (; next, stats, divergent, hamiltonian) = _nuts_transition(
+        state.rng, state.algorithm, state.kinetic_energy, target, pg, ε)
+    state.position = copy(next.q)
     state.n_transitions += 1
     state.total_evaluation_counter += stats.steps
-    divergent = DynamicHMC.is_divergent(stats.termination)
     divergent && (state.n_divergent += 1)
     adapt && _adapt_continuous!(state, ε, stats.acceptance_rate)
     (; state, divergent, nonfinite=_nonfinite_leaves(hamiltonian), stats)
@@ -311,7 +304,7 @@ _adapt_continuous!(state::ContinuousNUTSState, ε, acceptance) = begin
     log_change = _continuous_scales!(new, state.moments, state.prior_scale, state.prior_weight, old)
     state.scale = Diagonal(new)
     state.scale_buffer = old
-    state.kinetic_energy = _stream_kinetic_energy(state.scale)
+    state.kinetic_energy = _scale_energy(state.scale)
     # 2. Carry the step size through the metric change. A uniform growth of the
     #    scale by `c` lengthens every leapfrog step by `c` at a fixed ε, so ε
     #    and the pairs the κ fit reads (all measured under earlier metrics) are
@@ -329,10 +322,7 @@ _adapt_continuous!(state::ContinuousNUTSState, ε, acceptance) = begin
         popfirst!(state.stepsizes)
         popfirst!(state.acceptances)
     end
-    # A divergence alone is not a step-size failure: leaving the support
-    # diverges at any step size (the cooperative sampler's rule).
-    failed = acceptance < 0.1
-    state.backoff = failed ? state.backoff / 2 : min(1.0, 1.5 * state.backoff)
+    state.backoff = _next_backoff(state.backoff, acceptance)
     n = length(state.acceptances)
     weights = _CONTINUOUS_KAPPA_DECAY .^ (n-1:-1:0)
     log_kappa = _fit_log_kappa(state.stepsizes, state.acceptances, weights,

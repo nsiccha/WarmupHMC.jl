@@ -352,7 +352,7 @@ function _start_second_wave!(run)
         else
             chain.position_and_gradient = point
             chain.scale = deepcopy(source.scale)
-            chain.kinetic_energy = _coop_energy(chain.scale)
+            chain.kinetic_energy = _scale_energy(chain.scale)
             chain.log_kappa = chain.kappa_prior = source.log_kappa
             chain.stepsize = source.stepsize
             chain.freeze.warmup = warmup

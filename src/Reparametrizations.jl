@@ -1316,6 +1316,9 @@ end
 
 # --- Online fitting for IndexedReparametrization ---
 
+_check_accumulator_index(stored, idx) = stored == idx || throw(ArgumentError(
+    "nonlinear accumulator index $stored does not match reparametrizer index $idx"))
+
 # `scale_grids`, when given, holds each pair's `ScaleCentered` midpoints.
 OnlineReparametrizer((;pairs)::IndexedReparametrization; scale_grids=nothing, kwargs...) = OnlineReparametrizer([
     idx => OnlineReparametrizer(value; scale_grid=isnothing(scale_grids) ? () : scale_grids[k], kwargs...)
@@ -1359,8 +1362,7 @@ function _place_scale_candidates!(online::OnlineReparametrizer, ir::IndexedRepar
     grids = _scale_grids_on(ir.pairs, positions)
     for (k, (idx, value)) in enumerate(ir.pairs)
         _admits_scale(value) || continue
-        first(online.pairs[k]) == idx || throw(ArgumentError(
-            "nonlinear accumulator index $(first(online.pairs[k])) does not match reparametrizer index $idx"))
+        _check_accumulator_index(first(online.pairs[k]), idx)
         online.pairs[k] = idx => OnlineReparametrizer(
             value; scale_grid=grids[k], accumulator=WeightedReparametrizationLoss)
     end
@@ -1391,9 +1393,7 @@ function _fit_direct!(ir::IndexedReparametrization, ors::OnlineReparametrizer,
         for k in i:j
             idx, value = pairs[k]
             stored_idx, or = ors.pairs[k]
-            idx == stored_idx || throw(ArgumentError(
-                "nonlinear accumulator index $stored_idx does not match reparametrizer index $idx",
-            ))
+            _check_accumulator_index(stored_idx, idx)
             OnlineStatsBase.fit!(
                 or,
                 _framed_rargs(value, position[idx], gradient[idx], frames)...;
@@ -1428,9 +1428,7 @@ function _fit_candidate_scoring!(plan::CandidateScoringPlan,
             pair_number = k - firstindex(pairs) + 1
             idx, value = pairs[k]
             stored_idx, or = ors.pairs[k]
-            idx == stored_idx || throw(ArgumentError(
-                "nonlinear accumulator index $stored_idx does not match reparametrizer index $idx",
-            ))
+            _check_accumulator_index(stored_idx, idx)
             for (candidate, accumulator) in or.pairs
                 observation = plan.score(frame, pair_number, idx, value, candidate)
                 if isnothing(observation)
@@ -1470,9 +1468,7 @@ function optimize!(ir::IndexedReparametrization, ors::OnlineReparametrizer;
                    loss_kwargs=(;))
     excluded = Pair{Any,Bool}[]
     ir.pairs .= Base.broadcasted(ir.pairs, ors.pairs) do (idx, value), (stored_idx, or)
-        idx == stored_idx || throw(ArgumentError(
-            "nonlinear accumulator index $stored_idx does not match reparametrizer index $idx",
-        ))
+        _check_accumulator_index(stored_idx, idx)
         OnlineStatsBase.nobs(or) > 2 || return idx => value
         new_source = _minimizing_source!(excluded, or, idx, value.source; loss_kwargs...)
         idx => Reparametrization(value.target, new_source, value.args...)
@@ -1506,7 +1502,7 @@ function _check_nonlinear_evidence(mode, trajectory_weighting)
 end
 
 function NonlinearRecorder(lpdf; mode=:linear_pool, trajectory_weighting=:unit,
-                           good_leaf_threshold=log(1e-2), capacity=1000)
+                           good_leaf_threshold=_GOOD_LEAF_MIN_DH, capacity=1000)
     _check_nonlinear_evidence(mode, trajectory_weighting)
     plan = candidate_scoring_plan(lpdf)
     # Chains keep a leaf sample only where the evidence streams in.
@@ -1872,28 +1868,36 @@ Each column is read completely before it is written, so `position` may be
 function _jointly_transport_halo!(lpdf, old_ir, old_position, old_gradient,
                                   position, gradient)
     size(position, 2) == 0 && return gradient
-    new_ir = reparametrizer(lpdf)
-    backend = _reparametrization_ad_backend(lpdf)
+    _halo_transport(_reparametrization_ad_backend(lpdf), reparametrizer(lpdf), old_ir,
+                    old_position, old_gradient)(position, gradient)
+    gradient
+end
+# `transport!(position, gradient)` for the (nonempty) pool `old_position`,
+# `old_gradient`. It reads the controls of `new_ir` when it is called, so block
+# arbitration moves one pool into every trial with one preparation.
+function _halo_transport(backend, new_ir, old_ir, old_position, old_gradient)
     # Reuse plain Vectors so the AD point and its gradient have matching
     # storage for every column. A column view can require a shadow of the
     # entire halo and misses the Enzyme extension's pairwise Vector method.
     model_position, x, g_old, g_new =
-        ntuple(_ -> Vector{eltype(position)}(undef, size(position, 1)), 4)
+        ntuple(_ -> Vector{eltype(old_position)}(undef, size(old_position, 1)), 4)
     # Prepared at the first column's values, for backends whose preparation
     # evaluates the objective.
     _transport_position!(x, model_position, new_ir, old_ir, view(old_position, :, 1))
     copyto!(g_old, view(old_gradient, :, 1))
     transport_gradient! = _transport_gradient_method(backend, new_ir, old_ir, x, g_old)
-    columns = zip(eachcol(old_position), eachcol(old_gradient),
-                  eachcol(position), eachcol(gradient))
-    for (x_old_j, g_old_j, x_new_j, g_new_j) in columns
-        _transport_position!(x_new_j, model_position, new_ir, old_ir, x_old_j)
-        copyto!(x, x_new_j)
-        copyto!(g_old, g_old_j)
-        transport_gradient!(g_new, x, g_old)
-        g_new_j .= g_new
+    function (position, gradient)
+        columns = zip(eachcol(old_position), eachcol(old_gradient),
+                      eachcol(position), eachcol(gradient))
+        for (x_old_j, g_old_j, x_new_j, g_new_j) in columns
+            _transport_position!(x_new_j, model_position, new_ir, old_ir, x_old_j)
+            copyto!(x, x_new_j)
+            copyto!(g_old, g_old_j)
+            transport_gradient!(g_new, x, g_old)
+            g_new_j .= g_new
+        end
+        nothing
     end
-    gradient
 end
 
 """
@@ -2150,19 +2154,9 @@ function _arbitrate_blocks!(lpdf, old_ir, old_position, old_gradient)
     trial = snapshot_reparametrization(ir)
     trial_components = _native_components(_indexed_map(trial))
     X, Gx = similar(P), similar(G)
-    backend = _reparametrization_ad_backend(lpdf)
-    model_position, x, g_old, g_new = ntuple(_ -> Vector{eltype(P)}(undef, size(P, 1)), 4)
-    _transport_position!(x, model_position, trial, old_ir, view(P, :, 1))
-    copyto!(g_old, view(G, :, 1))
-    transport_gradient! = _transport_gradient_method(backend, trial, old_ir, x, g_old)
+    transport! = _halo_transport(_reparametrization_ad_backend(lpdf), trial, old_ir, P, G)
     trial_terms() = begin
-        for j in axes(P, 2)
-            _transport_position!(view(X, :, j), model_position, trial, old_ir, view(P, :, j))
-            copyto!(x, view(X, :, j))
-            copyto!(g_old, view(G, :, j))
-            transport_gradient!(g_new, x, g_old)
-            Gx[:, j] .= g_new
-        end
+        transport!(X, Gx)
         all(isfinite, X) && all(isfinite, Gx) || return fill(Inf, size(X, 1))
         _frame_fit_terms(X, Gx)
     end
@@ -2331,21 +2325,25 @@ function _constant_choice(old, positions, gradients)
     _copied_controls(chain)
 end
 
-find_reparametrization!(lpdf, halo_position, halo_gradient, position_and_gradient) = begin
-    ir = reparametrizer(lpdf)
-    has_reparametrization(ir) || return position_and_gradient
-    _require_indexed(ir)
-    _indexed_map(ir) isa OrderedReparametrization && return _find_ordered_reparametrization!(
-        lpdf, nothing, halo_position, halo_gradient, position_and_gradient)
-    old_ir = snapshot_reparametrization(ir)
-    old_position = copy(halo_position)
-    old_gradient = copy(halo_gradient)
-    optimize!(_indexed_map(ir), halo_position, halo_gradient)
-    _arbitrate_blocks!(lpdf, old_ir, old_position, old_gradient)
+# One change of centering at a restarting window, whatever selects it.
+# `select!(old_ir, old_position, old_gradient)` writes the new controls into
+# `reparametrizer(lpdf)`, given the map and the pool as they were, and returns
+# whether it changed any. The scoring plans are then synchronized, and the pool
+# and the chain's point moved into the new coordinates, or everything is restored
+# (`_validated_transport!`). `select!` may use the live pool as working memory:
+# the transport rewrites it.
+function _refit_centering!(select!, lpdf, halo_position, halo_gradient, position_and_gradient)
+    old_ir = snapshot_reparametrization(reparametrizer(lpdf))
+    old_position, old_gradient = copy(halo_position), copy(halo_gradient)
+    changed = select!(old_ir, old_position, old_gradient)
     _synchronize_scoring!(lpdf)
+    changed || return position_and_gradient
     _validated_transport!(lpdf, old_ir, old_position, old_gradient,
                           halo_position, halo_gradient, position_and_gradient)
 end
+
+find_reparametrization!(lpdf, halo_position, halo_gradient, position_and_gradient) =
+    _find_reparametrization!(lpdf, nothing, halo_position, halo_gradient, position_and_gradient)
 
 function find_reparametrization!(lpdf, recorder::NonlinearRecorder,
                                   halo_position, halo_gradient,
@@ -2354,50 +2352,55 @@ function find_reparametrization!(lpdf, recorder::NonlinearRecorder,
     plan isa WindowSelectionPlan && return _select_reparametrization!(
         plan, lpdf, recorder, halo_position, halo_gradient, position_and_gradient,
     )
-    _effective_nonlinear_evidence(recorder, lpdf) === :linear_pool &&
-        return find_reparametrization!(
-        lpdf, halo_position, halo_gradient, position_and_gradient,
-    )
+    streaming = _effective_nonlinear_evidence(recorder, lpdf) !== :linear_pool
+    _find_reparametrization!(lpdf, streaming ? recorder : nothing,
+                             halo_position, halo_gradient, position_and_gradient)
+end
+
+# Select among the candidates scored on the retained pool (`recorder` is
+# `nothing`), or among those `recorder` scored as the window streamed in.
+function _find_reparametrization!(lpdf, recorder, halo_position, halo_gradient,
+                                  position_and_gradient)
     ir = reparametrizer(lpdf)
     has_reparametrization(ir) || return position_and_gradient
     _require_indexed(ir)
-    _indexed_map(ir) isa OrderedReparametrization && return _find_ordered_reparametrization!(
-        lpdf, recorder, halo_position, halo_gradient, position_and_gradient)
-    old_ir = snapshot_reparametrization(ir)
-    old_position = copy(halo_position)
-    old_gradient = copy(halo_gradient)
-    optimize!(_indexed_map(ir), recorder.online)
-    _arbitrate_blocks!(lpdf, old_ir, old_position, old_gradient)
-    _synchronize_scoring!(lpdf)
-    point = _validated_transport!(lpdf, old_ir, old_position, old_gradient,
-                                  halo_position, halo_gradient, position_and_gradient)
+    indexed = _indexed_map(ir)
+    online = isnothing(recorder) ? nothing : recorder.online
+    point = _refit_centering!(lpdf, halo_position, halo_gradient,
+                              position_and_gradient) do old_ir, old_position, old_gradient
+        if indexed isa OrderedReparametrization
+            _select_ordered_stages!(indexed, _indexed_map(old_ir), online,
+                                    _reparametrization_ad_backend(lpdf),
+                                    position_and_gradient.q, old_position, old_gradient)
+        elseif isnothing(online)
+            optimize!(indexed, halo_position, halo_gradient)
+        else
+            optimize!(indexed, online)
+        end
+        _arbitrate_blocks!(lpdf, old_ir, old_position, old_gradient)
+        true
+    end
+    isnothing(recorder) && return point
     reset!(recorder)
     # The pool is now in the frame the next window samples in, accepted or rolled back.
-    _place_scale_candidates!(recorder.online, _indexed_map(ir), halo_position)
+    _place_scale_candidates!(online, indexed, halo_position)
     point
 end
 
 # A selection plan's boundary step. `:linear_pool` hands over the retained pool;
-# the streaming modes filled `recorder.online` during the window. The same
-# transaction as the candidate path follows: snapshot, select, synchronize,
-# validate the transport or roll back, then clear the sample.
+# the streaming modes filled `recorder.online` during the window.
 function _select_reparametrization!(plan::WindowSelectionPlan, lpdf,
                                     recorder::NonlinearRecorder,
                                     halo_position, halo_gradient,
                                     position_and_gradient)
     ir = reparametrizer(lpdf)
     has_reparametrization(ir) || return position_and_gradient
-    old_ir = snapshot_reparametrization(ir)
-    old_position = copy(halo_position)
-    old_gradient = copy(halo_gradient)
-    evidence = _effective_nonlinear_evidence(recorder, lpdf) === :linear_pool ?
-        (old_position, old_gradient) : _sample_evidence(recorder.online)
-    changed = plan.select!(ir, evidence...) === true
-    _synchronize_scoring!(lpdf)
-    point = changed ? _validated_transport!(
-        lpdf, old_ir, old_position, old_gradient,
-        halo_position, halo_gradient, position_and_gradient,
-    ) : position_and_gradient
+    point = _refit_centering!(lpdf, halo_position, halo_gradient,
+                              position_and_gradient) do _, old_position, old_gradient
+        evidence = _effective_nonlinear_evidence(recorder, lpdf) === :linear_pool ?
+            (old_position, old_gradient) : _sample_evidence(recorder.online)
+        plan.select!(ir, evidence...) === true
+    end
     reset!(recorder.online)
     point
 end

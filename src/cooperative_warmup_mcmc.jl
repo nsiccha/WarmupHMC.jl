@@ -80,7 +80,7 @@ end
 _fit_leaves!(m::CoopMoments, leaves::NUTSLeaves) = begin
     for k in 2:length(leaves)
         dH = leaves.dH[k]
-        isfinite(dH) && dH > log(1e-2) || continue
+        isfinite(dH) && dH > _GOOD_LEAF_MIN_DH || continue
         _fit_moments!(m, view(leaves.position, :, k), view(leaves.gradient, :, k))
     end
     m
@@ -179,6 +179,12 @@ _fit_log_kappa(stepsizes, acceptances, weights, previous, prior, prior_weight;
     fine[argmin(loss.(fine))]
 end
 
+# The factor on the prescribed step size after a warm-up transition with this
+# acceptance rate: halved by a failed one, recovering by half again otherwise. A
+# divergence alone is not a failure: leaving the support diverges at any step
+# size. Shared with `continuous_nuts_step`.
+_next_backoff(backoff, acceptance) = acceptance < 0.1 ? backoff / 2 : min(1.0, 1.5backoff)
+
 # Efficiency of a step size under the model: distance per leapfrog step times the
 # predicted acceptance (the floor cancels in a ratio). The original measured this
 # gain with its squared-jump regression; here the κ fit supplies it.
@@ -188,25 +194,26 @@ _kappa_efficiency(log_kappa, ε) = ε * _kappa_acceptance(log_kappa, ε)
 # Chains
 # =============================================================================
 
-_coop_energy(scale) = DynamicHMC.GaussianKineticEnergy(MatrixFactorization(scale, scale'), MatrixInverse(scale'))
-
 """
     CoopChain
 
-One chain of a [`cooperative_warmup_mcmc`](@ref) run. `status` is `:warming`
-(adapting its step size since its last restart), `:sampling` (kernel fixed,
-keeping draws) or `:done` (holds `n_draws` draws).
+One chain of a [`cooperative_warmup_mcmc`](@ref) run. `status` is `:waiting`
+(for its first wave), `:warming` (adapting its step size since its last restart),
+`:piloting` or `:probing` (taking the disposable draws its kernel is checked on),
+`:sampling` (kernel fixed, keeping draws), `:done` (holds `n_draws` draws),
+`:needs_replacement` (failed its checks) or `:recovery_failed` (so did its
+replacement).
 """
-mutable struct CoopChain{R,L,RL,N}
+Base.@kwdef mutable struct CoopChain{R,L,RL,N}
     const chain_index::Int
     const rng::R
     const lpdf::L
     const recording_lpdf::RL
     const nonlinear_recorder::N
-    geometry_current::Bool          # may lend source-frame geometry to the shared fit
+    geometry_current::Bool = true   # may lend source-frame geometry to the shared fit
     const dimension::Int
     const monitor_ess::Bool
-    const start_time::UInt64
+    const start_time::UInt64 = time_ns()
     # This chain's Treebars node (`nothing` without progress); a runtime handle,
     # never checkpointed.
     const progress::Any
@@ -218,38 +225,38 @@ mutable struct CoopChain{R,L,RL,N}
     stepsize::Float64
     log_kappa::Float64
     kappa_prior::Float64            # pooled log κ, fixed at the last barrier
-    backoff::Float64                # halved by a failed warm-up transition
-    stepsizes::Vector{Float64}      # every transition since the last restart
-    acceptances::Vector{Float64}
-    sampling_start::Int             # pairs up to this index are warm-up
-    moments::CoopMoments            # leapfrog states since the last restart
+    backoff::Float64 = 1.0          # halved by a failed warm-up transition
+    stepsizes::Vector{Float64} = Float64[]  # every transition since the last restart
+    acceptances::Vector{Float64} = Float64[]
+    sampling_start::Int = 0         # pairs up to this index are warm-up
+    moments::CoopMoments = CoopMoments(dimension)  # leapfrog states since the last restart
     status::Symbol
-    current_transition_counter::Int
-    total_transition_counter::Int
-    total_evaluation_counter::Int
-    round_evaluations::Int
-    n_divergent::Int
-    n_divergent_samples::Int
-    n_samples::Int
-    steps_per_draw
-    ess::Vector{Float64}            # per coordinate, source frame, coordinate order
-    scale_changes::Vector{Float64}  # relative condition number at each restart
-    n_restarts::Int
-    batches::Vector{NamedTuple}     # one entry per batch end
-    dropped_posterior_position::Matrix{Float64}
-    dropped_posterior_gradient::Matrix{Float64}
-    dropped_n_divergent_samples::Int
+    current_transition_counter::Int = 0
+    total_transition_counter::Int = 0
+    total_evaluation_counter::Int = 0
+    round_evaluations::Int = 0
+    n_divergent::Int = 0
+    n_divergent_samples::Int = 0
+    n_samples::Int = 0
+    steps_per_draw = OnlineStatsBase.Mean()
+    ess::Vector{Float64} = zeros(dimension)  # per coordinate, source frame, coordinate order
+    scale_changes::Vector{Float64} = Float64[]  # relative condition number at each restart
+    n_restarts::Int = 0
+    batches::Vector{NamedTuple} = NamedTuple[]  # one entry per batch end
+    dropped_posterior_position::Matrix{Float64} = zeros(dimension, 0)
+    dropped_posterior_gradient::Matrix{Float64} = zeros(dimension, 0)
+    dropped_n_divergent_samples::Int = 0
     # The reparametrization controls the dropped draws were sampled under
     # (`AWMState.dropped_reparam_sources`); `nothing` while there are none.
-    dropped_reparam_sources::Any
+    dropped_reparam_sources::Any = nothing
     freeze::CoopFreeze
-    generation::Int
-    abandoned::Vector{NamedTuple}
-    rescue_prior::Union{Nothing,Float64}
+    generation::Int = 1
+    abandoned::Vector{NamedTuple} = NamedTuple[]
+    rescue_prior::Union{Nothing,Float64} = nothing
     # Leapfrog points where the target answered +Inf or NaN, or a finite log
     # density with a non-finite gradient, over every generation of this index
     # (`_take_nonfinite!`). Checkpointed; ADDITIVE.
-    n_nonfinite_leaves::Int
+    n_nonfinite_leaves::Int = 0
 end
 
 chain_draws(chain::CoopChain) = chain.recording_lpdf.posterior_position
@@ -280,11 +287,11 @@ _coop_chain(index, rng, lpdf, init, cfg; progress, adapt_centering=false, waitin
     if waiting
         # Leave the target and its initializer untouched until its donor is ready.
         scale = Diagonal(ones(dimension))
-        kinetic_energy = _coop_energy(scale)
+        kinetic_energy = _scale_energy(scale)
         position_and_gradient = nothing
         stepsize = log_kappa = NaN
     else
-        (; position, squared_scale) = initialize_mcmc(lpdf, init; rng, progress, cfg.initializer_kw...)
+        (; position, squared_scale) = _covariance_start(initialize_mcmc(lpdf, init; rng, progress, cfg.initializer_kw...))
         position_and_gradient = DynamicHMC.evaluate_ℓ(lpdf, position; strict=true)
         if !isnothing(current_sources) && reparam_sources(lpdf) != current_sources
             original = snapshot_reparametrization(reparametrizer(lpdf))
@@ -296,26 +303,17 @@ _coop_chain(index, rng, lpdf, init, cfg; progress, adapt_centering=false, waitin
             squared_scale = Diagonal(ones(dimension))
         end
         scale = _initial_diagonal_scale(squared_scale)
-        kinetic_energy = _coop_energy(scale)
-        stepsize = DynamicHMC.find_initial_stepsize(
-            DynamicHMC.InitialStepsizeSearch(),
-            DynamicHMC.local_log_acceptance_ratio(
-                _hamiltonian(kinetic_energy, lpdf),
-                DynamicHMC.PhasePoint(position_and_gradient, DynamicHMC.rand_p(rng, kinetic_energy)),
-            ),
-        )
+        kinetic_energy = _scale_energy(scale)
+        stepsize = _initial_stepsize(rng, kinetic_energy, lpdf, position_and_gradient)
         log_kappa = _kappa_log(stepsize, cfg.target_acceptance_rate)
     end
     nonlinear_recorder = adapt_centering ? _coop_nonlinear_recorder(
         (;), lpdf, cfg.recording_target, cfg.nonlinear_settings, rng) : nothing
-    chain = CoopChain(
-        index, rng, lpdf, recording_lpdf, nonlinear_recorder, true, dimension, cfg.monitor_ess, start_time, progress,
-        position_and_gradient, scale, kinetic_energy, stepsize, log_kappa, log_kappa, 1.0,
-        Float64[], Float64[], 0, CoopMoments(dimension), waiting ? :waiting : :warming,
-        0, 0, 0, 0, 0, 0, 0, OnlineStatsBase.Mean(), zeros(dimension), Float64[], 0,
-        NamedTuple[], Matrix{Float64}(undef, dimension, 0), Matrix{Float64}(undef, dimension, 0), 0,
-        nothing, CoopFreeze(get(cfg, :stepsize_adaptation_limit, 50)),
-        1, NamedTuple[], nothing, 0,
+    chain = CoopChain(;
+        chain_index=index, rng, lpdf, recording_lpdf, nonlinear_recorder, dimension,
+        cfg.monitor_ess, start_time, progress, position_and_gradient, scale, kinetic_energy,
+        stepsize, log_kappa, kappa_prior=log_kappa, status=waiting ? :waiting : :warming,
+        freeze=CoopFreeze(get(cfg, :stepsize_adaptation_limit, 50)),
     )
     _initial_chain_progress!(progress, nothing, chain)
     update_progress!(progress, waiting ? "waiting for first wave" : "warming · initialized")
@@ -330,10 +328,9 @@ _coop_transition!(chain::CoopChain, cfg, total_evaluations) = begin
     recording_lpdf = chain.recording_lpdf
     reset!(recording_lpdf.leaves)
     ε = chain.stepsize
-    hamiltonian = _hamiltonian(chain.kinetic_energy, recording_lpdf, chain.position_and_gradient)
-    chain.position_and_gradient, stats = DynamicHMC.sample_tree(
-        chain.rng, cfg.algorithm, hamiltonian, chain.position_and_gradient, ε,
-    )
+    (; next, stats, divergent, hamiltonian) = _nuts_transition(
+        chain.rng, cfg.algorithm, chain.kinetic_energy, recording_lpdf, chain.position_and_gradient, ε)
+    chain.position_and_gradient = next
     chain.n_nonfinite_leaves = _take_nonfinite!(hamiltonian, chain.n_nonfinite_leaves)
     finalize_leaf_recording!(recording_lpdf, stats.depth)
     isnothing(chain.nonlinear_recorder) ||
@@ -346,7 +343,6 @@ _coop_transition!(chain::CoopChain, cfg, total_evaluations) = begin
     chain.current_transition_counter += 1
     chain.total_transition_counter += 1
     OnlineStatsBase.fit!(chain.steps_per_draw, steps)
-    divergent = DynamicHMC.is_divergent(stats.termination)
     if divergent
         chain.n_divergent += 1
         chain.freeze.divergences += 1
@@ -361,10 +357,7 @@ _coop_transition!(chain::CoopChain, cfg, total_evaluations) = begin
             length(h) == _COOP_CHECK_DRAWS && popfirst!(h)
             push!(h, chain.position_and_gradient.ℓq)
         end
-        # A divergence alone is not a step-size failure: leaving the support
-        # diverges at any step size.
-        failed = acceptance < 0.1
-        chain.backoff = failed ? chain.backoff / 2 : min(1.0, 1.5chain.backoff)
+        chain.backoff = _next_backoff(chain.backoff, acceptance)
         n = length(chain.acceptances)
         weights = cfg.kappa_decay .^ (n-1:-1:0)
         chain.log_kappa = _fit_log_kappa(chain.stepsizes, chain.acceptances, weights,
@@ -448,7 +441,7 @@ _restart!(chain::CoopChain, scale::AbstractMatrix, cc, cfg;
     # Several chains may select the same factor. Each published chain state
     # owns its mutable reflection vectors and diagonal.
     chain.scale = deepcopy(scale)
-    chain.kinetic_energy = _coop_energy(chain.scale)
+    chain.kinetic_energy = _scale_energy(chain.scale)
     chain.stepsize *= sqrt(minimum(_principal_scales(old)) / minimum(_principal_scales(scale)))
     chain.log_kappa = _kappa_log(chain.stepsize, cfg.target_acceptance_rate)
     chain.backoff = 1.0
@@ -458,10 +451,7 @@ _restart!(chain::CoopChain, scale::AbstractMatrix, cc, cfg;
     _reset_moments!(chain.moments)
     isnothing(chain.nonlinear_recorder) || reset!(chain.nonlinear_recorder)
     recording_lpdf = chain.recording_lpdf
-    chain.dropped_posterior_position = Matrix{Float64}(recording_lpdf.posterior_position)
-    chain.dropped_posterior_gradient = Matrix{Float64}(recording_lpdf.posterior_gradient)
-    chain.dropped_n_divergent_samples = chain.n_divergent_samples
-    chain.dropped_reparam_sources = sampled_under
+    _keep_dropped_draws!(chain, sampled_under)
     reset!(recording_lpdf)
     chain.status = :warming
     chain.current_transition_counter = 0
@@ -1237,17 +1227,14 @@ _write_coop_summary(dir::AbstractString, run::CoopRun, result) = _write_json(
 # A chain from its payload and a fresh `lpdf`; the configuration comes from the
 # resuming call. A finished chain resumes sampling when the call raises `n_draws`.
 _restore_coop_chain(p, lpdf, cfg; progress, adapt_centering, geometry_current) = begin
-    check_checkpoint_compatible(p, :cooperative, (:cooperative,))
-    _check_schema_version(p)
-    d = LogDensityProblems.dimension(lpdf)
-    p.dimension == d || throw(DimensionMismatch(
-        "the checkpoint holds a $(p.dimension)-dimensional problem but the supplied lpdf has dimension $d."))
+    _check_checkpoint(p, :cooperative, (:cooperative,))
+    _check_checkpoint_dimension(p, lpdf)
     _check_candidate_scoring_compatible(p, lpdf)
     restore_reparam_sources!(lpdf, p.reparam_sources)
     nonlinear_recorder = adapt_centering ? _coop_nonlinear_recorder(
         p, lpdf, p.recorder.target, cfg.nonlinear_settings, p.rng) : nothing
     recording_lpdf = RecordingPosterior2(lpdf, p.halo_position, p.halo_gradient,
-        p.posterior_position, p.posterior_gradient, NUTSLeaves(d), p.recorder, p.rng)
+        p.posterior_position, p.posterior_gradient, NUTSLeaves(p.dimension), p.recorder, p.rng)
     freeze = _restore_freeze(p, cfg.stepsize_adaptation_limit)
     status = p.status in (:done, :sampling) ?
         (p.n_samples >= cfg.n_draws && length(freeze.pilot) >= freeze.pilot_quota ? :done : :sampling) : p.status
@@ -1266,18 +1253,19 @@ _restore_coop_chain(p, lpdf, cfg; progress, adapt_centering, geometry_current) =
         freeze.anchor = copy(last(freeze.pilot))
     end
     scale = p.scale_options[p.active_transformation]
-    chain = CoopChain(
+    chain = CoopChain(;
         p.chain_index, p.rng, lpdf, recording_lpdf, nonlinear_recorder, geometry_current,
-        d, cfg.monitor_ess, time_ns(), progress,
-        p.position_and_gradient, scale, _coop_energy(scale), p.stepsize, p.log_kappa, p.kappa_prior,
+        p.dimension, cfg.monitor_ess, progress, p.position_and_gradient,
+        scale, kinetic_energy=_scale_energy(scale), p.stepsize, p.log_kappa, p.kappa_prior,
         p.backoff, p.stepsizes, p.acceptances, p.sampling_start, p.moments, status,
-        p.current_transition_counter, p.total_transition_counter, p.total_evaluation_counter, 0,
-        p.n_divergent, legacy_pilot ? 0 : p.n_divergent_samples, legacy_pilot ? 0 : p.n_samples, p.steps_per_draw, p.ess,
+        p.current_transition_counter, p.total_transition_counter, p.total_evaluation_counter,
+        p.n_divergent, n_divergent_samples=legacy_pilot ? 0 : p.n_divergent_samples,
+        n_samples=legacy_pilot ? 0 : p.n_samples, p.steps_per_draw, p.ess,
         p.scale_changes, p.n_restarts, p.batches, p.dropped_posterior_position,
-        p.dropped_posterior_gradient, p.dropped_n_divergent_samples,
-        get(p, :dropped_reparam_sources, nothing), freeze,
-        get(p, :generation, 1), get(p, :abandoned, NamedTuple[]), get(p, :rescue_prior, nothing),
-        get(p, :n_nonfinite_leaves, 0),
+        p.dropped_posterior_gradient, p.dropped_n_divergent_samples, freeze,
+        # Later writers added these; the field's default stands in for an absent one.
+        _saved_keys(p, (:dropped_reparam_sources, :generation, :abandoned, :rescue_prior,
+                        :n_nonfinite_leaves))...,
     )
     _initial_chain_progress!(progress, nothing, chain)
     update_progress!(progress, "$(chain.status) · restored at batch $(p.window + 1)")
@@ -1286,8 +1274,7 @@ end
 
 _restore_coop_run(dir, lpdf, cfg, init, progress, description, adapt_centering) = begin
     state = deserialize(joinpath(dir, "run_latest.jls"))
-    check_checkpoint_compatible(state, :cooperative, (:cooperative,))
-    _check_schema_version(state)
+    _check_checkpoint(state, :cooperative, (:cooperative,))
     length(state.chains) == cfg.n_chains || throw(ArgumentError(
         "resume needs the run's n_chains = $(length(state.chains)); got n_chains = $(cfg.n_chains)."))
     isequal(get(state, :family, nothing), _family_checkpoint(lpdf)) ||
@@ -1381,8 +1368,9 @@ and `abandoned` attempt summaries.
   barriers (a budget or an interrupt also stops a round early). At least one
   bound must be finite. The returned `stop_reason` names the one that fired.
   The `target_ess` stop needs `monitor_ess` (the default).
-* `init` (as for [`adaptive_warmup_mcmc`](@ref)) is shared by every chain, or a
-  vector of per-chain inits; a position vector of reals is one shared start.
+* `init` (as for [`adaptive_warmup_mcmc`](@ref), except that the factor-only form
+  `(; position, scale)` is refused) is shared by every chain, or a vector of
+  per-chain inits; a position vector of reals is one shared start.
 * With `nonlinear_adapt=true`, every running chain contributes to one shared
   centering refit at a batch end where all of them already need to restart.
   `nonlinear_evidence=:linear_pool` uses their combined retained halos.

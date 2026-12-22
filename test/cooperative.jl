@@ -230,6 +230,9 @@ end
     @test_throws ArgumentError cooperative_warmup_mcmc(Xoshiro(1), target; n_chains=2, target_ess=10, monitor_ess=false)
     @test_throws ArgumentError cooperative_warmup_mcmc(Xoshiro(1), target; n_chains=2, target_ess=10,
         init=[(; position=zeros(10), squared_scale=ones(10))])
+    # Chains start from a diagonal metric, so a bare factor has no covariance to read.
+    @test_throws ArgumentError cooperative_warmup_mcmc(Xoshiro(1), target; n_chains=2, n_draws=10,
+        init=(; position=zeros(10), scale=ones(10)))
     # A NamedTuple init's diagonal is the metric until the first batch end; a
     # metric this close lets warm-up finish within the first round.
     out = cooperative_warmup_mcmc(Xoshiro(1), target; n_chains=1, n_draws=1,

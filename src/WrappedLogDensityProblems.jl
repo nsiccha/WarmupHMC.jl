@@ -63,6 +63,14 @@ function count_and_time(f, problem)
     (elapsed = time() - t0, n_evaluations = cp.count[], result)
 end
 
+# A wrapped target that sees every leaf of a NUTS trajectory as it is visited:
+# `DynamicHMC.leaf` on a Hamiltonian over such a target calls
+# `observe_leaf!(p, z, Δ, is_initial)` with the phase point and its energy error
+# before deciding whether the leaf diverged. `RecordingPosterior2` stores the
+# leaves and fills the halo; `LeafMomentsPosterior` (continuous_nuts.jl) feeds
+# running moments and stores nothing.
+abstract type LeafObservingPosterior{P} <: WrappedLogDensityProblem{P} end
+
 """
     RecordingPosterior2(posterior; rng, recorder=nothing)
 
@@ -87,14 +95,6 @@ The halo is what the linear-transformation selection,
 
 `reset!` empties all four and is what a restarting warm-up window does.
 """
-# A wrapped target that sees every leaf of a NUTS trajectory as it is visited:
-# `DynamicHMC.leaf` on a Hamiltonian over such a target calls
-# `observe_leaf!(p, z, Δ, is_initial)` with the phase point and its energy error
-# before deciding whether the leaf diverged. `RecordingPosterior2` stores the
-# leaves and fills the halo; `LeafMomentsPosterior` (continuous_nuts.jl) feeds
-# running moments and stores nothing.
-abstract type LeafObservingPosterior{P} <: WrappedLogDensityProblem{P} end
-
 struct RecordingPosterior2{P,T,L,R,G,Q} <: LeafObservingPosterior{P}
     posterior::P
     halo_position::ElasticMatrix{T,Vector{T}}
@@ -178,7 +178,7 @@ LimitedRecordingPosterior3{P,T,L,G} = RecordingPosterior2{P,T,L,LimitedRecorder2
 # both consumers: the nonlinear reparametrization loss AND the linear metric
 # adaptation, which read the same pool.
 record!(p::RecordingPosterior2, z; is_initial, dH) = begin
-    if !is_initial && dH > log(1e-2)
+    if !is_initial && dH > _GOOD_LEAF_MIN_DH
         append!(p.halo_position, z.Q.q)
         append!(p.halo_gradient, z.Q.∇ℓq)
     end
@@ -186,7 +186,7 @@ end
 record!(p::LimitedRecordingPosterior3, z; is_initial, dH) = begin
     r = p.recorder::LimitedRecorder2
     if !r.triggered
-        if !is_initial && dH > log(1e-2)
+        if !is_initial && dH > _GOOD_LEAF_MIN_DH
             r.written = true
             if size(p.halo_position, 2) < r.outer_count
                 append!(p.halo_position, z.Q.q)
@@ -207,36 +207,9 @@ record!(p::LimitedRecordingPosterior3, z; is_initial, dH) = begin
     end
 end
 
-function _store_leaf!(p::RecordingPosterior2, leaf_index, destination)
-    if size(p.halo_position, 2) < destination
-        append!(p.halo_position, @view p.leaves.position[:, leaf_index])
-        append!(p.halo_gradient, @view p.leaves.gradient[:, leaf_index])
-    else
-        p.halo_position[:, destination] .= @view p.leaves.position[:, leaf_index]
-        p.halo_gradient[:, destination] .= @view p.leaves.gradient[:, leaf_index]
-    end
-end
-
-function record_weighted_leaf!(p::RecordingPosterior2)
-    leaf_index = sample_leaf(p.rng, p.leaves)
-    destination = size(p.halo_position, 2) + 1
-    _store_leaf!(p, leaf_index, destination)
-    p
-end
-
-function record_weighted_leaf!(p::LimitedRecordingPosterior3)
-    recorder = p.recorder
-    leaf_index = sample_leaf(p.rng, p.leaves)
-    _store_leaf!(p, leaf_index, recorder.outer_count)
-    recorder.outer_count = 1 + (recorder.outer_count % recorder.target)
-    p
-end
-
 # Finalize the exact marginal proposal weights for the trajectory's leaves.
 # The halo itself is filled by `record!` during the traversal (see above); this
-# does NOT write to it. `record_weighted_leaf!` remains available for callers
-# that want a proposal-weighted draw, but the warm-up halo must not be reduced
-# to one state per trajectory.
+# does NOT write to it: the halo must not be reduced to one state per trajectory.
 function finalize_leaf_recording!(p::RecordingPosterior2, depth)
     finalize_leaf_weights!(p.leaves, depth)
 end

@@ -283,6 +283,12 @@ function _pathfinder_candidate(lpdf, init; rng=init.rng, progress=nothing, maxit
     start = initialize_mcmc(lpdf, (;position, position_and_gradient, scale, squared_scale))
     (; start, elbo=estimate.value)
 end
+# What a sampler whose first metric is diagonal reads from an initializer: its
+# covariance. Only the adaptive sampler applies a bare factor `scale`.
+_covariance_start(initial) = hasproperty(initial, :squared_scale) ? initial : throw(ArgumentError(
+    "`init=(; position, scale)` starts `adaptive_warmup_mcmc` and `completion_warmup_mcmc` only. " *
+    "This sampler starts from a diagonal metric: pass `init=(; position, squared_scale)`, " *
+    "a covariance or a vector of variances."))
 initialize_mcmc(lpdf, init::NamedTuple; kwargs...) = begin
     haskey(init, :position) && (haskey(init, :squared_scale) || haskey(init, :scale)) || throw(ArgumentError(
         "init NamedTuple must contain `position` and `squared_scale` or `scale`; got keys $(keys(init))"
@@ -1222,7 +1228,10 @@ function _validate_linear_trajectory_weighting(weighting)
 end
 _uses_running_linear_restart(source) = source !== :halo
 
-mutable struct AWMState{L,K,A,DA,P,R,RL,NR,SO,EO,VP,VG,TA,POS,PG,SS,MN}
+# Built by name in `init_state` and `restore_state`. A default is the value a new
+# chain starts from; `restore_state` also takes it for a key the checkpoint's
+# writer did not have yet (`_ADDITIVE_STATE_KEYS`).
+Base.@kwdef mutable struct AWMState{L,K,A,DA,P,R,RL,NR,SO,EO,VP,VG,TA,POS,PG,SS,MN}
     # ── config (set once) ──
     lpdf::L
     n_draws::Int
@@ -1246,7 +1255,7 @@ mutable struct AWMState{L,K,A,DA,P,R,RL,NR,SO,EO,VP,VG,TA,POS,PG,SS,MN}
     dimension::Int
     # ── runtime handles (re-supplied on resume, not restored) ──
     progress::P
-    start_time::UInt64
+    start_time::UInt64 = time_ns()
     # ── dynamic (mutated during warm-up) ──
     rng::R
     recording_lpdf::RL
@@ -1264,48 +1273,50 @@ mutable struct AWMState{L,K,A,DA,P,R,RL,NR,SO,EO,VP,VG,TA,POS,PG,SS,MN}
     variance_position::VP
     variance_gradient::VG
     transformed_adaptation::TA
-    variance_cond::Float64
-    scale_changes::Vector{Float64}
-    linear_metric_fallbacks::Int
+    variance_cond::Float64 = Inf
+    scale_changes::Vector{Float64} = Float64[]
+    linear_metric_fallbacks::Int = 0
     position_and_gradient::PG
     stepsize::Float64
     stepsize_state::SS
     n_evaluations::Int
-    total_evaluation_counter::Int
+    total_evaluation_counter::Int = 0
     # Gradient evaluations for the RETAINED posterior epoch only: accumulated
     # exclusively for transitions actually appended to `posterior_position`
     # (those past `stepsize_adaptation_limit`), and zeroed wherever the
     # retained draws are discarded (a restart reset). The cost denominator for
     # min-ESS-per-gradient reporting over the draws the run keeps.
-    sampling_evaluation_counter::Int
+    sampling_evaluation_counter::Int = 0
     # Draws restored from a checkpoint that predates the retained-cost counter.
-    uncosted_retained_draws::Int
-    outer_counter::Int
+    uncosted_retained_draws::Int = 0
+    # Warm-up windows entered so far.
+    outer_counter::Int = 0
     # A suspended window resumes without entering a new window or refitting its
     # metric. The budget spent in this window used to live only on the stack.
-    window_in_progress::Bool
-    current_evaluation_counter::Int
-    current_transition_counter::Int
-    total_transition_counter::Int
+    window_in_progress::Bool = false
+    current_evaluation_counter::Int = 0
+    current_transition_counter::Int = 0
+    total_transition_counter::Int = 0
     # Per-coordinate bulk ESS of the WORKING-frame draws, in coordinate order
     # (`_coordinate_ess`), as of the last window that retained more than 10 draws.
-    ess::Vector{Float64}
+    ess::Vector{Float64} = zeros(dimension)
     steps_per_draw::MN
-    n_divergent::Int
-    n_divergent_samples::Int
-    restart::Bool
-    n_samples::Int
+    # Divergences of the current window, and those among its retained draws.
+    n_divergent::Int = 0
+    n_divergent_samples::Int = 0
+    restart::Bool = true
+    n_samples::Int = 0
     # Restarts the divergence gate has requested in this run (`_divergence_gate!`),
     # bounded by `_MAX_DIVERGENCE_GATE_RESTARTS`. Checkpointed, so a resume keeps
     # the bound.
-    divergence_gate_restarts::Int
+    divergence_gate_restarts::Int = 0
     # Restarts the rising-log-density gate has requested in this run
     # (`_rising_gate!`), bounded by `_MAX_RISING_GATE_RESTARTS`. Checkpointed, so a
     # resume keeps the bound.
-    rising_gate_restarts::Int
+    rising_gate_restarts::Int = 0
     # Opt-in step-size halvings so far (`_halve_stepsize!`), bounded by
     # `_MAX_STEPSIZE_HALVINGS`. Checkpointed, so a resume keeps the bound.
-    stepsize_halvings::Int
+    stepsize_halvings::Int = 0
     # The acceptance rate step-size adaptation targets: the caller's
     # `target_acceptance_rate` until a halving, then the EFFECTIVE rate of the
     # halved step size, which every later adaptation targets (`stepsize_adaptation`
@@ -1315,13 +1326,13 @@ mutable struct AWMState{L,K,A,DA,P,R,RL,NR,SO,EO,VP,VG,TA,POS,PG,SS,MN}
     # mean acceptance statistic. `retained_acceptance_sum` is that statistic
     # summed over the retained draws, zeroed with them. All three checkpointed.
     target_acceptance::Float64
-    acceptance_pending::Bool
-    retained_acceptance_sum::Float64
+    acceptance_pending::Bool = false
+    retained_acceptance_sum::Float64 = 0.0
     # The log density `ℓq` at each retained draw, in the sampling frame of
     # `posterior_position` and in its column order, zeroed with the draws.
     # `finalize_warmup!` moves it into the model frame with the draws. The
     # completion quorum's mass check reads it (`_log_mass_estimate`).
-    posterior_log_density::Vector{Float64}
+    posterior_log_density::Vector{Float64} = Float64[]
     # ── draws DROPPED at the most recent restart or halving (consumer-facing, inert on resume) ──
     # A restarting window empties the recorder (`reset!(recording_lpdf)`) and the
     # checkpoint is serialized AFTER that, so CP-N would otherwise pair complete
@@ -1334,24 +1345,24 @@ mutable struct AWMState{L,K,A,DA,P,R,RL,NR,SO,EO,VP,VG,TA,POS,PG,SS,MN}
     # forward verbatim and nothing else touches them — so a resumed run cannot
     # mistake them for draws it still holds. `dimension × 0` until the first
     # restart.
-    dropped_posterior_position::Matrix{Float64}
-    dropped_posterior_gradient::Matrix{Float64}
+    dropped_posterior_position::Matrix{Float64} = zeros(dimension, 0)
+    dropped_posterior_gradient::Matrix{Float64} = zeros(dimension, 0)
     # `n_divergent_samples` as of that reset, so the dropped draws' divergence
     # rate is recoverable (the live counter is zeroed with them).
-    dropped_n_divergent_samples::Int
+    dropped_n_divergent_samples::Int = 0
     # The reparametrization controls (`reparam_sources`) those draws were sampled
     # under, copied when they were dropped. A restart refits the centering AFTER
     # dropping, so from then on the live controls describe the new epoch and no
     # longer these draws; `back_transform` maps them with this copy. `nothing`
     # until the first drop, and for dropped draws restored from a checkpoint
     # written before the key existed, whose controls are not recorded anywhere.
-    dropped_reparam_sources::Any
+    dropped_reparam_sources::Any = nothing
     # Explicit target re-scoring is separate from sampler evaluation counters.
-    rescored::Vector{NamedTuple}
+    rescored::Vector{NamedTuple} = NamedTuple[]
     # Leapfrog points of the whole run where the target answered +Inf or NaN, or
     # a finite log density with a non-finite gradient (`_evaluate_leaf!`): counted
     # as divergences, reported here, never reset. Checkpointed; ADDITIVE.
-    n_nonfinite_leaves::Int
+    n_nonfinite_leaves::Int = 0
 end
 
 function _fit_transformed_observation!(adaptation, position_memory, gradient_memory, scale,
@@ -1361,8 +1372,6 @@ function _fit_transformed_observation!(adaptation, position_memory, gradient_mem
     mul!(gradient_memory, scale', gradient)
     OnlineStatsBase.fit!(adaptation, position_memory, gradient_memory; dw=weight)
 end
-
-const _GOOD_LEAF_MIN_DH = log(1e-2)
 
 function _fit_transformed_trajectory!(adaptation, position_memory, gradient_memory,
                                       scale, leaves,
@@ -1657,6 +1666,17 @@ _measure_target_acceptance!(state::AWMState) = begin
     state
 end
 
+# Copy the retained draws of `chain` (an `AWMState` or a `CoopChain`), about to be
+# discarded, to its `dropped_*` fields. `sampled_under` is the reparametrization
+# controls they were sampled under.
+_keep_dropped_draws!(chain, sampled_under) = begin
+    chain.dropped_posterior_position = Matrix{Float64}(chain.recording_lpdf.posterior_position)
+    chain.dropped_posterior_gradient = Matrix{Float64}(chain.recording_lpdf.posterior_gradient)
+    chain.dropped_n_divergent_samples = chain.n_divergent_samples
+    chain.dropped_reparam_sources = sampled_under
+    chain
+end
+
 # Move the retained draws to `dropped_*` and zero what counts them: at a restart
 # and at a step-size halving. The recorder's halo is NOT touched here.
 _drop_retained_draws!(state::AWMState) = begin
@@ -1665,12 +1685,9 @@ _drop_retained_draws!(state::AWMState) = begin
     # checkpoint is written after the window ends, so without this copy its
     # payload carries no draws at all — see `AWMState.dropped_posterior_position`
     # and `checkpoint_payload`.
-    state.dropped_posterior_position = Matrix{Float64}(recording_lpdf.posterior_position)
-    state.dropped_posterior_gradient = Matrix{Float64}(recording_lpdf.posterior_gradient)
-    state.dropped_n_divergent_samples = state.n_divergent_samples
     # Their coordinates, read HERE: every caller drops before it refits the
     # centering, and the checkpoint's `reparam_sources` is read after the refit.
-    state.dropped_reparam_sources = deepcopy(reparam_sources(state.lpdf))
+    _keep_dropped_draws!(state, deepcopy(reparam_sources(state.lpdf)))
     state.steps_per_draw = OnlineStatsBase.Mean()
     state.n_divergent_samples = 0
     state.retained_acceptance_sum = 0.0
@@ -1906,8 +1923,6 @@ init_state(
     _validate_linear_trajectory_weighting(linear_trajectory_weighting)
     _validate_linear_restart_source(linear_restart_source, linear_trajectory_weighting)
     start_time = time_ns()
-    # Standard Stepsize Search
-    stepsize_search = DynamicHMC.InitialStepsizeSearch()
     # Standard Dual Averaging
     stepsize_adaptation = DynamicHMC.DualAveraging(δ=target_acceptance_rate)
     # Standard NUTS
@@ -1949,9 +1964,7 @@ init_state(
         adaptive=MatrixFactorization(SuccessiveReflections(dimension), Diagonal(ones(dimension)))
     )
     # This is needed to make DynamicHMC "accept" our linear transformations
-    energy_options = map(scale_options) do L
-        DynamicHMC.GaussianKineticEnergy(MatrixFactorization(L, L'), MatrixInverse(L'))
-    end
+    energy_options = map(_scale_energy, scale_options)
     # At the beginning, we will use Pathfinder's transformation.
     active_transformation = centering_schedule === :continuous ? :diagonal : :pathfinder
     kinetic_energy = energy_options[active_transformation]
@@ -1961,8 +1974,6 @@ init_state(
     variance_position = OnlineStatsBase.Group([OnlineStatsBase.Variance() for i in 1:dimension])
     variance_gradient = OnlineStatsBase.Group([OnlineStatsBase.Variance() for i in 1:dimension])
     transformed_adaptation = WeightedScaleAdaptation(dimension)
-    variance_cond = Inf
-    scale_changes = Float64[]
 
     # The below tries to find a good initial stepsize.
     position_and_gradient = DynamicHMC.evaluate_ℓ(lpdf, position; strict=true)
@@ -1971,61 +1982,27 @@ init_state(
                                                        scale_options.diagonal.diag, centering_initial_ensemble)
         position = position_and_gradient.q
     end
-    position_gradient_and_momentum = DynamicHMC.PhasePoint(position_and_gradient, DynamicHMC.rand_p(rng, kinetic_energy))
-    stepsize = DynamicHMC.find_initial_stepsize(
-        stepsize_search,
-        DynamicHMC.local_log_acceptance_ratio(
-            _hamiltonian(kinetic_energy, lpdf), position_gradient_and_momentum
-        )
-    )
-    # For monitoring purposes: Keep track of the number of gradient evaluations during warm-up
-    total_evaluation_counter = 0
-    # ... and of the gradient evaluations behind the RETAINED draws only (see
-    # the `sampling_evaluation_counter` field). Starts at zero: Pathfinder, the
-    # initial step-size search, and the initial `evaluate_ℓ` all run before
-    # this and are counted by neither counter.
-    sampling_evaluation_counter = 0
-    # For monitoring purposes: Keep track of the number of warm-up windows so far
-    outer_counter = 0
-    # For monitoring purposes: Keep track of the number of the total number of MCMC transitions
-    current_transition_counter = 0
-    total_transition_counter = 0
-    # For monitoring purposes: Keep track of the minimal effective sample size so far
-    ess = zeros(dimension)
-    # For monitoring purposes: Keep track of the current number of gradient evaluations per MCMC transition
-    steps_per_draw = OnlineStatsBase.Mean()
-    # For monitoring purposes: Keep track of the number of divergences in the current WARM-UP window
-    n_divergent = 0
-    # For monitoring purposes: Keep track of the number of divergences in the current SAMPLING window
-    n_divergent_samples = 0
-    restart = true
-    # We run the warm-up procedure until we have collected enough samples
-    n_samples = 0
+    stepsize = _initial_stepsize(rng, kinetic_energy, lpdf, position_and_gradient)
+    # Every counter starts at its field's default. Pathfinder, the initial
+    # step-size search and the initial `evaluate_ℓ` run before this and are
+    # counted by neither evaluation counter.
     stepsize_state = DynamicHMC.initial_adaptation_state(stepsize_adaptation, stepsize)
-    state = AWMState(
-        _callback_target(lpdf), n_draws, stepsize_adaptation_limit, variance_cond_target,
+    state = AWMState(;
+        lpdf=_callback_target(lpdf), n_draws, stepsize_adaptation_limit, variance_cond_target,
         max_divergent_fraction, divergence_tolerance, max_log_density_rise,
         centering_restart_gap, linear_restart_source, linear_trajectory_weighting,
-        linear_metric_fallback, adaptation, nonlinear_adapt,
+        linear_metric_fallback, adaptation, nonlinear_adapt, monitor_ess, recording_target,
         # `max_reflections` reaches `update_loss!` through these, and never the
         # initializer: Pathfinder forwards unknown keywords into the optimizer.
-        monitor_ess, recording_target, (; kwargs..., max_reflections), algorithm, stepsize_adaptation, dimension,
-        progress, start_time,
+        kwargs=(; kwargs..., max_reflections),
+        algorithm, stepsize_adaptation, dimension, progress, start_time,
         rng, recording_lpdf, nonlinear_recorder,
-        position, scale_options, energy_options, active_transformation,
-        kinetic_energy, variance_memory, transformed_position_memory,
-        variance_position, variance_gradient,
-        transformed_adaptation, variance_cond, scale_changes, 0,
-        position_and_gradient, stepsize, stepsize_state, n_evaluations,
-        total_evaluation_counter, sampling_evaluation_counter, 0, outer_counter,
-        false, 0,
-        current_transition_counter,
-        total_transition_counter, ess, steps_per_draw, n_divergent, n_divergent_samples,
-        restart, n_samples, 0, 0, 0, stepsize_adaptation.δ, false, 0.0, Float64[],
-        Matrix{Float64}(undef, dimension, 0), Matrix{Float64}(undef, dimension, 0), 0,
-        nothing, NamedTuple[], 0,
+        position, scale_options, energy_options, active_transformation, kinetic_energy,
+        variance_memory, transformed_position_memory, variance_position, variance_gradient,
+        transformed_adaptation, position_and_gradient, stepsize, stepsize_state, n_evaluations,
+        steps_per_draw=OnlineStatsBase.Mean(), target_acceptance=stepsize_adaptation.δ,
     )
-    _initial_chain_progress!(progress, current_transition_counter, state)
+    _initial_chain_progress!(progress, state.current_transition_counter, state)
     state
 end
 
@@ -2102,12 +2079,10 @@ run_outer_iteration!(state::AWMState, control=nothing) = begin
         # One MCMC transition
         _begin_centering_tree!(recording_lpdf.leaves, state)
         trajectory_stepsize = state.stepsize
-        # A fresh Hamiltonian per transition: its kinetic energy carries M⁻¹
-        # products along this trajectory only (`TrajectoryEnergy`), and the
-        # chain's gradient pool, if the target writes in place (`GradientPool`).
-        hamiltonian = _hamiltonian(state.kinetic_energy, recording_lpdf, state.position_and_gradient)
         before = _call_count(cost)
-        state.position_and_gradient, stats = DynamicHMC.sample_tree(state.rng, algorithm, hamiltonian, state.position_and_gradient, state.stepsize)
+        (; next, stats, divergent, hamiltonian) = _nuts_transition(state.rng, algorithm,
+            state.kinetic_energy, recording_lpdf, state.position_and_gradient, trajectory_stepsize)
+        state.position_and_gradient = next
         trajectory_calls = _call_count(cost) - before
         state.total_evaluation_counter += stats.steps
         state.n_nonfinite_leaves = _take_nonfinite!(hamiltonian, state.n_nonfinite_leaves)
@@ -2120,8 +2095,7 @@ run_outer_iteration!(state::AWMState, control=nothing) = begin
         )
         state.current_evaluation_counter += stats.steps
         OnlineStatsBase.fit!(state.steps_per_draw, stats.steps)
-        is_divergent = DynamicHMC.is_divergent(stats.termination)
-        is_divergent && (state.n_divergent += 1)
+        divergent && (state.n_divergent += 1)
         if state.adaptation === :all && _uses_running_linear_restart(state.linear_restart_source)
             _fit_transformed_trajectory!(
                 state.transformed_adaptation,
@@ -2147,7 +2121,7 @@ run_outer_iteration!(state::AWMState, control=nothing) = begin
             append!(recording_lpdf.posterior_position, state.position_and_gradient.q)
             append!(recording_lpdf.posterior_gradient, state.position_and_gradient.∇ℓq)
             push!(state.posterior_log_density, state.position_and_gradient.ℓq)
-            is_divergent && (state.n_divergent_samples += 1)
+            divergent && (state.n_divergent_samples += 1)
             state.retained_acceptance_sum += stats.acceptance_rate
             # ... and charge this transition's gradient evaluations to the
             # retained-epoch sampling counter: this is the ONLY arm that appends
@@ -2711,11 +2685,7 @@ _back_transform_reparametrizer(payload, lpdf, n_rows, controls) = begin
         "checkpoint holds a $(payload.dimension)-dimensional problem but the supplied " *
         "positions have $n_rows rows. Positions are dimension × ndraws — draws are COLUMNS."
     ))
-    lpdf_dimension = LogDensityProblems.dimension(lpdf)
-    lpdf_dimension == payload.dimension || throw(DimensionMismatch(
-        "checkpoint holds a $(payload.dimension)-dimensional problem but the supplied " *
-        "lpdf has dimension $lpdf_dimension."
-    ))
+    _check_checkpoint_dimension(payload, lpdf)
     ir = _with_reparam_controls(reparametrizer(lpdf), controls)
     ir isa IndexedReparametrization && !has_reparametrization(ir) ? nothing : ir
 end
@@ -2922,6 +2892,19 @@ _check_schema_version(p) = begin
     ))
 end
 
+# What every reader checks before it uses a payload: a writer it can read, at a
+# schema it knows. A reader given the target also checks its dimension.
+_check_checkpoint(p, reader::Symbol, accepted) = begin
+    check_checkpoint_compatible(p, reader, accepted)
+    _check_schema_version(p)
+end
+_check_checkpoint_dimension(p, lpdf) = begin
+    dimension = LogDensityProblems.dimension(lpdf)
+    p.dimension == dimension || throw(DimensionMismatch(
+        "checkpoint holds a $(p.dimension)-dimensional problem but the supplied " *
+        "lpdf has dimension $dimension."))
+end
+
 function _check_candidate_scoring_compatible(p, lpdf)
     checkpoint_custom = get(p, :custom_candidate_scoring, false)
     supplied_custom = _has_custom_candidate_scoring(lpdf)
@@ -2956,7 +2939,7 @@ _restore_nonlinear_recorder(p, lpdf, capacity;
     )
     restored_threshold = something(
         nonlinear_good_leaf_threshold,
-        isnothing(saved) ? log(1e-2) : saved.good_leaf_threshold,
+        isnothing(saved) ? _GOOD_LEAF_MIN_DH : saved.good_leaf_threshold,
     )
     restored_weighting = something(
         nonlinear_trajectory_weighting,
@@ -3003,8 +2986,7 @@ restore_state(p, lpdf, progress;
     nonlinear_good_leaf_threshold=nothing,
     kwargs...
 ) = begin
-    check_checkpoint_compatible(p, :adaptive, (:adaptive,))
-    _check_schema_version(p)
+    _check_checkpoint(p, :adaptive, (:adaptive,))
     adaptation, nonlinear_adapt = _resolve_adaptation(adaptation, nonlinear_adapt, centering_schedule; saved=p)
     _check_candidate_scoring_compatible(p, lpdf)
     saved_continuous = get(p, :continuous_centering, nothing)
@@ -3015,11 +2997,7 @@ restore_state(p, lpdf, progress;
     target_acceptance = halvings > 0 ?
         max(Float64(target_acceptance_rate), get(p, :target_acceptance, 0.0)) :
         target_acceptance_rate
-    lpdf_dimension = LogDensityProblems.dimension(lpdf)
-    p.dimension == lpdf_dimension || throw(DimensionMismatch(
-        "checkpoint holds a $(p.dimension)-dimensional problem but the supplied " *
-        "lpdf has dimension $lpdf_dimension."
-    ))
+    _check_checkpoint_dimension(p, lpdf)
     # `recording_target` sizes the recorder's ring buffer, and `outer_count` (the
     # next destination) is persisted with it — so shrinking it below the retained
     # contents would corrupt the ring. `nothing` (the default) inherits the
@@ -3063,54 +3041,53 @@ restore_state(p, lpdf, progress;
     can_reuse_linear = !isnothing(saved_linear_recorder) &&
         saved_linear_recorder.source === restored_linear_source &&
         saved_linear_recorder.trajectory_weighting === restored_linear_weighting
-    energy_options = map(p.scale_options) do L
-        DynamicHMC.GaussianKineticEnergy(MatrixFactorization(L, L'), MatrixInverse(L'))
-    end
+    energy_options = map(_scale_energy, p.scale_options)
     kinetic_energy = energy_options[p.active_transformation]
     transformed_adaptation = can_reuse_linear ?
         saved_linear_recorder.adaptation : WeightedScaleAdaptation(p.dimension)
-    AWMState(
-        _callback_target(lpdf), n_draws, stepsize_adaptation_limit, variance_cond_target,
-        _validate_max_divergent_fraction(max_divergent_fraction),
-        _validate_divergence_tolerance(divergence_tolerance),
-        _validate_max_log_density_rise(max_log_density_rise),
-        _validate_centering_restart_gap(centering_restart_gap),
-        restored_linear_source, restored_linear_weighting,
-        linear_metric_fallback, adaptation, nonlinear_adapt,
-        monitor_ess, p.recorder.target, (; kwargs...),
-        DynamicHMC.NUTS(; max_depth=max_tree_depth),
-        DynamicHMC.DualAveraging(δ=target_acceptance), p.dimension,
-        progress, time_ns(),
-        p.rng, recording_lpdf, nonlinear_recorder,
-        p.position, p.scale_options, energy_options, p.active_transformation,
-        kinetic_energy, p.variance_memory, zeros(p.dimension),
-        p.variance_position, p.variance_gradient,
-        transformed_adaptation, p.variance_cond, p.scale_changes,
-        get(p, :linear_metric_fallbacks, 0),
-        p.position_and_gradient, p.stepsize, p.stepsize_state, p.n_evaluations,
-        p.total_evaluation_counter, get(p, :sampling_evaluation_counter, 0),
-        get(p, :uncosted_retained_draws, haskey(p, :sampling_evaluation_counter) ? 0 : size(p.posterior_position, 2)),
-        p.outer_counter, get(p, :window_in_progress, false), get(p, :current_evaluation_counter, 0),
-        p.current_transition_counter,
-        p.total_transition_counter, p.ess, p.steps_per_draw, p.n_divergent, p.n_divergent_samples,
-        p.restart, p.n_samples, get(p, :divergence_gate_restarts, 0),
-        get(p, :rising_gate_restarts, 0),
-        halvings, Float64(target_acceptance), get(p, :acceptance_pending, false),
-        get(p, :retained_acceptance_sum, 0.0),
-        _restored_log_density(p, lpdf),
-        # Carried forward, never read back into the sampler. `get` (not `p.x`) so
-        # a checkpoint written before these keys existed still resumes — they are
-        # ADDITIVE, which is why `checkpoint_schema_version` does NOT move.
-        get(p, :dropped_posterior_position, Matrix{Float64}(undef, p.dimension, 0)),
-        get(p, :dropped_posterior_gradient, Matrix{Float64}(undef, p.dimension, 0)),
-        get(p, :dropped_n_divergent_samples, 0),
-        # Absent before the key existed: the controls of those dropped draws
-        # stay unrecorded (`_positions_reparametrizer`).
-        get(p, :dropped_reparam_sources, nothing),
-        get(p, :rescored, NamedTuple[]),
-        get(p, :n_nonfinite_leaves, 0),
+    AWMState(;
+        lpdf=_callback_target(lpdf), n_draws, stepsize_adaptation_limit, variance_cond_target,
+        max_divergent_fraction=_validate_max_divergent_fraction(max_divergent_fraction),
+        divergence_tolerance=_validate_divergence_tolerance(divergence_tolerance),
+        max_log_density_rise=_validate_max_log_density_rise(max_log_density_rise),
+        centering_restart_gap=_validate_centering_restart_gap(centering_restart_gap),
+        linear_restart_source=restored_linear_source,
+        linear_trajectory_weighting=restored_linear_weighting,
+        linear_metric_fallback, adaptation, nonlinear_adapt, monitor_ess,
+        recording_target=p.recorder.target, kwargs=(; kwargs...),
+        algorithm=DynamicHMC.NUTS(; max_depth=max_tree_depth),
+        stepsize_adaptation=DynamicHMC.DualAveraging(δ=target_acceptance),
+        progress, recording_lpdf, nonlinear_recorder, energy_options, kinetic_energy,
+        transformed_position_memory=zeros(p.dimension), transformed_adaptation,
+        p.dimension, p.rng, p.position, p.scale_options, p.active_transformation,
+        p.variance_memory, p.variance_position, p.variance_gradient, p.variance_cond,
+        p.scale_changes, p.position_and_gradient, p.stepsize, p.stepsize_state,
+        p.n_evaluations, p.total_evaluation_counter, p.outer_counter,
+        p.current_transition_counter, p.total_transition_counter, p.ess, p.steps_per_draw,
+        p.n_divergent, p.n_divergent_samples, p.restart, p.n_samples,
+        _saved_keys(p, _ADDITIVE_STATE_KEYS)...,
+        uncosted_retained_draws=get(p, :uncosted_retained_draws,
+            haskey(p, :sampling_evaluation_counter) ? 0 : size(p.posterior_position, 2)),
+        target_acceptance=Float64(target_acceptance),
+        posterior_log_density=_restored_log_density(p, lpdf),
     )
 end
+
+# Payload keys later writers added, restored under the same name. A checkpoint
+# written before one of them existed still resumes: the `AWMState` default stands
+# in, which is why adding a key does NOT move `checkpoint_schema_version`. The
+# `dropped_*` ones are carried forward, never read back into the sampler; without
+# `dropped_reparam_sources` the controls of those draws stay unrecorded
+# (`_positions_reparametrizer`).
+const _ADDITIVE_STATE_KEYS = (
+    :linear_metric_fallbacks, :sampling_evaluation_counter, :window_in_progress,
+    :current_evaluation_counter, :divergence_gate_restarts, :rising_gate_restarts,
+    :stepsize_halvings, :acceptance_pending, :retained_acceptance_sum,
+    :dropped_posterior_position, :dropped_posterior_gradient, :dropped_n_divergent_samples,
+    :dropped_reparam_sources, :rescored, :n_nonfinite_leaves,
+)
+# The `keys` that payload `p` has, by name.
+_saved_keys(p, keys) = NamedTuple{filter(k -> haskey(p, k), keys)}(p)
 
 # The retained draws' log densities, one per column of `posterior_position`. A
 # checkpoint written before they were recorded has them evaluated here, once,
@@ -3789,7 +3766,7 @@ _adaptive_warmup_mcmc(
                     nonlinear_trajectory_weighting, :unit,
                 ),
                 nonlinear_good_leaf_threshold=something(
-                    nonlinear_good_leaf_threshold, log(1e-2),
+                    nonlinear_good_leaf_threshold, _GOOD_LEAF_MIN_DH,
                 ),
                 variance_cond_target, max_divergent_fraction, divergence_tolerance,
                 max_log_density_rise, centering_restart_gap,
@@ -4073,52 +4050,6 @@ end
 # Per-chain checkpoint subdirectory, so chains never collide on `cp_*.jls`.
 _chain_dir(::Nothing, i) = nothing
 _chain_dir(dir, i) = joinpath(dir, "chain_$i")
-
-# Sorted chain indices present under a run directory (`chain_<i>/`). Names that
-# are not exactly `chain_<digits>` are ignored — a stray file must not kill a
-# resume.
-_chain_dir_indices(dir) = begin
-    idxs = Int[]
-    for f in readdir(dir)
-        m = match(r"^chain_(\d+)$", f)
-        isnothing(m) && continue
-        isdir(joinpath(dir, f)) || continue
-        push!(idxs, parse(Int, m.captures[1]))
-    end
-    sort!(idxs)
-end
-
-# Read chain `i`'s restorable state, or `nothing` when the chain never wrote one
-# (crash before its first window completed — its slot restarts fresh).
-#
-# Every boundary writes `cp_window_<n>.jls` FIRST and then overwrites
-# `cp_latest.jls`, so a crash between the two leaves the latest pointer one
-# window BEHIND a durable window file (or absent, at the first boundary). The
-# newer of the two wins: zero windows lost instead of one, and the resumed run
-# never re-writes a window file that already exists (those are immutable). The
-# latest pointer still wins when it is newer than every window file — a consumer
-# may prune window files. A payload without a `window` key is returned as-is so
-# the restore's sampler-tag check, not this reader, rejects a foreign directory.
-# A present-but-unreadable file is corruption, not a crash artifact (writes are
-# atomic), so deserialization errors propagate loudly.
-_read_chain_payload(dir, i) = begin
-    d = joinpath(dir, "chain_$i")
-    isdir(d) || return nothing
-    newest = nothing
-    for f in readdir(d)
-        m = match(r"^cp_window_(\d+)\.jls$", f)
-        isnothing(m) && continue
-        n = parse(Int, m.captures[1])
-        (isnothing(newest) || n > first(newest)) && (newest = (n, joinpath(d, f)))
-    end
-    latest = joinpath(d, "cp_latest.jls")
-    if isfile(latest)
-        p = deserialize(latest)
-        w = get(p, :window, nothing)
-        (isnothing(newest) || isnothing(w) || first(newest) <= w) && return p
-    end
-    isnothing(newest) ? nothing : deserialize(last(newest))
-end
 
 # Stack chains for pooled `MCMCDiagnosticTools` diagnostics, which need equal-length
 # chains laid out as (draws, chains, params). `draws` are `dimension × n` matrices,

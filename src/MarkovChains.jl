@@ -1066,11 +1066,6 @@ function _move_chain_columns!(chain, old::NamedTuple, positions, gradients)
     end
     nothing
 end
-# The same from constant controls `(phi0, psi0, c0)`, for a chain without
-# scale-dependent controls.
-_move_chain_columns!(chain, phi0, psi0, c0, positions, gradients) =
-    _move_chain_columns!(chain, (; phi=phi0, psi=psi0, c=c0, curves=_copy_curves(chain.curves)),
-                         positions, gradients)
 
 # The pool search's chain step, before the pairs: each chain is selected on the
 # pool and its states are moved into the new frame.

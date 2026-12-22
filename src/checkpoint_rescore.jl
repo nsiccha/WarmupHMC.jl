@@ -111,8 +111,7 @@ and an independent payload copy; no dense adaptation matrix is constructed.
 function rescore_warmup_checkpoint(lpdf, payload::NamedTuple; rtol=1e-10)
     rtol isa Real && !(rtol isa Bool) && isfinite(rtol) && rtol >= 0 ||
         throw(ArgumentError("rtol must be a finite nonnegative real number"))
-    check_checkpoint_compatible(payload, :adaptive, (:adaptive,))
-    _check_schema_version(payload)
+    _check_checkpoint(payload, :adaptive, (:adaptive,))
     _check_candidate_scoring_compatible(payload, lpdf)
     p = deepcopy(payload)
     ir = _back_transform_reparametrizer(p, lpdf, p.dimension)

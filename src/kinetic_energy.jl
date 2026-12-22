@@ -2,7 +2,7 @@
 #
 # Every sampler stores its metric as DynamicHMC's
 # `GaussianKineticEnergy(M⁻¹ = L L', W = L'⁻¹)` built from a scale `L`
-# (`_stream_kinetic_energy`, `_coop_energy`, the adaptive `energy_options`).
+# (`_scale_energy`).
 # DynamicHMC applies `M⁻¹` three times per leapfrog step: to the half-step
 # momentum in `leapfrog`, and twice to the new momentum, for the leaf's kinetic
 # energy (`logdensity`) and for its turn statistic (`calculate_p♯`). With
@@ -260,6 +260,39 @@ _leaf_value_and_gradient(::TrajectoryEnergy{K,V,Nothing}, ℓ, q) where {K,V} =
 _leaf_value_and_gradient(e::TrajectoryEnergy{K,V,<:GradientPool}, ℓ, q) where {K,V} = begin
     g = _acquire!(e, length(q))
     (_logdensity_and_gradient!(e.pool.call, g, ℓ, q), g)
+end
+
+# --------------------------------------------- the kernel every sampler shares
+
+# The kinetic energy of a metric's scale `L`, whose `L * L'` is the inverse mass
+# matrix (≈ the posterior covariance): momenta are drawn with covariance
+# `inv(L * L')`, and a diagonal `L` holds per-coordinate standard deviations.
+_scale_energy(L) =
+    DynamicHMC.GaussianKineticEnergy(MatrixFactorization(L, L'), MatrixInverse(L'))
+
+# DynamicHMC's initial step-size search from the evaluated point `Q`, with one
+# momentum drawn from `rng`.
+_initial_stepsize(rng, κ, lpdf, Q) = DynamicHMC.find_initial_stepsize(
+    DynamicHMC.InitialStepsizeSearch(),
+    DynamicHMC.local_log_acceptance_ratio(
+        _hamiltonian(κ, lpdf),
+        DynamicHMC.PhasePoint(Q, DynamicHMC.rand_p(rng, κ)),
+    ),
+)
+
+# One NUTS transition from the evaluated point `Q` under the kernel `(κ, ϵ)`: the
+# only `sample_tree` call in the package. Returns the next evaluated point,
+# DynamicHMC's tree statistics, whether the trajectory diverged, and the
+# Hamiltonian it was built for, which holds the non-finite answers
+# (`_nonfinite_leaves`, `_take_nonfinite!`). What a sampler does with the
+# trajectory's leaves and the acceptance rate stays with the sampler.
+function _nuts_transition(rng, algorithm, κ, lpdf, Q, ϵ, pool=_gradient_pool(lpdf))
+    # A fresh Hamiltonian per transition: its kinetic energy carries M⁻¹
+    # products along this trajectory only (`TrajectoryEnergy`), and the chain's
+    # gradient pool, if the target writes in place (`GradientPool`).
+    hamiltonian = _hamiltonian(κ, lpdf, Q, pool)
+    next, stats = DynamicHMC.sample_tree(rng, algorithm, hamiltonian, Q, ϵ)
+    (; next, stats, divergent=DynamicHMC.is_divergent(stats.termination), hamiltonian)
 end
 
 # The non-finite answers of the transition `H` was built for (`_hamiltonian`).

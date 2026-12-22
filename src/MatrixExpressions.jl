@@ -465,13 +465,6 @@ _leading_directions(g, k) = begin
     end
     [U[:, j] for j in 1:min(k, size(U, 2))]
 end
-cv_mean(x1, x2) = begin 
-    m1 = mean(x1)
-    m2 = mean(x2)
-    m12 = mean(x1 .* x2)
-    m22 = mean(abs2, x2)
-    (m1 - m12/m22*m2)/(1-m2^2/m22)
-end
 # A diagonal scale entry the kinetic energy can use: DynamicHMC divides by it on
 # every momentum draw (`rand_p` → `ldiv!`), so a zero is a `SingularException`, a
 # value below `floatmin` overflows the momentum, and a non-finite one poisons

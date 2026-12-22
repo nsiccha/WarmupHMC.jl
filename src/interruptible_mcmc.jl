@@ -62,15 +62,6 @@
 
 # ------------------------------------------------------------------- kernel
 
-# The WarmupHMC-native kinetic energy from a mass-matrix SCALE `L` — identical to
-# the construction the adaptive and cooperative samplers use, so a scale
-# `L` learned by warm-up (`scale_options[active_transformation]`) plugs straight
-# in. `L * L'` is the inverse mass matrix (≈ the posterior covariance), so
-# momenta are drawn with covariance `inv(L * L')`; a diagonal `L`'s entries are
-# per-coordinate standard deviations (cf. `_initial_diagonal_scale`).
-_stream_kinetic_energy(L) =
-    DynamicHMC.GaussianKineticEnergy(MatrixFactorization(L, L'), MatrixInverse(L'))
-
 # Normalize a caller-supplied `metric` to a DynamicHMC kinetic energy. Accepted:
 #   * a `DynamicHMC.GaussianKineticEnergy` — used as-is (full control);
 #   * a `Diagonal`, a triangular matrix or a WarmupHMC matrix expression — the
@@ -80,9 +71,9 @@ _stream_kinetic_energy(L) =
 #   * an `AbstractVector` — per-coordinate scales (std devs), i.e. `Diagonal(v)`.
 _stream_energy(m::DynamicHMC.GaussianKineticEnergy) = m
 _stream_energy(m::Union{Diagonal,LinearAlgebra.AbstractTriangular,AbstractMatrixExpression}) =
-    _stream_kinetic_energy(m)
-_stream_energy(m::AbstractMatrix) = _stream_kinetic_energy(_triangular_scale(m))
-_stream_energy(m::AbstractVector) = _stream_kinetic_energy(Diagonal(collect(float.(m))))
+    _scale_energy(m)
+_stream_energy(m::AbstractMatrix) = _scale_energy(_triangular_scale(m))
+_stream_energy(m::AbstractVector) = _scale_energy(Diagonal(collect(float.(m))))
 
 # The kinetic energy solves with `L'` and multiplies by `L` in place
 # (`mul!(y, L, y)`). A diagonal or triangular `L` supports both; a plain dense
@@ -100,8 +91,7 @@ function _triangular_scale(m::AbstractMatrix)
 end
 
 function _check_kernel_checkpoint(payload)
-    check_checkpoint_compatible(payload, :adaptive, (:adaptive, :cooperative))
-    _check_schema_version(payload)
+    _check_checkpoint(payload, :adaptive, (:adaptive, :cooperative))
     if checkpoint_sampler(payload) === :cooperative &&
             get(payload, :status, nothing) in (:waiting, :piloting, :probing, :needs_replacement, :recovery_failed)
         throw(ArgumentError("cooperative chain $(payload.chain_index) has status $(payload.status) and no usable NUTS kernel"))
@@ -115,12 +105,9 @@ end
 # copy) in the multi-chain forms, which is why it takes and mutates `lpdf`.
 _checkpoint_kernel!(payload::NamedTuple, lpdf) = begin
     _check_kernel_checkpoint(payload)
-    dimension = LogDensityProblems.dimension(lpdf)
-    dimension == payload.dimension || throw(DimensionMismatch(
-        "checkpoint holds a $(payload.dimension)-dimensional problem but the " *
-        "supplied lpdf has dimension $dimension."))
+    _check_checkpoint_dimension(payload, lpdf)
     restore_reparam_sources!(lpdf, get(payload, :reparam_sources, Pair[]))
-    (_stream_kinetic_energy(payload.scale_options[payload.active_transformation]), float(payload.stepsize))
+    (_scale_energy(payload.scale_options[payload.active_transformation]), float(payload.stepsize))
 end
 
 # N independent, reproducible RNGs derived from one base RNG (a checkpoint's
@@ -209,7 +196,7 @@ FixedKernelNUTSState(payload::NamedTuple;
         "start `position` has length $(length(position)) but the checkpoint holds " *
         "a $(payload.dimension)-dimensional problem."))
     _fixed_nuts_state(rng, position,
-        _stream_kinetic_energy(payload.scale_options[payload.active_transformation]),
+        _scale_energy(payload.scale_options[payload.active_transformation]),
         payload.stepsize, max_tree_depth, get(payload, :reparam_sources, Pair[]))
 end
 
@@ -274,13 +261,11 @@ fixed_kernel_nuts_step(state::FixedKernelNUTSState, lpdf; blas_threads=_DEFAULT_
     end
     pg = _evaluate_transition_start(active_lpdf, copy(state.position), "the state's position")
     rng = copy(state.rng)
-    hamiltonian = _hamiltonian(state.kinetic_energy, active_lpdf)
-    next_pg, stats = DynamicHMC.sample_tree(
-        rng, state.algorithm, hamiltonian, pg, state.stepsize)
-    next_state = FixedKernelNUTSState(rng, copy(next_pg.q), state.kinetic_energy,
+    (; next, stats, divergent, hamiltonian) = _nuts_transition(
+        rng, state.algorithm, state.kinetic_energy, active_lpdf, pg, state.stepsize)
+    next_state = FixedKernelNUTSState(rng, copy(next.q), state.kinetic_energy,
         state.stepsize, state.algorithm, state.reparam_sources)
-    (; state=next_state, divergent=DynamicHMC.is_divergent(stats.termination),
-       nonfinite=_nonfinite_leaves(hamiltonian), stats)
+    (; state=next_state, divergent, nonfinite=_nonfinite_leaves(hamiltonian), stats)
 end
 
 _stream_lpdfs(lpdf, n_chains) =
@@ -506,14 +491,14 @@ _stream_loop!(rng, lpdf, pg, kinetic_energy, stepsize;
     # draws (n_written already on disk), while the labels report absolute counts.
     pool = _new_gradient_pool(lpdf)                      # this call's gradient vectors
     @progress progress "$description" for k in (n_written + 1):n_draws
-        hamiltonian = _hamiltonian(kinetic_energy, lpdf, pg, pool)
-        pg, stats = DynamicHMC.sample_tree(rng, algorithm, hamiltonian, pg, stepsize)
+        (; next, stats, divergent, hamiltonian) = _nuts_transition(
+            rng, algorithm, kinetic_energy, lpdf, pg, stepsize, pool)
+        pg = next
         n_nonfinite = _take_nonfinite!(hamiltonian, n_nonfinite)
         @views samples[:, k] .= pg.q                      # raw SOURCE-frame draw
-        diverged = DynamicHMC.is_divergent(stats.termination)
-        divergences[k] = diverged ? Int8(1) : Int8(0)     # per-draw divergent flag
+        divergences[k] = divergent ? Int8(1) : Int8(0)    # per-draw divergent flag
         @views rng_states[:, k] .= _xoshiro_words(rng)    # per-draw RNG state (post-draw)
-        diverged && (n_divergent += 1)
+        divergent && (n_divergent += 1)
         # Columns are in the page cache. For machine-crash durability, force them
         # to DISK before the ring is allowed to point at them.
         durable && (Mmap.sync!(samples); Mmap.sync!(rng_states); Mmap.sync!(divergences))
@@ -594,8 +579,7 @@ _stream_impl(lpdf; samples_path, ring_path, resumable,
                 ring = _StreamRing(open(ring_path, "r+"), slot_cap, 1 - last_slot, seq + one(UInt64))
             else
                 rng = seed_rng
-                q0 = seed_position isa DynamicHMC.EvaluatedLogDensity ? seed_position.q : seed_position
-                pg = _evaluate_transition_start(lpdf, collect(float.(q0)), "the start position")
+                pg = _evaluate_transition_start(lpdf, collect(float.(seed_position)), "the start position")
                 n_written = 0
                 eff_n_draws = n_draws
                 samples = _open_mmap(samples_path, Float64, (dimension, eff_n_draws))
@@ -626,6 +610,16 @@ _stream_impl(lpdf; samples_path, ring_path, resumable,
         end
         rethrow()
     end
+end
+
+# Every single-chain entry point ends here. A `path` with a committed draw
+# CONTINUES, unless `overwrite`; anything else starts fresh from `(rng, position)`.
+_stream_run(lpdf, rng, position; path, overwrite, kwargs...) = begin
+    ring_path = _ring_path(path)
+    resumable = !overwrite && _is_resumable(path, ring_path)
+    resumable || _guard_fresh_over_existing(path, ring_path, overwrite)
+    _stream_impl(lpdf; samples_path=path, ring_path, resumable,
+        seed_rng=rng, seed_position=position, kwargs...)
 end
 
 # Refuse to silently clobber an existing samples file that has no valid ring —
@@ -759,12 +753,7 @@ stream_mcmc(rng, lpdf, position::AbstractVector;
     length(position) == dimension || throw(DimensionMismatch(
         "initial `position` has length $(length(position)) but the lpdf has " *
         "dimension $dimension."))
-    ring_path = _ring_path(path)
-    resumable = !overwrite && _is_resumable(path, ring_path)
-    resumable || _guard_fresh_over_existing(path, ring_path, overwrite)
-    _stream_impl(lpdf;
-        samples_path=path, ring_path, resumable,
-        seed_rng=rng, seed_position=position,
+    _stream_run(lpdf, rng, position; path, overwrite,
         kinetic_energy=_stream_energy(metric), stepsize=float(stepsize),
         n_draws, max_tree_depth, durable, progress, description)
 end
@@ -794,14 +783,9 @@ stream_mcmc(payload::NamedTuple, lpdf; path, n_draws::Integer,
         progress=nothing, description::AbstractString="stream_mcmc",
         blas_threads=_DEFAULT_BLAS_THREADS) = _with_blas_threads(blas_threads) do
     kinetic_energy, stepsize = _checkpoint_kernel!(payload, lpdf)
-    ring_path = _ring_path(path)
-    resumable = !overwrite && _is_resumable(path, ring_path)
-    resumable || _guard_fresh_over_existing(path, ring_path, overwrite)
-    _stream_impl(lpdf;
-        samples_path=path, ring_path, resumable,
-        seed_rng=payload.rng, seed_position=payload.position_and_gradient,
-        kinetic_energy, stepsize,
-        n_draws, max_tree_depth, durable, progress, description)
+    # A copy: sampling advances the rng, and the payload is the caller's.
+    _stream_run(lpdf, copy(payload.rng), payload.position_and_gradient.q; path, overwrite,
+        kinetic_energy, stepsize, n_draws, max_tree_depth, durable, progress, description)
 end
 
 # Checkpoint kernel, EXPLICIT start position. Take the hyperparameters
@@ -817,14 +801,8 @@ stream_mcmc(payload::NamedTuple, lpdf, position::AbstractVector; path, n_draws::
     length(position) == payload.dimension || throw(DimensionMismatch(
         "start `position` has length $(length(position)) but the checkpoint holds a " *
         "$(payload.dimension)-dimensional problem."))
-    ring_path = _ring_path(path)
-    resumable = !overwrite && _is_resumable(path, ring_path)
-    resumable || _guard_fresh_over_existing(path, ring_path, overwrite)
-    _stream_impl(lpdf;
-        samples_path=path, ring_path, resumable,
-        seed_rng = isnothing(rng) ? payload.rng : rng, seed_position = position,
-        kinetic_energy, stepsize,
-        n_draws, max_tree_depth, durable, progress, description)
+    _stream_run(lpdf, isnothing(rng) ? copy(payload.rng) : rng, position; path, overwrite,
+        kinetic_energy, stepsize, n_draws, max_tree_depth, durable, progress, description)
 end
 
 stream_mcmc(checkpoint_path::AbstractString, lpdf; kwargs...) =
@@ -834,30 +812,18 @@ stream_mcmc(checkpoint_path::AbstractString, lpdf, position::AbstractVector; kwa
 
 # ---------------------------------------------------------------- multi-chain
 # Run one chain per start position, each an independent interruptible/resumable
-# stream under `path/chain_<i>` (+ its `.ring`), mirroring the adaptive sampler's
-# `_chain_dir` layout. Re-calling with the same `path` resumes every chain from
+# stream under `path/chain_<i>` (+ its `.ring`), in the adaptive sampler's
+# `_chain_dir` layout and on its scheduler (`_map_chains`). Re-calling with the same `path` resumes every chain from
 # its own file. `parallel=true` threads the chains; each hangs its own progress
 # sub-node under a shared bar, exactly as `adaptive_warmup_mcmc` does. Returns a
 # `Vector` of the per-chain result NamedTuples.
-_chain_stream_path(path, i) = joinpath(path, "chain_$i")
-
 _stream_multichain(run_chain, n_chains; path, parallel, progress, description, blas_threads) = _with_blas_threads(blas_threads) do
     isnothing(path) && throw(ArgumentError("multi-chain stream_mcmc needs a base `path` directory"))
     mkpath(path)
     with_progress(progress, n_chains; description) do prog
-        rv = Vector{Any}(missing, n_chains)
-        if parallel
-            Threads.@threads for i in 1:n_chains
-                rv[i] = run_chain(i, prog, _chain_stream_path(path, i), string(description, ".", i))
-                update_progress!(prog)
-            end
-        else
-            for i in 1:n_chains
-                rv[i] = run_chain(i, prog, _chain_stream_path(path, i), string(description, ".", i))
-                update_progress!(prog)
-            end
+        _map_chains(n_chains, parallel, prog) do i
+            run_chain(i, prog, _chain_dir(path, i), string(description, ".", i))
         end
-        identity.(rv)
     end
 end
 

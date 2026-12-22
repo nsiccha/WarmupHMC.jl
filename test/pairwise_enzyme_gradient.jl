@@ -253,14 +253,19 @@ end
     # positive control: on the same block, the pair loop as it was before runs of
     # shared accessors (snag use-the-public-i-0660224b), every pair applying its
     # accessors itself, allocates per pair in one pass. Dogfood Enzyme keeps such a
-    # loop's caches in a pool between calls, so there the pool is off for this check.
+    # loop's caches in a pool between calls, so there the pool is off for the controls.
     pool_limit!(bytes) = isdefined(Enzyme.Compiler, :tracked_tape_pool_limit!) ?
         Enzyme.Compiler.tracked_tape_pool_limit!(bytes) : nothing
-    previous = pool_limit!(0)
-    try
+    without_pool(f) = begin
+        previous = pool_limit!(0)
+        try
+            f()
+        finally
+            isnothing(previous) || pool_limit!(previous)
+        end
+    end
+    without_pool() do
         old_one_pass(); @test @allocated(old_one_pass()) > 4 * (3 * 8n + 1024)
-    finally
-        isnothing(previous) || pool_limit!(previous)
     end
     # the run-wise map allocates a few working vectors in one pass, not per pair.
     # The caches of its loops come from Enzyme's pool only with this repair (snag
@@ -282,6 +287,8 @@ end
     g_new = similar(x)
     pairwise!(g_new, x, g); one_pass!(g_new, x, g)
     @test @allocated(pairwise!(g_new, x, g)) < 1024
-    @test @allocated(one_pass!(g_new, x, g)) > 8n
+    without_pool() do
+        one_pass!(g_new, x, g); @test @allocated(one_pass!(g_new, x, g)) > 8n
+    end
 end
 end

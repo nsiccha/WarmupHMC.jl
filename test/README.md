@@ -33,7 +33,7 @@ resolving. The same setup serves `web/src/test`, `web`, `web/app`, `bench`, `ben
     `stationary_start.jl` errors on `fit_elbo_estimate`.
 - **Treebars** is not registered. The package's `[sources]` follows its `main`
   branch.
-- **ReparametrizableDistributions** 0.3 is not registered. Use the revision
+- **ReparametrizableDistributions** is not registered. Use the revision
   the package's `[sources]` pins.
 - **PrecompileTools** and **RecipesBase** 1.4 use the published maintained
   sources in the root project to retain Julia 1.10 support. RecipesBase is the

@@ -5,6 +5,13 @@ Notable changes to WarmupHMC.jl. The public compatibility boundary is in
 Released entries describe the version that shipped; historical paths below
 refer to that version's tree.
 
+## 0.3.51
+
+- `[compat]` admits ReparametrizableDistributions 0.4 besides 0.3, and the
+  package's own source moves to 0.4.0. That release removes functions WarmupHMC
+  does not use. `PartiallyCentered` and `reparam` are unchanged, and so is
+  sampling.
+
 ## 0.3.50
 
 - Pathfinder initialization now compares the target log density at the first

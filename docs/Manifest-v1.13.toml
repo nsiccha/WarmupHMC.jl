@@ -2,7 +2,7 @@
 
 julia_version = "1.13.4"
 manifest_format = "2.1"
-project_hash = "b83fdc86e6db4e6c43fa3ad0625195587e34cf08"
+project_hash = "14d3e17be8452bc3065812fc4ecc70968e63dc40"
 
 [[deps.ADTypes]]
 deps = ["PrecompileTools"]
@@ -1348,12 +1348,12 @@ uuid = "05181044-ff0b-4ac5-8273-598c1e38db00"
 version = "1.0.1"
 
 [[deps.ReparametrizableDistributions]]
-deps = ["Distributions", "LinearAlgebra", "LogExpFunctions", "SpecialFunctions"]
-git-tree-sha1 = "541f5ac48cf43e150d4a185d52cc65c260d7048a"
-repo-rev = "1724b6454d3c1e4b81a441aa759d88a1f5e12bbf"
-repo-url = "https://github.com/nsiccha/ReparametrizableDistributions.jl"
+deps = ["LogExpFunctions", "SpecialFunctions"]
+git-tree-sha1 = "40e0ffd11480276aa21e42ece62c6d9f4247f35b"
+repo-rev = "8d58a9337328cc8c9bf2508c039c132cfa3535ed"
+repo-url = "https://github.com/nsiccha/ReparametrizableDistributions.jl.git"
 uuid = "7d03e222-df96-4b80-bcdc-d089be88b5f2"
-version = "0.3.4"
+version = "0.4.0"
 
     [deps.ReparametrizableDistributions.extensions]
     ReactiveKernelsExt = "ReactiveKernels"
@@ -1885,13 +1885,15 @@ version = "1.11.0"
 deps = ["CRC32c", "Dates", "DifferentiationInterface", "Distributions", "DocStringExtensions", "DynamicHMC", "ElasticArrays", "FillArrays", "InverseFunctions", "JSON", "LinearAlgebra", "LogDensityProblems", "LogExpFunctions", "MCMCDiagnosticTools", "Mmap", "NearestNeighbors", "OnlineStatsBase", "OptimizationBase", "OptimizationOptimJL", "Pathfinder", "PrecompileTools", "Random", "RecipesBase", "ReparametrizableDistributions", "SciMLBase", "SciMLOperators", "Serialization", "SparseConnectivityTracer", "Statistics", "StatsBase", "TSVD", "Treebars"]
 path = ".."
 uuid = "60658175-6863-4866-a322-ab51a11c0cfe"
-version = "0.3.46"
+version = "0.3.51"
 
     [deps.WarmupHMC.extensions]
     WarmupHMCEnzymeExt = "Enzyme"
+    WarmupHMCReactiveKernelsPPLExt = "ReactiveKernelsPPL"
 
     [deps.WarmupHMC.weakdeps]
     Enzyme = "7da242da-08ed-463a-9acd-ee780be4f1d9"
+    ReactiveKernelsPPL = "e266ea2a-6817-46cd-8bec-6238f0035f44"
 
 [[deps.Zlib_jll]]
 deps = ["Libdl"]

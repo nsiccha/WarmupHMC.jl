@@ -579,8 +579,7 @@ _stream_impl(lpdf; samples_path, ring_path, resumable,
                 ring = _StreamRing(open(ring_path, "r+"), slot_cap, 1 - last_slot, seq + one(UInt64))
             else
                 rng = seed_rng
-                q0 = seed_position isa DynamicHMC.EvaluatedLogDensity ? seed_position.q : seed_position
-                pg = _evaluate_transition_start(lpdf, collect(float.(q0)), "the start position")
+                pg = _evaluate_transition_start(lpdf, collect(float.(seed_position)), "the start position")
                 n_written = 0
                 eff_n_draws = n_draws
                 samples = _open_mmap(samples_path, Float64, (dimension, eff_n_draws))
@@ -611,6 +610,16 @@ _stream_impl(lpdf; samples_path, ring_path, resumable,
         end
         rethrow()
     end
+end
+
+# Every single-chain entry point ends here. A `path` with a committed draw
+# CONTINUES, unless `overwrite`; anything else starts fresh from `(rng, position)`.
+_stream_run(lpdf, rng, position; path, overwrite, kwargs...) = begin
+    ring_path = _ring_path(path)
+    resumable = !overwrite && _is_resumable(path, ring_path)
+    resumable || _guard_fresh_over_existing(path, ring_path, overwrite)
+    _stream_impl(lpdf; samples_path=path, ring_path, resumable,
+        seed_rng=rng, seed_position=position, kwargs...)
 end
 
 # Refuse to silently clobber an existing samples file that has no valid ring —
@@ -744,12 +753,7 @@ stream_mcmc(rng, lpdf, position::AbstractVector;
     length(position) == dimension || throw(DimensionMismatch(
         "initial `position` has length $(length(position)) but the lpdf has " *
         "dimension $dimension."))
-    ring_path = _ring_path(path)
-    resumable = !overwrite && _is_resumable(path, ring_path)
-    resumable || _guard_fresh_over_existing(path, ring_path, overwrite)
-    _stream_impl(lpdf;
-        samples_path=path, ring_path, resumable,
-        seed_rng=rng, seed_position=position,
+    _stream_run(lpdf, rng, position; path, overwrite,
         kinetic_energy=_stream_energy(metric), stepsize=float(stepsize),
         n_draws, max_tree_depth, durable, progress, description)
 end
@@ -779,14 +783,8 @@ stream_mcmc(payload::NamedTuple, lpdf; path, n_draws::Integer,
         progress=nothing, description::AbstractString="stream_mcmc",
         blas_threads=_DEFAULT_BLAS_THREADS) = _with_blas_threads(blas_threads) do
     kinetic_energy, stepsize = _checkpoint_kernel!(payload, lpdf)
-    ring_path = _ring_path(path)
-    resumable = !overwrite && _is_resumable(path, ring_path)
-    resumable || _guard_fresh_over_existing(path, ring_path, overwrite)
-    _stream_impl(lpdf;
-        samples_path=path, ring_path, resumable,
-        seed_rng=payload.rng, seed_position=payload.position_and_gradient,
-        kinetic_energy, stepsize,
-        n_draws, max_tree_depth, durable, progress, description)
+    _stream_run(lpdf, payload.rng, payload.position_and_gradient.q; path, overwrite,
+        kinetic_energy, stepsize, n_draws, max_tree_depth, durable, progress, description)
 end
 
 # Checkpoint kernel, EXPLICIT start position. Take the hyperparameters
@@ -802,14 +800,8 @@ stream_mcmc(payload::NamedTuple, lpdf, position::AbstractVector; path, n_draws::
     length(position) == payload.dimension || throw(DimensionMismatch(
         "start `position` has length $(length(position)) but the checkpoint holds a " *
         "$(payload.dimension)-dimensional problem."))
-    ring_path = _ring_path(path)
-    resumable = !overwrite && _is_resumable(path, ring_path)
-    resumable || _guard_fresh_over_existing(path, ring_path, overwrite)
-    _stream_impl(lpdf;
-        samples_path=path, ring_path, resumable,
-        seed_rng = isnothing(rng) ? payload.rng : rng, seed_position = position,
-        kinetic_energy, stepsize,
-        n_draws, max_tree_depth, durable, progress, description)
+    _stream_run(lpdf, isnothing(rng) ? copy(payload.rng) : rng, position; path, overwrite,
+        kinetic_energy, stepsize, n_draws, max_tree_depth, durable, progress, description)
 end
 
 stream_mcmc(checkpoint_path::AbstractString, lpdf; kwargs...) =
@@ -819,30 +811,18 @@ stream_mcmc(checkpoint_path::AbstractString, lpdf, position::AbstractVector; kwa
 
 # ---------------------------------------------------------------- multi-chain
 # Run one chain per start position, each an independent interruptible/resumable
-# stream under `path/chain_<i>` (+ its `.ring`), mirroring the adaptive sampler's
-# `_chain_dir` layout. Re-calling with the same `path` resumes every chain from
+# stream under `path/chain_<i>` (+ its `.ring`), in the adaptive sampler's
+# `_chain_dir` layout and on its scheduler (`_map_chains`). Re-calling with the same `path` resumes every chain from
 # its own file. `parallel=true` threads the chains; each hangs its own progress
 # sub-node under a shared bar, exactly as `adaptive_warmup_mcmc` does. Returns a
 # `Vector` of the per-chain result NamedTuples.
-_chain_stream_path(path, i) = joinpath(path, "chain_$i")
-
 _stream_multichain(run_chain, n_chains; path, parallel, progress, description, blas_threads) = _with_blas_threads(blas_threads) do
     isnothing(path) && throw(ArgumentError("multi-chain stream_mcmc needs a base `path` directory"))
     mkpath(path)
     with_progress(progress, n_chains; description) do prog
-        rv = Vector{Any}(missing, n_chains)
-        if parallel
-            Threads.@threads for i in 1:n_chains
-                rv[i] = run_chain(i, prog, _chain_stream_path(path, i), string(description, ".", i))
-                update_progress!(prog)
-            end
-        else
-            for i in 1:n_chains
-                rv[i] = run_chain(i, prog, _chain_stream_path(path, i), string(description, ".", i))
-                update_progress!(prog)
-            end
+        _map_chains(n_chains, parallel, prog) do i
+            run_chain(i, prog, _chain_dir(path, i), string(description, ".", i))
         end
-        identity.(rv)
     end
 end
 

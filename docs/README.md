@@ -31,9 +31,9 @@ all exports, lints the page structure, verifies the cached example receipt, and
 generates its figure from the saved summary.
 
 `make.jl` first runs `prepare-figures.jl`: it installs DocsFits' thin adapter and
-copies the locked AlgebraOfVega runtime/CSS into ignored, content-addressed public
-assets. The generated head uses that package's Vega URLs and integrity hashes
-with the current deployment base. `vega-figure.ts` retains the theme's existing
+calls AlgebraOfVega's `write_vitepress_head`, which copies the locked runtime and
+stylesheet into ignored, content-addressed public assets and writes the head
+entries `config.mts` imports. `vega-figure.ts` retains the theme's existing
 entry point; do not hand-edit the copied `docsfits-figure.ts` snapshot. To prepare
 only these assets, run `julia --project=docs -e 'include("docs/prepare-figures.jl");
 prepare_figures()'` from the repository root.

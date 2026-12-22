@@ -30,9 +30,17 @@ function renderOne(wrapper: HTMLElement) {
 
   const host = document.createElement('div')
   host.className = 'vega-figure'
-  do { host.id = `docsfits-figure-${++nextFigure}` } while (document.getElementById(host.id))
+  // A plot wider than the page column scrolls in AoV's frame. AoV adds controls
+  // beside that frame. Keep those siblings inside one host so Vue hydration
+  // retains the surrounding Markdown nodes.
+  const frame = document.createElement('div')
+  frame.className = 'aov-plot-area'
+  const plot = document.createElement('div')
+  do { plot.id = `docsfits-figure-${++nextFigure}` } while (document.getElementById(plot.id))
+  frame.appendChild(plot)
+  host.appendChild(frame)
   wrapper.replaceWith(host)
-  void AoV.embed(host.id, spec, {
+  void AoV.embed(plot.id, spec, {
     actions: false,
     renderer: 'svg',
     // Neutral boxplot strokes follow the host; authored spec colors still win.

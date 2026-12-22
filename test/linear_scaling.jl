@@ -143,10 +143,14 @@ end
         @test [e.value for e in ours.elbo_estimates] == [e.value for e in theirs.elbo_estimates]
         @test ours.draws == theirs.draws
         @test ours.input === target
-        @test @allocated(WarmupHMC.mypathfinder(target; rng=Xoshiro(8), init, maxiters=100, kw...)) <
-            @allocated(Pathfinder.pathfinder(target; rng=Xoshiro(8), init, maxiters=100,
-                ndraws=1, ndraws_elbo=1, ntries=1, adtype=Pathfinder.SciMLBase.NoAD(),
-                optimizer=WarmupHMC._pathfinder_optimizer(6), kw...)) - dense_bytes
+        # No allocation of ours is d × d, whether or not the loaded
+        # OptimizationOptimJL still builds the dense buffer for the control.
+        Profile.Allocs.clear()
+        Profile.Allocs.@profile sample_rate=1 WarmupHMC.mypathfinder(
+            target; rng=Xoshiro(8), init, maxiters=100, kw...)
+        sizes = [a.size for a in Profile.Allocs.fetch().allocs]
+        Profile.Allocs.clear()
+        @test !isempty(sizes) && maximum(sizes) < dense_bytes ÷ 4
     end
 end
 

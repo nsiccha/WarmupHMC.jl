@@ -581,25 +581,16 @@ function _select_stage!(stage::AdaptiveStage, old_stage, s, online, frame,
     nothing
 end
 
-# The restarting-window transaction for an ordered map: every stage selects on
-# its own frame of the window's evidence, block arbitration re-decides indexed
-# stages' blocks against the whole map, then the new controls of every stage are
-# synchronized, transported and validated together, or all rolled back.
-function _find_ordered_reparametrization!(lpdf, recorder, halo_position, halo_gradient,
-                                          position_and_gradient)
-    ir = reparametrizer(lpdf)
-    has_reparametrization(ir) || return position_and_gradient
-    ordered = _indexed_map(ir)
-    old_ir = snapshot_reparametrization(ir)
-    old_ordered = _indexed_map(old_ir)
-    _check_ordered_stages(old_ordered, position_and_gradient.q)
-    old_position = copy(halo_position)
-    old_gradient = copy(halo_gradient)
-    streaming = !isnothing(recorder) && _effective_nonlinear_evidence(recorder, lpdf) !== :linear_pool
-    online = streaming ? recorder.online : nothing
-    positions, gradients = streaming ?
-        _ordered_sample_evidence(online, size(halo_position, 1)) : (old_position, old_gradient)
-    backend = _reparametrization_ad_backend(lpdf)
+# An ordered map's selection: every stage selects on its own frame of the
+# window's evidence, the retained pool or (`online`) the streamed evidence. The
+# caller arbitrates the indexed stages' blocks against the whole map, then
+# transports and validates the new controls of every stage together
+# (`_find_reparametrization!`). `point` is the chain's current position.
+function _select_ordered_stages!(ordered::OrderedReparametrization, old_ordered, online, backend,
+                                 point, old_position, old_gradient)
+    _check_ordered_stages(old_ordered, point)
+    positions, gradients = isnothing(online) ? (old_position, old_gradient) :
+        _ordered_sample_evidence(online, size(old_position, 1))
     frame = Matrix(positions)
     last_custom = something(findlast(stage -> stage isa AdaptiveStage, ordered.stages), 0)
     frame_gradients = last_custom > 0 ? _FrameGradients(old_ordered, positions, gradients) : nothing
@@ -613,12 +604,7 @@ function _find_ordered_reparametrization!(lpdf, recorder, halo_position, halo_gr
                 _pull_back_stage!(frame_gradients, backend, old_stage, old_ordered.coordinates[s])
         end
     end
-    _arbitrate_blocks!(lpdf, old_ir, old_position, old_gradient)
-    _synchronize_scoring!(lpdf)
-    point = _validated_transport!(lpdf, old_ir, old_position, old_gradient,
-                                  halo_position, halo_gradient, position_and_gradient)
-    streaming && reset!(recorder)
-    point
+    nothing
 end
 
 # The retrospective loss rows of every indexed stage on its own frame of the

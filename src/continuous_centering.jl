@@ -58,6 +58,12 @@ const _JointLeaves = _CenteringLeaves{<:_JointCentering}
 _continuous_schedule(leaves) = false
 _continuous_schedule(::_JointLeaves) = true
 
+# Whether every source is one constant control per pair (no chains, no
+# scale-dependent centering), which is what a row of controls can describe.
+_constant_source_frame(ir) = _indexed_map(ir) isa IndexedReparametrization &&
+    isempty(_indexed_map(ir).chains) &&
+    all(p -> last(p) isa Reparametrization && last(p).source isa PartiallyCentered, _indexed_map(ir).pairs)
+
 function _check_continuous_input(lpdf, schedule, adapt, evidence, ensemble)
     if schedule !== :continuous
         isnothing(ensemble) || throw(ArgumentError("centering_initial_ensemble requires centering_schedule=:continuous"))
@@ -70,9 +76,7 @@ function _check_continuous_input(lpdf, schedule, adapt, evidence, ensemble)
         _has_ordered_stages(ir) && throw(ArgumentError(
             "an OrderedReparametrization selects its stages at restarting windows; use " *
             "centering_schedule=:window"))
-        _indexed_map(ir) isa IndexedReparametrization && isempty(_indexed_map(ir).chains) &&
-            all(p -> first(p) isa Integer && last(p) isa Reparametrization &&
-                     last(p).source isa PartiallyCentered, _indexed_map(ir).pairs) || throw(ArgumentError(
+        _constant_source_frame(ir) && all(p -> first(p) isa Integer, _indexed_map(ir).pairs) || throw(ArgumentError(
                 "continuous centering adapts indexed scalar constant controls; use nonlinear_adapt=false for a fixed frame"))
         all(p -> last(p).source.c isa AbstractFloat && 0 <= last(p).source.c <= 1, _indexed_map(ir).pairs) ||
             throw(ArgumentError("continuous centering needs floating-point source controls in [0, 1]"))
@@ -88,9 +92,7 @@ function _check_continuous_input(lpdf, schedule, adapt, evidence, ensemble)
         size(P) == size(G) && size(P, 1) == d && size(P, 2) > 0 ||
         throw(DimensionMismatch("initializer positions and gradients must be matching dimension × draws matrices"))
     all(isfinite, P) && all(isfinite, G) || throw(ArgumentError("nonfinite initializer ensemble"))
-    _indexed_map(ir) isa IndexedReparametrization && isempty(_indexed_map(ir).chains) &&
-        all(p -> last(p) isa Reparametrization && last(p).source isa PartiallyCentered, _indexed_map(ir).pairs) ||
-        throw(ArgumentError("supply cached rows for a plain or indexed constant source frame"))
+    _constant_source_frame(ir) || throw(ArgumentError("supply cached rows for a plain or indexed constant source frame"))
     collect(ensemble.source_controls) == [last(p).source.c for p in _indexed_map(ir).pairs] ||
         throw(ArgumentError("initializer ensemble source_controls differ from the target's starting source frame"))
     if hasproperty(ensemble, :source_indices)
@@ -505,8 +507,7 @@ function _centering_handoff(::_JointLeaves, state)
     point = state.position_and_gradient
     recorder = state.recording_lpdf
     frozen = !isnothing(recorder.leaves.schedule.frozen_after)
-    ensemble = if _indexed_map(ir) isa IndexedReparametrization && isempty(_indexed_map(ir).chains) &&
-                  all(p -> first(p) isa Integer && last(p) isa Reparametrization && last(p).source isa PartiallyCentered, _indexed_map(ir).pairs)
+    ensemble = if _constant_source_frame(ir) && all(p -> first(p) isa Integer, _indexed_map(ir).pairs)
         retained = !isempty(recorder.posterior_position)
         positions = retained ? Matrix(recorder.posterior_position) : reshape(copy(point.q),:,1)
         gradients = retained ? Matrix(recorder.posterior_gradient) : reshape(copy(point.∇ℓq),:,1)

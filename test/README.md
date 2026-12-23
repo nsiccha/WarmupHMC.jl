@@ -40,10 +40,10 @@ resolving. The same setup serves `web/src/test`, `web`, `web/app`, `bench`, `ben
   `RecipesBase` subdirectory of `nsiccha/Plots.jl`. The setup develops both with
   the rest of the closure; registered releases of these versions require Julia
   1.12. These packages were already indirect runtime dependencies.
-- **DocStringExtensions** 0.10.2 uses the exact upstream revision declared in
-  the root project. Its existing Pathfinder closure also needs the maintained
-  SciMLBase and Optimization sources and the upstream SciMLOperators and
-  SparseConnectivityTracer revisions with widened compatibility bounds.
+- **DocStringExtensions** comes from the registry, through Pathfinder's
+  dependencies. For 0.10 they need the maintained Optimization sources and the
+  upstream SciMLOperators and SparseConnectivityTracer revisions with widened
+  compatibility bounds, which the root project declares.
   OptimizationBase and OptimizationOptimJL come from the same maintained
   Optimization commit, in `lib/OptimizationBase` and `lib/OptimizationOptimJL`.
   The shared setup applies these sources to all nine package, test, web, docs

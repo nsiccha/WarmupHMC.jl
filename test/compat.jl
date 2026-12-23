@@ -86,6 +86,17 @@ end
     @test !(v"2.0.0" in compat)
 end
 
+# WarmupHMC loads no DocStringExtensions; it only reaches it through Pathfinder's
+# dependencies, whose bounds admit both 0.9 and 0.10. A bound of WarmupHMC's own
+# decides nothing but which consumers can install it: `0.10.2` kept it out of
+# every environment with the registered LinearSolve or AdvancedHMC, which still
+# need 0.9 (snag `warmuphmc-docstr-469d585f`).
+@testset "no requirement on DocStringExtensions, which WarmupHMC never loads" begin
+    for table in ("deps", "compat", "sources")
+        @test !haskey(PROJECT[table], "DocStringExtensions")
+    end
+end
+
 @testset "declared julia bound is not below any dependency's" begin
     ours = compat_lower_bound(PROJECT["compat"]["julia"])
     @test ours !== nothing

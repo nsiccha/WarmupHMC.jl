@@ -1,14 +1,13 @@
 name = "WarmupHMC"
 uuid = "60658175-6863-4866-a322-ab51a11c0cfe"
 authors = ["Nikolas Siccha and contributors"]
-version = "0.3.54"
+version = "0.3.55"
 
 [deps]
 CRC32c = "8bf52ea8-c179-5cab-976a-9e18b702a9bc"
 Dates = "ade2ca70-3891-5945-98fb-dc099432e06a"
 DifferentiationInterface = "a0c0ee7d-e4b9-4e03-894e-1c5f64a51d63"
 Distributions = "31c24e10-a181-5473-b8eb-7969acd0382f"
-DocStringExtensions = "ffbed154-4ef7-542d-bbb7-c09d3a79fcae"
 DynamicHMC = "bbc10e6e-7c05-544b-b16e-64fede858acb"
 ElasticArrays = "fdbdab4c-e67f-52f5-8c3f-e7b388dad3d4"
 FillArrays = "1a297f60-69ca-5386-bcde-b61e274b549b"
@@ -48,7 +47,6 @@ WarmupHMCReactiveKernelsPPLExt = "ReactiveKernelsPPL"
 [compat]
 DifferentiationInterface = "0.6.53, 0.7"
 Distributions = "0.25"
-DocStringExtensions = "0.10.2"
 DynamicHMC = "3.6"
 ElasticArrays = "1.2"
 Enzyme = "0.13"
@@ -118,13 +116,11 @@ subdir = "RecipesBase"
 
 # These packages already belong to the runtime closure through Pathfinder.
 # The maintained Optimization bounds and current upstream operator/tracer
-# bounds permit DocStringExtensions 0.10; registered SciMLBase does from 3.60.
-# Keep Optimization's two subpackages at the same maintained revision,
-# preserving its existing fixes.
-[sources.DocStringExtensions]
-url = "https://github.com/JuliaDocs/DocStringExtensions.jl"
-rev = "7c7eb4eb364c26c3dbca3df57a46272aa5742377"
-
+# bounds permit DocStringExtensions 0.10 besides 0.9; registered SciMLBase does
+# from 3.60. WarmupHMC itself never loads DocStringExtensions, so it declares no
+# bound on it: Pkg then takes the newest release, and 0.9 only beside a package
+# that still needs it (test/compat.jl). Keep Optimization's two subpackages at
+# the same maintained revision, preserving its existing fixes.
 [sources.OptimizationBase]
 url = "https://github.com/nsiccha/Optimization.jl"
 rev = "13c4f3c5aa70b88e212f9960a7d50a0f474fe2a2"

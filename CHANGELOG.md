@@ -5,6 +5,14 @@ Notable changes to WarmupHMC.jl. The public compatibility boundary is in
 Released entries describe the version that shipped; historical paths below
 refer to that version's tree.
 
+## 0.3.55
+
+- WarmupHMC no longer requires DocStringExtensions 0.10.2. It never loaded that
+  package, but the requirement kept it out of every environment with a package
+  that still needs 0.9, such as the registered LinearSolve or AdvancedHMC.
+  Without such a package, Pkg still installs the newest release. Remove your own
+  source or pin of DocStringExtensions if you added it for WarmupHMC.
+
 ## 0.3.54
 
 - A window now also restarts on `centering_restart_gap` when a

@@ -21,7 +21,6 @@ Dates = "ade2ca70-3891-5945-98fb-dc099432e06a"
 Pkg = "44cfe95a-1eb2-52ea-b672-e2afdf69b78f"
 
 # Explicit maintained sources used by WarmupHMC; Julia 1.10 consumers pin these.
-DocStringExtensions = "ffbed154-4ef7-542d-bbb7-c09d3a79fcae"
 OptimizationBase = "bca83a33-5cc9-4baa-983d-23429ab6bcbb"
 OptimizationOptimJL = "36348300-93cb-4f02-beb5-3c3902f8871e"
 Pathfinder = "b1d3bc72-d0e7-4279-b92f-7fa5d6d2d454"
@@ -57,10 +56,6 @@ rev = "35f9df9da53662dfc20d7ee2f7dcc0d243e60073"
 [sources.NodeJS]
 url = "https://github.com/nsiccha/NodeJS.jl"
 rev = "0d6d10698fac72c61f7094bfbe4b65f67330d84c"
-
-[sources.DocStringExtensions]
-url = "https://github.com/JuliaDocs/DocStringExtensions.jl"
-rev = "7c7eb4eb364c26c3dbca3df57a46272aa5742377"
 
 [sources.OptimizationBase]
 url = "https://github.com/nsiccha/Optimization.jl"

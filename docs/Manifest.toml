@@ -2,7 +2,7 @@
 
 julia_version = "1.10.12"
 manifest_format = "2.0"
-project_hash = "af75e5ab09a37b441a231dbd7834fbc4f20639e0"
+project_hash = "9e642594a29808fdcfc92a2730f6f05de26d565a"
 
 [[deps.ADTypes]]
 deps = ["PrecompileTools"]
@@ -414,9 +414,7 @@ uuid = "43dc2714-ed3b-44b5-b226-857eda1aa7de"
 version = "1.0.0"
 
 [[deps.DocStringExtensions]]
-git-tree-sha1 = "53937396711edc344ec4a25a7df9effeaf86af6e"
-repo-rev = "7c7eb4eb364c26c3dbca3df57a46272aa5742377"
-repo-url = "https://github.com/JuliaDocs/DocStringExtensions.jl.git"
+git-tree-sha1 = "38ef52f18cbdfa783ec6c25acc23fb1e8525ec16"
 uuid = "ffbed154-4ef7-542d-bbb7-c09d3a79fcae"
 version = "0.10.2"
 
@@ -1746,10 +1744,10 @@ uuid = "cf7118a7-6976-5b1a-9a39-7adc72f591a4"
 uuid = "4ec0a83e-493e-50e2-b9ac-8f72acf5a8f5"
 
 [[deps.WarmupHMC]]
-deps = ["CRC32c", "Dates", "DifferentiationInterface", "Distributions", "DocStringExtensions", "DynamicHMC", "ElasticArrays", "FillArrays", "InverseFunctions", "JSON", "LinearAlgebra", "LogDensityProblems", "LogExpFunctions", "MCMCDiagnosticTools", "Mmap", "NearestNeighbors", "OnlineStatsBase", "OptimizationBase", "OptimizationOptimJL", "Pathfinder", "PrecompileTools", "Random", "RecipesBase", "ReparametrizableDistributions", "SciMLBase", "SciMLOperators", "Serialization", "SparseConnectivityTracer", "Statistics", "StatsBase", "TSVD", "Treebars"]
+deps = ["CRC32c", "Dates", "DifferentiationInterface", "Distributions", "DynamicHMC", "ElasticArrays", "FillArrays", "InverseFunctions", "JSON", "LinearAlgebra", "LogDensityProblems", "LogExpFunctions", "MCMCDiagnosticTools", "Mmap", "NearestNeighbors", "OnlineStatsBase", "OptimizationBase", "OptimizationOptimJL", "Pathfinder", "PrecompileTools", "Random", "RecipesBase", "ReparametrizableDistributions", "SciMLBase", "SciMLOperators", "Serialization", "SparseConnectivityTracer", "Statistics", "StatsBase", "TSVD", "Treebars"]
 path = ".."
 uuid = "60658175-6863-4866-a322-ab51a11c0cfe"
-version = "0.3.54"
+version = "0.3.55"
 
     [deps.WarmupHMC.extensions]
     WarmupHMCEnzymeExt = "Enzyme"

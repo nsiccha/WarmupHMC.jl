@@ -4,7 +4,8 @@
 #
 # The shared setup supplies WarmupHMC's maintained sources and the published
 # BRM/StanBlocks/PowerScaling sources below in one batch, including on Julia
-# 1.10. Current BRM no longer depends on MutatingFunctions/OutputSignatures.
+# 1.10. StanBlocks depends on the unregistered MutatingFunctions, so its source
+# is declared here too, at the commit StanBlocks itself declares.
 # Existing result files retain their original revision provenance; resolving
 # this environment does not regenerate them or establish numerical equivalence.
 #
@@ -37,7 +38,7 @@ Treebars = "e1e568c4-3a56-40a4-95fa-9b9c6c16fccb"
 WarmupHMC = "60658175-6863-4866-a322-ab51a11c0cfe"
 
 [compat]
-BayesianRegressionModels = "0.3"
+BayesianRegressionModels = "0.3.151"
 StanBlocks = "0.2.78"
 
 [sources.WarmupHMC]
@@ -45,15 +46,20 @@ path = "../../.."
 
 [sources.BayesianRegressionModels]
 url = "https://github.com/nsiccha/BayesianRegressionModels.jl"
-rev = "6cfb078c116bf5bf4227fee58f5e1a995b154273"
+rev = "625bcd5658693431df8aa837d374d1505084b5ef"
 
 [sources.StanBlocks]
 url = "https://github.com/nsiccha/StanBlocks.jl"
-rev = "b7a666eed4bdd08a0380bfb23df885c2e28d9ad8"
+rev = "3ba2557c1a3cd038f272a4b234ab41d37e9b9f32"
 
 [sources.PowerScaling]
 url = "https://github.com/nsiccha/PowerScaling.jl"
-rev = "a8df7a85d218ba458a3a0a24fc40e8e1e78eaaa4"
+rev = "f86504dee4c472511035c5ba25811bd02fc50a47"
+
+[sources.MutatingFunctions]
+url = "https://github.com/nsiccha/MutatingFunctions.jl.git"
+rev = "7f029c3e7e7bae54c2cda8ff41c3b0d20bc359da"
 
 [extras]
 Enzyme_jll = "7cc45869-7501-5eee-bdea-0790c847d4ef"
+MutatingFunctions = "8a4c2d94-4b3b-4f9e-be63-a3c0cd816e3a"

@@ -10,7 +10,7 @@ WarmupHMC = "60658175-6863-4866-a322-ab51a11c0cfe"
 WarmupHMCWeb = "e35b0f4b-5542-4005-80b0-02919d7e754a"
 
 [compat]
-DynamicObjects = "0.5.26"
+DynamicObjects = "0.5.42"
 HTMXObjects = "0.1.255"
 PosteriorDB = "0.7.2"
 

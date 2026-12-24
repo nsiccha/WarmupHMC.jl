@@ -59,24 +59,40 @@ function value_status(m)
 end
 
 """
+    drop_statuses!(p)
+
+Drop the posterior `p`'s memoized statuses and everything rendered from them:
+`result` with what renders from it, and the reparam section, which reads its own
+status. The sampler values themselves are kept, so another method's run still in
+flight stores its result. The sort key `any_cached` is kept too: the row updates
+where it is instead of jumping away from the reader, and the next page load
+re-reads it (`index`).
+"""
+function drop_statuses!(p)
+    DynamicObjects.clear_cache!(p, :result)
+    DynamicObjects.clear_cache!(p.reparam, :section)
+end
+
+"""
     run_method!(p, method)
 
 Compute `method`'s result for the posterior `p`, again if its last run failed.
-
-A posterior's statuses, and everything rendered from them, are memoized. The run
-changed them, so they are dropped, also when it fails: `result` with what renders
-from it, and the reparam section, which reads its own status. The sampler values
-themselves are kept, so another method's run still in flight stores its result.
-The sort key `any_cached` is kept too: the row updates where it is instead of
-jumping away from the reader, and the next page load re-reads it (`index`).
 """
-function run_method!(p, method)
-    try
-        p.result(method).force!()
-    finally
-        DynamicObjects.clear_cache!(p, :result)
-        DynamicObjects.clear_cache!(p.reparam, :section)
-    end
+run_method!(p, method) = try
+    p.result(method).force!()
+finally
+    drop_statuses!(p)
+end
+
+"""
+    clear_method!(p, method)
+
+Remove `method`'s result for the posterior `p`, from memory and from disk.
+"""
+clear_method!(p, method) = try
+    p.result(method).clear!()
+finally
+    drop_statuses!(p)
 end
 
 include(joinpath(@__DIR__, "..", "..", "bench", "research", "evidence_semantics.jl"))
@@ -322,15 +338,19 @@ benchmark_load(key) = BenchmarkEvidence.benchmark_load(key)
             n_divergent = sampler_result.n_divergent_samples
 
             # Reparam-specific composed card: result html + centering line,
-            # or a "Run" button when unstarted, or "" when no spec exists.
+            # or a run link when there is no result, or "" when no spec exists.
             # The run answers with this section alone, so it replaces only
             # this section, not the detail around it.
             section(root) = if no_spec
                 ""
-            elseif value_status(__self__) == :unstarted
+            elseif value_status(__self__) != :ready
+                # Nothing here may read `value`: a failed one would run again.
+                failed = value_status(__self__) == :failed
                 h.section(
                     h.p(h.strong("Reparam: "),
-                        h.a("Run"; href="#", hx_post=root/"posteriors/$name/result/reparam/run",
+                        failed ? status_badge(:failed; label="FAIL") : "", " ",
+                        h.a(failed ? "Run again" : "Run"; href="#",
+                            hx_post=root/"posteriors/$name/result/reparam/run",
                             hx_target="closest section", hx_swap="outerHTML")))
             else
                 centering_info = !isempty(centering) ?
@@ -690,7 +710,7 @@ end
                 method == :reparam ? p.reparam.section(root) :
                     root.posterior_table(String(name))
             end
-            @delete cache() = __appdata__.posterior(name).result(method).clear!()
+            @delete cache() = clear_method!(__appdata__.posterior(name), method)
         end
     end
 
@@ -719,7 +739,8 @@ end
                 try
                     run_method!(__appdata__.posterior(name), method)
                 catch err
-                    err isa InterruptException && rethrow()
+                    # A property's error arrives wrapped.
+                    unwrap_error(err) isa InterruptException && rethrow()
                     @error "$method failed for $name" exception=(err, catch_backtrace())
                     push!(failed, name)
                 end

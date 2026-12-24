@@ -351,7 +351,9 @@ benchmark_load(key) = BenchmarkEvidence.benchmark_load(key)
             # The run answers with this section alone, so it replaces only
             # this section, not the detail around it. `uid` is the id of the
             # error that the answered run failed with.
-            section(root, uid=nothing) = if no_spec
+            # `no_spec` builds the Stan model, which may be what the run failed at,
+            # so a failed run is shown without asking for it.
+            section(root, uid=nothing) = if value_status(__self__) != :failed && no_spec
                 ""
             elseif value_status(__self__) != :ready
                 # Nothing here may read `value`: a failed one would run again.

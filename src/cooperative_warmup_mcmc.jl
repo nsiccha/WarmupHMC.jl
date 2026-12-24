@@ -1174,11 +1174,12 @@ _write_checkpoints!(run::CoopRun, dir::AbstractString; batch_end, write_run=true
         mkpath(chain_dir)
         batch_end && _atomic_serialize(joinpath(chain_dir, "cp_window_$(p.window).jls"), p)
         _atomic_serialize(joinpath(chain_dir, "cp_latest.jls"), p)
+        batch_end && _prune_windows(chain_dir, p.window, run.cfg.keep_windows)
     end
     write_run || return nothing
     _atomic_serialize(joinpath(dir, "run_latest.jls"), (;
         schema_version=maximum(p -> p.schema_version, payloads), sampler=:cooperative,
-        run.round, run.batch, total_evaluations=run.total_evaluations[], run.rng,
+        run.cfg.run_key, run.round, run.batch, total_evaluations=run.total_evaluations[], run.rng,
         family=_family_checkpoint(run.lpdf),
         replacement_init=_checkpoint_cold_init(run.init),
         run.clusters, chains=payloads, run.last_pooled_ess, run_elapsed=_elapsed(run),
@@ -1191,6 +1192,7 @@ _write_coop_manifest(dir::AbstractString, run::CoopRun) = _write_json(
     joinpath(dir, "run_manifest.json"), Pair{String,Any}[
         "schema_version" => _coop_run_version(run),
         "sampler" => "cooperative",
+        "run_key" => run.cfg.run_key,
         "n_chains" => run.cfg.n_chains,
         (run.lpdf isa CoopFamily ? ["target_ids" => run.lpdf.ids] : Pair{String,Any}[])...,
         "n_cores" => run.cfg.n_cores,
@@ -1277,6 +1279,7 @@ end
 _restore_coop_run(dir, lpdf, cfg, init, progress, description, adapt_centering) = begin
     state = deserialize(joinpath(dir, "run_latest.jls"))
     _check_checkpoint(state, :cooperative, (:cooperative,))
+    cfg = merge(cfg, (; run_key=_check_run_key(state, cfg.run_key, dir)))
     length(state.chains) == cfg.n_chains || throw(ArgumentError(
         "resume needs the run's n_chains = $(length(state.chains)); got n_chains = $(cfg.n_chains)."))
     isequal(get(state, :family, nothing), _family_checkpoint(lpdf)) ||
@@ -1408,7 +1411,9 @@ Older checkpoints use the original halo default.
 Numeric starts and explicit positions with squared scales are saved
 for future replacements. Supply custom initializers again on resume. The
 evaluation budget continues from the restored total, and
-`time_budget` from the run's live time. A finished run (`run_summary.json`
+`time_budget` from the run's live time. `run_key` names the run's model and data,
+and `keep_windows` limits each chain's `cp_window_<k>.jls` files, both as for
+[`adaptive_warmup_mcmc`](@ref). A finished run (`run_summary.json`
 exists) is refused; `overwrite=true` discards the directory's run.
 
 Returns `(; results, stop_reason, n_used, joint_ess, n_pooled, n_batches,
@@ -1445,6 +1450,8 @@ cooperative_warmup_mcmc(rng::Random.AbstractRNG, lpdf;
     progress=nothing,
     description="MCMC",
     checkpoint_dir=nothing,
+    keep_windows=nothing,
+    run_key=nothing,
     resume=false,
     overwrite=false,
     pathfinder_kw=(;),
@@ -1482,7 +1489,8 @@ cooperative_warmup_mcmc(rng::Random.AbstractRNG, lpdf;
         time_budget=Float64(time_budget), n_draws, n_evaluations, stepsize_adaptation_limit,
         target_acceptance_rate, algorithm=DynamicHMC.NUTS(; max_depth=max_tree_depth),
         restart_threshold, max_reflections, max_clusters, bandwidth, kappa_prior_weight, kappa_decay,
-        recording_target, monitor_ess, nonlinear_settings, initializer_kw=(; kwargs..., pathfinder_kw...))
+        recording_target, monitor_ess, run_key=_validate_run_key(run_key),
+        keep_windows=_validate_keep_windows(keep_windows), nonlinear_settings, initializer_kw=(; kwargs..., pathfinder_kw...))
     # `overwrite=true` deletes the old run. Reject invalid configuration before
     # that side effect, including errors from constructing the NUTS algorithm.
     guard_run_dir!(checkpoint_dir, resume, overwrite, :cooperative)

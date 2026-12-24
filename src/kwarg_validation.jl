@@ -72,7 +72,7 @@ const _SAMPLER_KWARGS = Dict{Symbol,Tuple{Vararg{Symbol}}}(
         :max_log_density_rise, :centering_restart_gap, :callback,
         :linear_restart_source, :linear_trajectory_weighting,
         :linear_metric_fallback, :max_reflections,
-        :checkpoint_dir, :checkpoint_interval, :stop_requested,
+        :checkpoint_dir, :checkpoint_interval, :keep_windows, :run_key, :stop_requested,
         :resume, :overwrite, :pathfinder_kw, :blas_threads,
         # declared by the public method, which consumes it (`_scale_centered_warmup_mcmc`)
         :scale_centering,
@@ -83,7 +83,7 @@ const _SAMPLER_KWARGS = Dict{Symbol,Tuple{Vararg{Symbol}}}(
     # carry config — see `checkpoint_payload`.
     :resume_warmup_mcmc => (
         :progress, :description, :callback, :checkpoint_dir, :checkpoint_interval, :stop_requested,
-        :checkpoint_name, :parallel, :n_draws, :stepsize_adaptation_limit, :adaptation,
+        :run_key, :checkpoint_name, :parallel, :n_draws, :stepsize_adaptation_limit, :adaptation,
         :centering_schedule, :centering_persistence, :centering_max_updates, :centering_terminal_buffer, :centering_initial_ensemble,
         :nonlinear_evidence, :nonlinear_trajectory_weighting,
         :nonlinear_good_leaf_threshold,
@@ -100,7 +100,7 @@ const _SAMPLER_KWARGS = Dict{Symbol,Tuple{Vararg{Symbol}}}(
         :restart_threshold, :max_reflections, :max_clusters, :bandwidth, :kappa_prior_weight, :kappa_decay,
         :recording_target, :init, :nonlinear_adapt, :nonlinear_evidence,
         :nonlinear_trajectory_weighting, :nonlinear_good_leaf_threshold, :monitor_ess, :progress, :description,
-        :checkpoint_dir, :resume, :overwrite, :pathfinder_kw, :blas_threads,
+        :checkpoint_dir, :keep_windows, :run_key, :resume, :overwrite, :pathfinder_kw, :blas_threads,
     ),
 )
 

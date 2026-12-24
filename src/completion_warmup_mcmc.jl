@@ -804,7 +804,7 @@ function _warming_stepsizes(dir, payload)
     (_adapted_stepsize(deserialize(boundary(completed - 1))), _adapted_stepsize(latest))
 end
 
-function _completion_directory(dir, n, resume, overwrite; adaptation=:all)
+function _completion_directory(dir, n, resume, overwrite; adaptation=:all, run_key=nothing)
     resume && overwrite && throw(ArgumentError("`resume` and `overwrite` are mutually exclusive."))
     if isnothing(dir)
         (resume || overwrite) && throw(ArgumentError("`resume`/`overwrite` require `checkpoint_dir`."))
@@ -828,7 +828,7 @@ function _completion_directory(dir, n, resume, overwrite; adaptation=:all)
         guard_run_dir!(dir, false, overwrite, :completion)
         overwrite && foreach(f -> rm(joinpath(dir, f); recursive=true), existing)
         _atomic_serialize_manifest(manifest_path, (;
-            schema_version=adaptation === :stepsize ? 3 : 2, sampler=:completion, n_requested=n, adaptation))
+            schema_version=adaptation === :stepsize ? 3 : 2, sampler=:completion, n_requested=n, adaptation, run_key))
     end
     # Each invocation has its own write-once manifest and terminal summary, so
     # a previous invocation's summary never signals completion of a resume.
@@ -1075,7 +1075,8 @@ keyword when reopening them. An unfinished legacy run resumes using the new
 finish-current-round policy. Extend individual adaptive
 checkpoints separately when a different production target is required.
 `completion_manifest.jls` binds
-the original slot count; each invocation writes its own `run_manifest.json`
+the original slot count and the `run_key`, if one was passed: a resume, also of a
+finished run, is refused under another key (see [`adaptive_warmup_mcmc`](@ref)); each invocation writes its own `run_manifest.json`
 (whose `selection_warning` carries the caveat when `min_completed` is below the
 slot count, `""` otherwise) and, after all workers settle, `run_summary.json` under
 `completion_attempts/attempt_<n>/`. The returned `completion.attempt_directory`
@@ -1091,7 +1092,7 @@ completion_warmup_mcmc(rngs::AbstractVector, lpdfs::AbstractVector;
         init=missing, adaptation=nothing, checkpoint_dir=nothing, resume=false, overwrite=false,
         callback=nothing, progress=nothing, description="MCMC",
         monitor_ess=!isnothing(progress), blas_threads=_DEFAULT_BLAS_THREADS,
-        scale_centering::Bool=false, kwargs...) = _with_blas_threads(blas_threads) do
+        scale_centering::Bool=false, run_key=nothing, keep_windows=nothing, kwargs...) = _with_blas_threads(blas_threads) do
     n = length(rngs)
     Base.require_one_based_indexing(rngs, lpdfs)
     n > 0 || throw(ArgumentError("At least one RNG is required."))
@@ -1111,6 +1112,10 @@ completion_warmup_mcmc(rngs::AbstractVector, lpdfs::AbstractVector;
     # The manifest also covers slots that stopped before their first checkpoint.
     manifest_path = isnothing(checkpoint_dir) ? nothing : joinpath(checkpoint_dir, "completion_manifest.jls")
     saved_policy = resume && !isnothing(manifest_path) && isfile(manifest_path) ? deserialize(manifest_path) : nothing
+    # Before the finished run below is returned, and before any chain resumes.
+    run_key = isnothing(saved_policy) ? _validate_run_key(run_key) :
+        _check_run_key(saved_policy, run_key, checkpoint_dir)
+    keep_windows = _validate_keep_windows(keep_windows)
     adaptation, nonlinear_adapt = _resolve_adaptation(adaptation,
         get(kwargs, :nonlinear_adapt, nothing), get(kwargs, :centering_schedule, nothing);
         saved=saved_policy, scale_centering)
@@ -1119,7 +1124,7 @@ completion_warmup_mcmc(rngs::AbstractVector, lpdfs::AbstractVector;
     isnothing(caller_stop_requested) || applicable(caller_stop_requested) ||
         throw(ArgumentError("stop_requested must be a callable with no arguments"))
     chain_kwargs = merge(Base.structdiff(values(kwargs), NamedTuple{(:stop_requested,)}),
-        (; adaptation), adaptation === :stepsize ? (; nonlinear_adapt=false) : (;))
+        (; adaptation, run_key, keep_windows), adaptation === :stepsize ? (; nonlinear_adapt=false) : (;))
     inits = ensurevector(init, n)
     if !resume && any(k -> haskey(kwargs, k), (:centering_schedule, :centering_persistence, :centering_max_updates, :centering_terminal_buffer, :centering_initial_ensemble))
         for lpdf in lpdfs
@@ -1168,12 +1173,12 @@ completion_warmup_mcmc(rngs::AbstractVector, lpdfs::AbstractVector;
     _refuse_unsafe_concurrent_gradients(:completion_warmup_mcmc, lpdfs, _concurrent_chains(n, n))
     # Copies are made serially, before any worker can mutate its density.
     densities = map(deepcopy, lpdfs)
-    attempt_directory = _completion_directory(checkpoint_dir, n, resume, overwrite; adaptation)
+    attempt_directory = _completion_directory(checkpoint_dir, n, resume, overwrite; adaptation, run_key)
     if !isnothing(attempt_directory)
         _write_json(joinpath(attempt_directory, "run_manifest.json"), Pair{String,Any}[
             "schema_version" => _COMPLETION_RESULT_SCHEMA, "sampler" => "completion", "n_requested" => n,
             "min_completed" => min_completed, "stop_policy" => "finish_current_round",
-            "adaptation" => string(adaptation),
+            "adaptation" => string(adaptation), "run_key" => run_key,
             # A switched-off step-size or mass check (`Inf`) is written as `null`.
             "stuck_stepsize_ratio" => admission.stuck_stepsize_ratio,
             "max_admitted_divergent_fraction" => admission.max_admitted_divergent_fraction,

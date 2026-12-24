@@ -253,6 +253,34 @@ end
     tsvd_fails_on_one_row && @test n_throwing > 0
 end
 
+# A block with no direction left puts NaN into the matrix `tsvd` gives to LAPACK,
+# and LAPACK never returns on some OpenBLAS builds (Julia 1.12 and later). The
+# first block is what two reflections left of a window with two draws. Without the
+# check of the products this test hangs there, or throws on the other builds.
+@testset "a block without a direction left does not hang the reflection fit" begin
+    blocks = [
+        [3.3610267347050637e-16 0.0; -1.734723475976807e-17 0.0;
+         6.310056643865636e-17 0.0; -2.168404344971009e-19 0.0],
+        [202.0 0.0; 0.0 0.0],
+    ]
+    for g in blocks
+        checked = WarmupHMC._CheckedProducts(g)
+        if pkgversion(parentmodule(WarmupHMC.tsvd)) <= v"0.4.4"
+            @test_throws "no direction left" WarmupHMC.tsvd(checked; initvec=ones(size(g, 1)))
+        end
+        v = @test_logs match_mode=:any WarmupHMC.grad_cov_ev(nothing, g)
+        @test abs(dot(v, svd(g).U[:, 1])) > 1 - 1e-10
+    end
+
+    # A block `tsvd` can handle gives the same bits with and without the check.
+    rng = Xoshiro(3)
+    for (m, n, k) in ((2, 100, 1), (8, 100, 1), (40, 100, 10))
+        g = randn(rng, m, n)
+        @test WarmupHMC.tsvd(WarmupHMC._CheckedProducts(g), k; initvec=ones(m)) ==
+            WarmupHMC.tsvd(g, k; initvec=ones(m))
+    end
+end
+
 # Strongly correlated pairs with scales over two decades, as a window `update_loss!`
 # sees: positions `p` and their gradients `g = -Σ⁻¹ p`. Every pair is badly
 # fitted on the diagonal, so the reflection fit wants one reflection per pair.

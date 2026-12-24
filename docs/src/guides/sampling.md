@@ -139,7 +139,8 @@ checkpoint directory. Changing admission can change which chains finish.
 Report the actual quorum, maximum R-hat, minimum bulk and tail ESS, and
 divergence count and percentage across retained draws.
 [`WarmupHMC.sampler_diagnostics`](../reference/sampling.md#Convergence-summary)
-computes all but the quorum.
+computes all but the quorum, and `WarmupHMC.failed_criteria` compares them with the
+limits you state.
 `CompletionQuorumError.outcome.results` holds the passing chains.
 
 ## Cooperative draws from conditional targets

@@ -1,0 +1,47 @@
+@testitem "pathfinder_starts returns the samplers' starts" setup=[WarmupHMCSharedFixtures] begin
+    using Test, WarmupHMC, Random, LinearAlgebra, Statistics, Distributions
+    starts(rngs, lpdf; kw...) = WarmupHMC.pathfinder_starts(rngs, lpdf; kw...)
+
+    d = 6
+    truth = (; mean=collect(1.0:d), sd=exp.(range(-1, 1; length=d)))
+    target = DiagGaussian(truth.mean, truth.sd)
+    rngs(n=2) = [Xoshiro(i) for i in 1:n]
+
+    many = starts(rngs(), target; n_draws=4000)
+    @test length(many) == 2
+    for (i, start) in enumerate(many)
+        # The start a sampler takes from the same generator, whatever `n_draws`.
+        own = WarmupHMC.initialize_mcmc(target, missing; rng=Xoshiro(i), progress=nothing, maxiters=100)
+        @test start.position == own.position
+        @test start.position == only(starts([Xoshiro(i)], target)).position
+        @test Matrix(start.squared_scale) == Matrix(own.squared_scale)
+        L = start.scale * Matrix(1.0I, d, d)
+        @test L * L' ≈ Matrix(start.squared_scale)
+        # The draws have the fitted distribution's mean, not the start as theirs.
+        @test size(start.draws) == (d, 4000)
+        sd = sqrt.(diag(Matrix(start.squared_scale)))
+        @test all(abs.(vec(mean(start.draws; dims=2)) .- start.center) .< 5 .* sd ./ sqrt(4000))
+        @test start.center ≈ truth.mean rtol=1e-2
+        @test !(start.center ≈ start.position)
+        # Same generator, same order: the start, then the draws.
+        rng = Xoshiro(i)
+        WarmupHMC.initialize_mcmc(target, missing; rng, progress=nothing, maxiters=100)
+        @test start.draws == start.center .+ start.scale * randn(rng, d, 4000)
+    end
+    one = starts(rngs(), target)
+    @test all(s -> s.draws == reshape(s.position, d, 1), one)
+
+    # As the samplers' `init`, without another Pathfinder run.
+    fits = adaptive_warmup_mcmc(rngs(), target; init=many, n_draws=50)
+    @test [f.initial_position for f in fits] == [s.position for s in many]
+
+    # A given start has a position and a covariance only; its draws are around it.
+    given = (; position=zeros(d), squared_scale=fill(4.0, d))
+    start = only(starts(rngs(1), target; init=[given], n_draws=4000))
+    @test start.center == start.position == zeros(d)
+    @test all(isapprox.(vec(std(start.draws; dims=2)), 2; rtol=0.1))
+    @test_throws ArgumentError starts(rngs(), target; n_draws=0)
+    @test_throws ArgumentError starts(rngs(), target; n_draw=3)
+    @test_throws ArgumentError starts(rngs(), target; init=[given])
+    @test_throws DimensionMismatch starts(rngs(), [target])
+end

@@ -112,9 +112,18 @@ WarmupHMC.completion_warmup_mcmc
 
 ## Convergence summary
 
-From 0.3.56. The function is public but not exported, so call it by its
-qualified name.
+`sampler_diagnostics` from 0.3.56, `failed_criteria` from 0.3.59. Both are public but
+not exported, so call them by their qualified names.
 
 ```@docs
 WarmupHMC.sampler_diagnostics
+WarmupHMC.failed_criteria
+```
+
+## Pathfinder starts
+
+From 0.3.59, public but not exported.
+
+```@docs
+WarmupHMC.pathfinder_starts
 ```

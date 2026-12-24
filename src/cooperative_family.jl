@@ -376,7 +376,7 @@ end
 # With no qualified first-wave slot, every receiver starts cold from its own
 # initializer. Streams are drawn from the seed RNG serially, in index order.
 function _cold_start_receivers!(run, waiting)
-    streams = [Random.Xoshiro(rand(run.rng, UInt64)) for _ in waiting]
+    streams = _chain_streams(run.rng, length(waiting))
     fresh = Vector{Any}(undef, length(waiting))
     _parallel_foreach(eachindex(waiting), run.cfg.n_cores) do j
         old = waiting[j]

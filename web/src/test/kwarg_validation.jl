@@ -43,14 +43,16 @@
             :resume_warmup_mcmc      => resume_warmup_mcmc,
             :cooperative_warmup_mcmc => cooperative_warmup_mcmc,
             :completion_warmup_mcmc  => completion_warmup_mcmc,
+            :pathfinder_starts       => WarmupHMC.pathfinder_starts,
         )
             declared = _declared_kwargs(f)
             accepted = Set(_SAMPLER_KWARGS[fname])
-            # `parallel` is declared by adaptive's multi-chain method but must stay
-            # REJECTED by its single-chain method — see the const's docstring. The
-            # exemption is scoped here so the guard stays strict for the samplers
-            # that genuinely declare and honour it.
-            fname === :adaptive_warmup_mcmc && union!(accepted, _MULTICHAIN_ONLY_KWARGS)
+            # `parallel` and `n_chains` are declared by a multi-chain method but must
+            # stay REJECTED by the others — see the const's docstring. The exemption
+            # is scoped here so the guard stays strict for the samplers that
+            # genuinely declare and honour them.
+            fname in (:adaptive_warmup_mcmc, :completion_warmup_mcmc) &&
+                union!(accepted, _MULTICHAIN_ONLY_KWARGS)
             missing_from_table = setdiff(declared, accepted)
             @test isempty(missing_from_table)
             isempty(missing_from_table) || @info "kwargs declared but not in _SAMPLER_KWARGS" fname missing_from_table

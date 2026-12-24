@@ -145,6 +145,7 @@ function ContinuousNUTSState(rng, lpdf; init=missing, target_acceptance_rate::Re
         prior_weight::Real=_DEFAULT_CONTINUOUS_PRIOR_WEIGHT,
         pathfinder_paths=_DEFAULT_PATHFINDER_PATHS, pathfinder_kw=(;),
         blas_threads=_DEFAULT_BLAS_THREADS)
+    _refuse_unsafe_concurrent_gradients(:ContinuousNUTSState, (lpdf,), 1)
     0 < target_acceptance_rate < 1 || throw(ArgumentError(
         "`target_acceptance_rate` must lie strictly between 0 and 1; got $target_acceptance_rate."))
     max_tree_depth >= 1 || throw(ArgumentError(
@@ -213,6 +214,7 @@ count afterwards; `nothing` leaves BLAS untouched.
 """
 continuous_nuts_step(state::ContinuousNUTSState, lpdf; adapt::Bool=true,
         blas_threads=_DEFAULT_BLAS_THREADS) = _with_blas_threads(blas_threads) do
+    _refuse_unsafe_concurrent_gradients(:continuous_nuts_step, (lpdf,), 1)
     dimension = LogDensityProblems.dimension(lpdf)
     state.dimension == dimension || throw(DimensionMismatch(
         "state holds a $(state.dimension)-dimensional position but the " *

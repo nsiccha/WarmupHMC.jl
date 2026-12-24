@@ -280,7 +280,8 @@ function _pathfinder_candidate(lpdf, init; rng=init.rng, progress=nothing, maxit
     dimension = length(position)
     squared_scale = init.fit_distribution.Σ
     scale = _initial_pathfinder_scale(squared_scale, dimension)
-    start = initialize_mcmc(lpdf, (;position, position_and_gradient, scale, squared_scale))
+    start = initialize_mcmc(lpdf, (;position, position_and_gradient, scale, squared_scale,
+        center=init.fit_distribution.μ))
     (; start, elbo=estimate.value)
 end
 # What a sampler whose first metric is diagonal reads from an initializer: its
@@ -1165,7 +1166,8 @@ function _rescaled_pathfinder_start(lpdf, result, path; rng, progress, maxiters,
                     "that run's draw with its metric." maxlog=1
                 squared_scale = _unscale_squared_scale(rescaled.fit_distribution.Σ, scale)
                 recovered = initialize_mcmc(lpdf, (; position, position_and_gradient,
-                    scale=_initial_pathfinder_scale(squared_scale, length(scale)), squared_scale))
+                    scale=_initial_pathfinder_scale(squared_scale, length(scale)), squared_scale,
+                    center=scale .* rescaled.fit_distribution.μ))
                 # _DiagonallyScaled omits the constant log-Jacobian. Restore
                 # it to compare this fit with paths in the original coordinates.
                 elbo = _pathfinder_estimate(rescaled).value + sum(log, scale)
@@ -3104,12 +3106,15 @@ _restored_log_density(p, lpdf) = haskey(p, :posterior_log_density) ?
 
 """
     adaptive_warmup_mcmc(rng, lpdf; kwargs...)
+    adaptive_warmup_mcmc(rng, lpdf; n_chains, parallel=true, kwargs...)
     adaptive_warmup_mcmc(rngs::AbstractArray, lpdf_or_lpdfs; parallel=true, kwargs...)
 
 Run windowed adaptive NUTS warm-up + sampling against the
 `LogDensityProblems`-compatible `lpdf`, returning a `NamedTuple` of
 posterior positions/gradients plus diagnostics. Multi-chain dispatch
-broadcasts over `rngs` and (optionally) per-chain log densities.
+broadcasts over `rngs` and (optionally) per-chain log densities. With one `rng`
+and `n_chains`, each chain's stream is seeded from `rng`, as in
+[`cooperative_warmup_mcmc`](@ref), and the result is a vector, for one chain too.
 
 The warm-up procedure is windowed and inspired by [Stan](https://mc-stan.org/docs/reference-manual/mcmc.html#automatic-parameter-tuning)'s
 and [nutpie](https://github.com/pymc-devs/nutpie)'s warm-up procedures, but differs in several important ways:
@@ -3650,7 +3655,12 @@ appended to the returned `posterior_position` (past
 `stepsize_adaptation_limit`, in the retained epoch): the exact gradient-cost
 denominator for min-ESS-per-evaluation over the draws the run keeps.
 """
-function adaptive_warmup_mcmc(rng, lpdf; scale_centering::Bool=false, kwargs...)
+function adaptive_warmup_mcmc(rng, lpdf; scale_centering::Bool=false, n_chains=nothing, kwargs...)
+    if !isnothing(n_chains)
+        n_chains isa Integer && n_chains >= 1 ||
+            throw(ArgumentError("`n_chains` must be an integer of at least 1, got $(repr(n_chains))"))
+        return adaptive_warmup_mcmc(_chain_streams(rng, n_chains), lpdf; scale_centering, kwargs...)
+    end
     _resolve_adaptation(get(kwargs, :adaptation, nothing), get(kwargs, :nonlinear_adapt, nothing),
         get(kwargs, :centering_schedule, nothing); scale_centering)
     scale_centering ? _scale_centered_warmup_mcmc(rng, lpdf; kwargs...) :
@@ -3733,6 +3743,7 @@ _adaptive_warmup_mcmc(
     # For monitoring purposes: Displays the progress and additional info
 ) = _with_blas_threads(blas_threads) do
     _check_kwargs(:adaptive_warmup_mcmc, kwargs)
+    _refuse_unsafe_concurrent_gradients(:adaptive_warmup_mcmc, (lpdf,), 1)
     # Validate explicit conflicts before an overwrite can remove checkpoints.
     checked_mode, nonlinear_adapt = _resolve_adaptation(adaptation, nonlinear_adapt, centering_schedule)
     resume || (adaptation = checked_mode)
@@ -3993,6 +4004,7 @@ resume_warmup_mcmc(lpdf, checkpoint_path;
     checkpoint_interval=nothing, stop_requested=nothing,
     n_draws=1000, stepsize_adaptation_limit=50, blas_threads=_DEFAULT_BLAS_THREADS, kwargs...
 ) = _with_blas_threads(blas_threads) do
+    _refuse_unsafe_concurrent_gradients(:resume_warmup_mcmc, (lpdf,), 1)
     control = _adaptive_checkpoint_control(stop_requested, checkpoint_interval, checkpoint_dir)
     payload = deserialize(checkpoint_path)
     with_progress(progress, n_draws+stepsize_adaptation_limit; description) do progress
@@ -4054,6 +4066,10 @@ ensurevector(x::AbstractVector, n) = begin
     @assert length(x) == n
     x
 end
+# One stream per chain, seeded from the one generator of a call. Unlike `seed + i`,
+# two calls with neighbouring seeds share no chain (decision `0m8p12j`, prong `rng`).
+_chain_streams(rng, n_chains) = [Random.Xoshiro(rand(rng, UInt64)) for _ in 1:n_chains]
+
 # Per-chain checkpoint subdirectory, so chains never collide on `cp_*.jls`.
 _chain_dir(::Nothing, i) = nothing
 _chain_dir(dir, i) = joinpath(dir, "chain_$i")
@@ -4117,6 +4133,8 @@ adaptive_warmup_mcmc(rngs::AbstractArray, lpdf; kwargs...) =
 adaptive_warmup_mcmc(rngs::AbstractArray, lpdfs::AbstractArray; parallel=true, progress=nothing,
 monitor_ess=!isnothing(progress), description="MCMC", init=missing, checkpoint_dir=nothing,
 blas_threads=_DEFAULT_BLAS_THREADS, kwargs...) = _with_blas_threads(blas_threads) do
+    # `n_chains` in particular, which each chain would take as its own number of chains.
+    _check_kwargs(:adaptive_warmup_mcmc, kwargs)
     _refuse_unsafe_concurrent_gradients(:adaptive_warmup_mcmc, lpdfs,
         parallel ? _concurrent_chains(length(rngs), length(rngs)) : 1)
     with_progress(progress, length(rngs); description) do progress

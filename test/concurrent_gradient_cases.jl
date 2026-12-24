@@ -95,4 +95,34 @@ function run_cases()
     end
 end
 
+# One default and one interactive thread: a single chain is not alone.
+function run_interactive_cases()
+    @testset "one chain with an unsafe reparametrization backend beside an interactive thread" begin
+        @test Threads.nthreads(:default) == 1 && Threads.nthreads(:interactive) == 1
+        mktempdir() do root
+            dir = joinpath(root, "run")
+            @test refused(() -> adaptive_warmup_mcmc(Xoshiro(1), unsafe(); RUN..., checkpoint_dir=dir))
+            @test refused(() -> adaptive_warmup_mcmc([Xoshiro(1)], unsafe(); RUN..., checkpoint_dir=dir))
+            @test refused(() -> completion_warmup_mcmc([Xoshiro(1)], unsafe(); RUN..., checkpoint_dir=dir))
+            @test refused(() -> cooperative_warmup_mcmc(Xoshiro(1), unsafe(); n_chains=1, n_draws=20,
+                nonlinear_adapt=false, init=INIT, checkpoint_dir=dir))
+            @test refused(() -> resume_warmup_mcmc(unsafe(), joinpath(root, "nothing.jls")))
+            @test refused(() -> stream_mcmc(Xoshiro(1), unsafe(), zeros(D);
+                path=dir, n_draws=2, metric=Diagonal(ones(D)), stepsize=0.5))
+            @test refused(() -> stream_mcmc(unsafe(); path=dir, n_draws=2, metric=Diagonal(ones(D)), stepsize=0.5))
+            state = FixedKernelNUTSState(Xoshiro(1), zeros(D); metric=Diagonal(ones(D)), stepsize=0.5)
+            @test refused(() -> fixed_kernel_nuts_step(state, unsafe()))
+            @test refused(() -> ContinuousNUTSState(Xoshiro(1), unsafe(); init=INIT))
+            continuous = ContinuousNUTSState(Xoshiro(1), Gaussian(D); init=INIT)
+            @test refused(() -> continuous_nuts_step(continuous, unsafe()))
+            @test !ispath(dir)
+        end
+        msg = refusal_message(() -> adaptive_warmup_mcmc(Xoshiro(1), unsafe(); RUN...))
+        @test occursin("1 interactive", msg) && occursin("`-t 1`", msg) && occursin("0.13.228", msg)
+        # An empty map takes no such gradient, and a plain density's is its own.
+        @test reached(() -> adaptive_warmup_mcmc(Xoshiro(1), empty_map(); RUN...))
+        @test size(adaptive_warmup_mcmc(Xoshiro(1), Gaussian(D); RUN...).posterior_position, 2) >= 20
+    end
+end
+
 end

@@ -111,13 +111,18 @@ _reverse_mode(::AutoEnzyme{Nothing}) = Enzyme.Reverse
 _reverse_mode(backend::AutoEnzyme{<:Enzyme.ReverseMode}) = backend.mode
 _reverse_mode(::AutoEnzyme) = nothing
 
-# Enzyme's own check of its concurrent-GC repair (`src/concurrent_gradients.jl`):
-# the pass that carries it exists from dogfood `72d5d25`. The defect is in how
-# Enzyme compiles a gradient, not in one mode, so every Enzyme backend asks.
+# Whether Enzyme carries its concurrent-GC repair (`src/concurrent_gradients.jl`).
+# The pass has one name on dogfood, from `72d5d25`, and another in registered
+# Enzyme, from 0.13.228. Ask for the pass, not the version: dogfood has numbered
+# itself 0.13.228 too. The defect is in how Enzyme compiles a gradient, not in one
+# mode, so every Enzyme backend asks.
+_has_safepoint_repair(compiler) = isdefined(compiler, :RestoreSafepointEffectsPass) ||
+    isdefined(compiler, :PreserveSafepointEffectsPass)
 WarmupHMC._unsafe_concurrent_gradients(::AutoEnzyme) =
-    isdefined(Enzyme.Compiler, :RestoreSafepointEffectsPass) ? nothing :
+    _has_safepoint_repair(Enzyme.Compiler) ? nothing :
     "This Enzyme ($(pkgversion(Enzyme)), loaded from $(pkgdir(Enzyme))) lacks the " *
-    "concurrent-GC repair: `Enzyme.Compiler.RestoreSafepointEffectsPass` is not defined."
+    "concurrent-GC repair: neither `Enzyme.Compiler.RestoreSafepointEffectsPass` nor " *
+    "`Enzyme.Compiler.PreserveSafepointEffectsPass` is defined."
 
 # Enzyme's own check of the repair that a chain with scale-dependent controls needs.
 # On Julia 1.10 the sweep below reaches `chain.curves` through a call dispatched at

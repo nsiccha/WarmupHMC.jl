@@ -68,12 +68,13 @@ julia --project=web/app .github/scripts/instantiate.jl
 
 The page discovers the package's TestItems and runs selections in separate Julia
 processes. Its exact keys use repository-relative paths, for example
-`test/compat.jl::Compat`; repeated keys select a batch. Both the package runner
-and the standalone `web/src/test` runner accept repeated `--htmxo-test=<key>`
-arguments and reject unknown selections. Their shared exact-key parsing and
-validation comes from SelectiveTests 0.1.1 or later, declared in both test
-environments. The web runner retains its local name, tag and file filters and
-`--list` catalog output; these filters intersect with exact selections.
+`--htmxo-test=test/compat.jl::Compat`; repeated keys select a batch. The package
+runner and the standalone `web/src/test` runner both call
+`SelectiveTests.run_test_items` (0.1.2 or later, declared in both test
+environments), so both also take `--file`, `--name`, `--tag`, `--skip-tag` and
+`--list`, and refuse an unknown or empty selection before any item runs. The web
+runner's keys and files are relative to `web/src/test`; it matches a part of a
+name or path, and several `--tag`s must all hold.
 
 On a recognized `Pkg.test` sandbox setup failure, HTMXObjects retries the same
 selection with `--project=test`. Keep that test environment instantiated even

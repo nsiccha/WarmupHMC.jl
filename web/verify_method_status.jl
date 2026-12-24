@@ -1,6 +1,7 @@
 # Verify what the dashboard reports about a method's run: that a failure shows as
-# one without running again, that clearing a result clears its status, and that
-# "Final centering" is the adapted centering after a restart.
+# one without running again, that clearing a result clears its status, that the
+# routes which clear answer, and that "Final centering" is the adapted centering
+# after a restart.
 #
 #     julia --project=web web/verify_method_status.jl
 #
@@ -12,6 +13,7 @@ ENV["WHMC_CACHE_DIR"] = mktempdir()
 
 using WarmupHMCWeb
 using WarmupHMCWeb: AppContext, WhmcAppData, clear_method!, remake, run_method!, value_status
+using HTMXObjects: dispatch
 import WarmupHMCWeb.LogDensityProblems as LDP
 
 const NAME = Symbol("eight_schools-eight_schools_centered")
@@ -64,6 +66,10 @@ check("another method is still unstarted", broken.result(:sample).status == :uns
 check("running it again throws again", throws(() -> run_method!(broken, :compile)))
 check("a new process does not know the failure",
       started(nothing).result(:compile).status == :unstarted)
+clear_method!(broken, :compile)
+check("is unstarted once cleared", broken.result(:compile).status == :unstarted)
+check("its cell no longer says FAIL",
+      !occursin("FAIL", string(broken.result(:compile).status_cell(root))))
 
 println("\nA failed reparam run:")
 before = string(broken.reparam.section(root))
@@ -80,6 +86,13 @@ run_method!(working, :compile)
 check("is ready after its run", working.result(:compile).status == :ready)
 clear_method!(working, :compile)
 check("is unstarted once cleared", working.result(:compile).status == :unstarted)
+
+println("\nThe routes that clear:")
+clearing(path) = dispatch(:DELETE, path; operation_policy=:blocking)
+cleared = clearing("/posteriors/$NAME/result/compile/caches")
+check("one method's result", cleared.status == 200 &&
+      occursin("Cleared compile cache for $NAME", String(cleared.body)))
+check("everything in memory", clearing("/caches").status == 200)
 
 println("\nThe centering:")
 centerings(spec) = [(idx, v.source.c) for (idx, v) in spec.pairs]

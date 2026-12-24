@@ -678,8 +678,9 @@ end
     end
 
     # Drop all in-memory caches on the singleton appdata when an explicit
-    # refresh is needed.
-    @delete cache() = (clear_mem_caches!(__appdata__); "ok")
+    # refresh is needed. Not named `cache`: every DynamicObjects struct has a
+    # field `cache`, which hides a route of that name, so the request fails.
+    @delete caches() = (clear_mem_caches!(__appdata__); "ok")
 
     # Per-posterior view: routes mounted under /posteriors/<name>/…
     # `__parent__` is the app root here; every link inside a posterior's
@@ -696,7 +697,7 @@ end
         # GET /posteriors/<name>/detail — the table row's lazily loaded detail.
         @get detail() = __appdata__.posterior(name).detail_body(__parent__)
 
-        # Per-(name, method) actions: /posteriors/<name>/result/<method>/{run,cache}
+        # Per-(name, method) actions: /posteriors/<name>/result/<method>/{run,caches}
         @include result(method::Symbol) = begin
             # POST /posteriors/<name>/result/<method>/run — (re)compute that result.
             # `:reparam` returns its own section (its link sits in the detail);
@@ -709,7 +710,7 @@ end
                 method == :reparam ? p.reparam.section(root) :
                     root.posterior_table(String(name))
             end
-            @delete cache() = clear_method!(__appdata__.posterior(name), method)
+            @delete caches() = clear_method!(__appdata__.posterior(name), method)
         end
     end
 

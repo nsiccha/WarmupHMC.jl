@@ -36,8 +36,8 @@ Treebars = "e1e568c4-3a56-40a4-95fa-9b9c6c16fccb"
 WarmupHMC = "60658175-6863-4866-a322-ab51a11c0cfe"
 
 [compat]
-DynamicObjects = "0.5.42"
-HTMXObjects = "0.1.255"
+DynamicObjects = "0.5.84"
+HTMXObjects = "0.1.333"
 PosteriorDB = "0.7.2"
 PrecompileTools = "1"
 

@@ -64,6 +64,10 @@ check("another method is still unstarted", broken.result(:sample).status == :uns
 check("running it again throws again", throws(() -> run_method!(broken, :compile)))
 check("a new process does not know the failure",
       started(nothing).result(:compile).status == :unstarted)
+clear_method!(broken, :compile)
+check("is unstarted once cleared", broken.result(:compile).status == :unstarted)
+check("its cell no longer says FAIL",
+      !occursin("FAIL", string(broken.result(:compile).status_cell(root))))
 
 println("\nA failed reparam run:")
 before = string(broken.reparam.section(root))

@@ -2,7 +2,7 @@
 
 julia_version = "1.10.12"
 manifest_format = "2.0"
-project_hash = "abd57eecca5d64af7e0753dece6ec118380fd7fc"
+project_hash = "288971dd97a3bb3e0161c66663dbeb963ba60a20"
 
 [[deps.ADTypes]]
 deps = ["PrecompileTools"]
@@ -201,9 +201,17 @@ git-tree-sha1 = "970758a3d591a2a5c2a907c53f2e2f8c1b1d3537"
 uuid = "944b1d66-785c-5afd-91f1-9de20f533193"
 version = "0.7.9"
 
+[[deps.CodecZstd]]
+deps = ["TranscodingStreams", "Zstd_jll"]
+git-tree-sha1 = "da54a6cd93c54950c15adf1d336cfd7d71f51a56"
+uuid = "6b39b394-51ab-5f42-8807-6242bab2b4c2"
+version = "0.8.7"
+
 [[deps.CommonMark]]
 deps = ["PrecompileTools"]
-git-tree-sha1 = "7c8fe02c7eb6fe22e89d3990123a2a931ca8fcfb"
+git-tree-sha1 = "071e10eb5062e60415fa8e7feb7bb2aafd2e3278"
+repo-rev = "8d2d08a9c65c9b6cebc4ffecf0ac9b1a13be64c7"
+repo-url = "https://github.com/nsiccha/CommonMark.jl.git"
 uuid = "a80b9123-70ca-4bc0-993e-6e3bcb318db6"
 version = "1.0.4"
 weakdeps = ["Markdown", "MarkdownAST"]
@@ -405,12 +413,12 @@ uuid = "bbc10e6e-7c05-544b-b16e-64fede858acb"
 version = "3.6.2"
 
 [[deps.DynamicObjects]]
-deps = ["Malt", "Mmap", "OrderedCollections", "PrecompileTools", "SHA", "ScopedValues", "Serialization", "Treebars"]
-git-tree-sha1 = "d92fbc8a489c6f2640cf77fb6c7ae50215a7c415"
-repo-rev = "13f0ebc0a3a7dc9632560b85d05af767f8895cc1"
+deps = ["FileWatching", "Malt", "MappedArrays", "Mmap", "OrderedCollections", "PrecompileTools", "SHA", "ScopedValues", "Serialization", "Treebars"]
+git-tree-sha1 = "4697e696c4863f10cf98b57d0c0609f518908713"
+repo-rev = "51e6d38f893826079eef287c99d7396fb146e4e1"
 repo-url = "https://github.com/nsiccha/DynamicObjects.jl.git"
 uuid = "23d02862-63fe-4c6e-8fdb-1d52cbbd39d5"
-version = "0.5.57"
+version = "0.5.84"
 
     [deps.DynamicObjects.extensions]
     DataFramesArrowExt = ["Arrow", "DataFrames"]
@@ -632,19 +640,19 @@ version = "2.56.0+0"
 
 [[deps.HTMX]]
 deps = ["Markdown", "OrderedCollections", "PrecompileTools", "ScopedValues"]
-git-tree-sha1 = "9f8e5c0dbe97f5c52762929080ee3e4cd39deb1e"
-repo-rev = "f8c2376e18e3aeab72ff20418652a1bc7a0c91e9"
+git-tree-sha1 = "339cbcd84d9b157b7a5de6b32230ea34e1ee0340"
+repo-rev = "d6c162053b3ec281d38359648142c1bbc2ac09f7"
 repo-url = "https://github.com/nsiccha/HTMX.jl.git"
 uuid = "27f3e1ef-6ef8-44dc-9e9a-2fb23ed44e83"
-version = "1.4.7"
+version = "1.4.14"
 
 [[deps.HTMXObjects]]
-deps = ["Base64", "CodecZlib", "CommonMark", "Dates", "DynamicObjects", "FileWatching", "HTMX", "HTTP", "IntervalSets", "JSON", "LazyArtifacts", "LibGit2", "MIMEs", "Markdown", "PrecompileTools", "REPL", "Random", "SHA", "ScopedValues", "Sockets", "Tables"]
-git-tree-sha1 = "7a029f867871e3852d223a285a1a2ff3893a1bf1"
-repo-rev = "2b300cc98bcd61fd519d16975b041c3443dda433"
+deps = ["Base64", "CodecZlib", "CodecZstd", "CommonMark", "Dates", "DynamicObjects", "FileWatching", "HTMX", "HTTP", "IntervalSets", "JSON", "LazyArtifacts", "LibGit2", "MIMEs", "Markdown", "PrecompileTools", "REPL", "Random", "SHA", "ScopedValues", "Sockets", "Tables"]
+git-tree-sha1 = "c98e3acaa1b4fc3c087b42faabd99020f636a8d8"
+repo-rev = "390f35c43e19666cd460bfd4b182c4816a6f6080"
 repo-url = "https://github.com/nsiccha/HTMXObjects.jl.git"
 uuid = "b12ef442-5798-4353-80f3-9562b03a0cb6"
-version = "0.1.255"
+version = "0.1.336"
 weakdeps = ["Treebars"]
 
     [deps.HTMXObjects.extensions]
@@ -897,9 +905,16 @@ version = "0.5.17"
 
 [[deps.Malt]]
 deps = ["Distributed", "Logging", "RelocatableFolders", "Serialization", "Sockets"]
-git-tree-sha1 = "3b0e05e491f2b32da90009fc6669ab8281d64533"
+git-tree-sha1 = "7ec84d85a91b2adb63381898bc543b64deb66fa0"
+repo-rev = "ca7ef5b85aba45fd4bae96fefb79195159dff9a3"
+repo-url = "https://github.com/nsiccha/Malt.jl.git"
 uuid = "36869731-bdee-424d-aa32-cab38c994e3b"
 version = "1.5.0"
+
+[[deps.MappedArrays]]
+git-tree-sha1 = "0ee4497a4e80dbd29c058fcee6493f5219556f40"
+uuid = "dbb5928d-eab1-5f90-85c2-b9b0edb7c900"
+version = "0.4.3"
 
 [[deps.Markdown]]
 deps = ["Base64"]
@@ -1816,7 +1831,7 @@ version = "0.4.1"
 deps = ["CRC32c", "Dates", "DifferentiationInterface", "Distributions", "DynamicHMC", "ElasticArrays", "FillArrays", "InverseFunctions", "JSON", "LinearAlgebra", "LogDensityProblems", "LogExpFunctions", "MCMCDiagnosticTools", "Mmap", "NearestNeighbors", "OnlineStatsBase", "OptimizationBase", "OptimizationOptimJL", "Pathfinder", "PrecompileTools", "Random", "RecipesBase", "ReparametrizableDistributions", "SciMLBase", "SciMLOperators", "Serialization", "SparseConnectivityTracer", "Statistics", "StatsBase", "TSVD", "Treebars"]
 path = "../.."
 uuid = "60658175-6863-4866-a322-ab51a11c0cfe"
-version = "0.3.57"
+version = "0.3.60"
 
     [deps.WarmupHMC.extensions]
     WarmupHMCEnzymeExt = "Enzyme"
@@ -1842,6 +1857,12 @@ version = "0.10.1"
 deps = ["Libdl"]
 uuid = "83775a58-1f1d-513f-b197-d71354ab007a"
 version = "1.2.13+1"
+
+[[deps.Zstd_jll]]
+deps = ["Artifacts", "JLLWrappers", "Libdl"]
+git-tree-sha1 = "d8ddbe9d8bcde5bde9aa55c26020e6f53683fba6"
+uuid = "3161d3a3-bdf6-5164-811a-617609db77b4"
+version = "1.6.0+1"
 
 [[deps.libblastrampoline_jll]]
 deps = ["Artifacts", "Libdl"]

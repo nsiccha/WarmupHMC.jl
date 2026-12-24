@@ -72,6 +72,24 @@ end
     end
 end
 
+@testset "the failing iterate is the one of the fit's own history length" begin
+    # With 12 curvature pairs other starts fail than with the default 6, and at
+    # other iterates, so the search has to fit with the length the run used.
+    history_length = 12
+    failing_12 = filter(x0 -> quietly(() -> throws_posdef(() -> plain(x0, Xoshiro(2); history_length))), starts)
+    @test !isempty(failing_12)
+    for x0 in failing_12
+        f = quietly(() -> WarmupHMC._first_unfactorizable_iterate(problem;
+            rng=Xoshiro(2), init=x0, callback=no_progress, maxiters=100, history_length))
+        @test f isa Int
+        f isa Int || continue
+        stops_at(maxiters) = quietly(() -> throws_posdef(() -> WarmupHMC.mypathfinder(problem;
+            rng=Xoshiro(2), init=x0, maxiters, history_length)))
+        @test stops_at(f)
+        @test !stops_at(f - 1)
+    end
+end
+
 @testset "a start that fits is untouched ($(keys(kw)))" for kw in trace_modes
     for x0 in fitting
         result = quietly(() -> refit(x0, Xoshiro(3); kw...))

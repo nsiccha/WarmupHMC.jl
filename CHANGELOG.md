@@ -16,8 +16,11 @@ refer to that version's tree.
 - With `linear_restart_source=:nuts_weighted` or `:all_good_leaves`, a warm-up
   restart by a health gate no longer multiplies the diagonal metric by a leftover
   gradient. The default `:halo` was not affected.
-- `completion_warmup_mcmc(...; resume=true)` no longer restarts a chain that the
-  quorum had left out in the middle of a warm-up window.
+- `completion_warmup_mcmc(...; resume=true)` now also judges a chain that was
+  left out in the middle of a warm-up window, by the last two windows it
+  completed. Before, only a checkpoint at a window boundary was judged, and such
+  a chain was always restarted. As before, the check needs a sibling whose
+  checkpoint holds draws.
 - After a resume, the progress lines count transitions and gradient evaluations
   per second from the resume. Before, they divided the totals of the whole run by
   the time since the resume.

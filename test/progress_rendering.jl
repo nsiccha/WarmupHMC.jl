@@ -128,7 +128,8 @@ end
 
     target = DiagGaussian(zeros(2), [1.0, 2.0])
     # `chain` as it stands `seconds` after its start, with `n` transitions and
-    # `10n` evaluations since then.
+    # `10n` evaluations since then. The label reads the clock, so compiling it
+    # counts too: `seconds` is long enough for that not to show in two digits.
     function labels(chain, n, seconds)
         chain.total_transition_counter += n
         chain.total_evaluation_counter += 10n
@@ -149,10 +150,10 @@ end
             state = WarmupHMC.restore_state(payload, target, nothing; n_draws=200)
             before = state.total_transition_counter
             @test before > 100
-            transitions, evaluations = labels(state, 50, 10)
+            transitions, evaluations = labels(state, 50_000, 10_000)
             # The total is the whole run's; the rate is this call's.
-            @test startswith(transitions, "$(before + 50),")
-            @test occursin("50 since the resume", transitions)
+            @test startswith(transitions, "$(before + 50_000),")
+            @test occursin(" 50000 since the resume", transitions)
             @test occursin(rate(5.0), transitions)
             @test occursin(rate(50.0), evaluations)
         end
@@ -167,7 +168,7 @@ end
                 (; n_draws=60, stepsize_adaptation_limit=50, monitor_ess=false);
                 progress=nothing, adapt_centering=false, geometry_current=true)
             @test payload.total_transition_counter > 60
-            transitions, evaluations = labels(chain, 50, 10)
+            transitions, evaluations = labels(chain, 50_000, 10_000)
             @test occursin(rate(5.0), transitions)
             @test occursin(rate(50.0), evaluations)
         end

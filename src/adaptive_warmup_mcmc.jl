@@ -3548,9 +3548,10 @@ independent adaptation, or `fill(lpdf, n)` to deliberately share one object.
   source; set to `:stepsize` to use step-size exposure. `:halo` requires
   `:unit`, because it has no trajectory weights to modify.
 * `linear_metric_fallback=true` — for an opt-in running estimator, if a restart
-  keeps the diagonal family and nonlinear parametrization unchanged, apply the
-  running transformed marginal correction to that diagonal metric. Other
-  families continue to use their ordinary halo fit.
+  at the end of a window's evaluation budget keeps the diagonal family and
+  nonlinear parametrization unchanged, apply the running transformed marginal
+  correction to that diagonal metric. Other families, and a restart by a health
+  gate before the budget is spent, use their ordinary halo fit.
 * `progress=nothing`, `description="MCMC"`, `monitor_ess` — progress and
   diagnostic reporting via Treebars. `Treebars.request_interrupt!` on the node
   passed here (or on one chain's node, or an ancestor) stops the affected

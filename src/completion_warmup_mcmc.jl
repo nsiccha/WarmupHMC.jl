@@ -952,8 +952,9 @@ before reaching `n_draws`.
 WarmupHMC does not move it back; rerun it from another start if it is needed.
 Its `completion.chains` entry records its latest window-boundary `stepsize`, the
 `reference_stepsize` it was judged by, and no `divergent_fraction`. On resume, a
-partial checkpoint written at a window boundary, with the previous window's
-checkpoint beside it, is judged the same way before its slot restarts.
+partial checkpoint is judged the same way before its slot restarts, by the last
+two windows it completed. That needs their `cp_window_<n>.jls` files, and a
+sibling whose checkpoint holds draws to compare with.
 `stuck_stepsize_ratio=Inf`, `max_admitted_divergent_fraction=1` and
 `max_admitted_log_mass_gap=Inf` switch the checks off (the first switches off
 the warm-up check too).

@@ -89,13 +89,13 @@ Fail the docs build if a figure's emitted spec has lost the per-model dimension.
 
 The defect this guards is the one described above, and the reason it needs a
 guard rather than a comment is that it has **no visible symptom in the build**:
-the collapsed spec is valid Vega-Lite, `aov_figure` renders it, the page ships,
+the collapsed spec is valid Vega-Lite, it renders, the page ships,
 and the figure looks like a normal six-interval comparison — just of the wrong
 thing. Nothing downstream can tell that the interval labelled
 `warmuphmc_adaptive_centering` is now pooled over every model in the matrix.
 
 So the check is on the *emitted spec*, not on the mapping call: it re-reads what
-`aov_figure` will publish and compares `data.values` against the (model, arm)
+the page publishes and compares `data.values` against the (model, arm)
 pairs the rows actually contain. Pairs rather than a product, so a model that
 lost an arm to a failure narrows the expectation instead of failing the build.
 """

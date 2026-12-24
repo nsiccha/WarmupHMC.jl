@@ -1,5 +1,5 @@
 # Definitions-only derivation layer for `adaptive_centering_fixed_c_run.jl`.
-# Loaded by Documenter through `bench/tables.jl`; do not add driver code here.
+# Definitions only; do not add driver code here.
 
 import Statistics
 

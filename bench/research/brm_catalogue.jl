@@ -1,5 +1,5 @@
 # Definitions-only derivation layer for `run_brm_catalogue_benchmark.jl`.
-# Loaded by Documenter through `bench/tables.jl`; do not add driver code here.
+# Definitions only; do not add driver code here.
 #
 # Nothing here may import BayesianRegressionModels, StanBlocks or BridgeStan.
 # This file runs inside the lightweight docs environment, which deliberately
@@ -247,8 +247,8 @@ end
 """
 An inventory row key as a table cell — backticked, because a bare one corrupts.
 
-`md_table` runs every cell through `md_cell`, which *parses* it as markdown so a
-cell can legitimately carry code spans and links. Julia's markdown parser treats
+Table cells are parsed as markdown, so that a cell can legitimately carry code
+spans and links. Julia's markdown parser treats
 INTRAWORD `_` as emphasis, so a key with two or more underscores is silently
 rewritten: measured through `Markdown.parse`, `bambi:predict_new_groups` renders
 as `bambi:predict*new*groups` and `mixed_models_jl:penicillin_crossed` as

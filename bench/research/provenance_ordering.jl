@@ -41,8 +41,7 @@
 #
 # The pair `(worktree_dirty = true, src_dirty = false)` is its signature: the
 # shape dirties the results path and can never dirty `src/`. That is a
-# detector on the ARTIFACTS, and `bench/tables.jl:provenance` reads it to
-# narrow the caption. It is not a detector on the SOURCE, because a harness
+# detector on the ARTIFACTS. It is not a detector on the SOURCE, because a harness
 # whose artifact is not yet committed produces the pair on nobody's disk. This
 # check is the source-side half, and the two do not overlap.
 #

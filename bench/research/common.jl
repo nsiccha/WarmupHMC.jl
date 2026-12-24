@@ -145,11 +145,9 @@ prints nothing immediately before the `open` and ` M <path>` from inside it.
 
 Three properties make this worth a section rather than a line:
 
-* It fails toward a strong FALSE claim. `bench/tables.jl:provenance` turns the
-  flag into a sentence telling the reader the revision named beside it is not
-  the code that ran — printed over a measurement that was clean. Read that
-  function for what it renders rather than trusting a quotation here; it now
-  branches on `src_dirty`, and the wording moved when it did.
+* It fails toward a strong FALSE claim: the flag tells the reader that the
+  revision named beside it is not the code that ran, over a measurement that
+  was clean.
 * It is invisible until the second run. The first write creates an UNTRACKED
   file, which `--untracked-files=no` deliberately ignores, so a new harness
   looks correct and starts lying only once its artifact is committed.
@@ -165,8 +163,7 @@ It dirties the results path and can never dirty `src/`, so it produces the
 pair `worktree_dirty = true, src_dirty = false` and no other. That does not
 prove the bug fired — an unrelated edit outside `src/` gives the same pair —
 but it bounds the damage unconditionally: the recorded SHA does describe the
-package source that ran. `bench/tables.jl:provenance` reads both flags and
-narrows the caption accordingly.
+package source that ran.
 
 `results/prep_cost.json` is the only artifact in the repo carrying that pair,
 and there the bug is not merely possible: the file was already tracked at its

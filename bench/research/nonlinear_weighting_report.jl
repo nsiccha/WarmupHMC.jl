@@ -2,9 +2,8 @@
 #
 #   julia --project=bench/research bench/research/nonlinear_weighting_report.jl [rows.json]
 #
-# Separate from `nonlinear_weighting.jl` because that file is `load_harness`ed
-# into the docs build, where anything running at include time -- reading ARGS,
-# writing a file -- would run during the build. All the derivation lives there;
+# Separate from `nonlinear_weighting.jl`, which holds definitions only so that
+# including it reads no ARGS and writes no file. All the derivation lives there;
 # this is only the part that acts.
 #
 # Separate from `nonlinear_weighting_run.jl` because that one re-measures: it

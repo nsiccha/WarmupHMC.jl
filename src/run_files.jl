@@ -57,6 +57,64 @@ _write_json(path, pairs) = begin
     nothing
 end
 
+# --- Run key -------------------------------------------------------------------
+#
+# A checkpoint holds neither the model nor the data, so a resume cannot see that they
+# changed. `run_key` is the caller's name for both, saved with the run and compared
+# before a resume reads anything else from it.
+
+_validate_run_key(::Nothing) = nothing
+_validate_run_key(key::AbstractString) = isempty(key) ?
+    throw(ArgumentError("`run_key` must not be empty; omit it for a run without a key")) : String(key)
+_validate_run_key(key) = throw(ArgumentError(
+    "`run_key` must be a string that names the model and its data, such as a hash of both; got $(typeof(key))"))
+
+# The key the run `saved` keeps when it resumes. One saved without a key gains none,
+# because nothing says which model it belongs to.
+function _check_run_key(saved, key, source)
+    key = _validate_run_key(key)
+    _refuse_other_run_key(saved, key, source)
+    saved_key = get(saved, :run_key, nothing)
+    isnothing(saved_key) && !isnothing(key) &&
+        @warn "$(repr(source)) was saved without a `run_key`, so whether it belongs to this " *
+            "model and data ($(repr(key))) cannot be checked. Resuming it anyway."
+    saved_key
+end
+
+function _refuse_other_run_key(saved, key, source)
+    saved_key = get(saved, :run_key, nothing)
+    isnothing(saved_key) || saved_key == key || throw(ArgumentError(
+        "$(repr(source)) belongs to run_key=$(repr(saved_key)), but this call " *
+        (isnothing(key) ? "passes no `run_key`" : "has run_key=$(repr(key))") *
+        ". Resume it with the model and data it was started with, or use another directory " *
+        "(or `overwrite=true`) for the new ones."))
+end
+
+# Every chain's key, before any chain writes. The chains of one directory can belong to
+# different runs: `overwrite=true` with fewer chains leaves the other chains' files.
+function _refuse_other_run_keys(files, key)
+    key = _validate_run_key(key)
+    for file in files
+        isfile(file) && _refuse_other_run_key(deserialize(file), key, file)
+    end
+end
+
+# --- Numbered window checkpoints -------------------------------------------------
+
+# A completion resume reads the last two windows (`_warming_stepsizes`).
+_validate_keep_windows(::Nothing) = nothing
+_validate_keep_windows(n) = n isa Integer && !(n isa Bool) && n >= 2 ? Int(n) : throw(ArgumentError(
+    "`keep_windows` must be `nothing`, which keeps every window checkpoint, or an integer of at least 2; got $(repr(n))"))
+
+# Delete the numbered checkpoints of `dir` older than the `keep` newest, `latest` included.
+_prune_windows(dir, latest, ::Nothing) = nothing
+function _prune_windows(dir, latest, keep)
+    for file in readdir(dir)
+        window = match(r"^cp_window_(\d+)\.jls$", file)
+        isnothing(window) || parse(Int, window[1]) > latest - keep || rm(joinpath(dir, file))
+    end
+end
+
 """
     checkpoint_schema_version() -> Int
 

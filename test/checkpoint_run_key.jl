@@ -66,7 +66,7 @@
             run(3; n_draws=100, run_key="a")
             run(2; n_draws=100, run_key="b", overwrite=true)
             refused(() -> run(3; n_draws=200, resume=true, run_key="b"), dir, "chain_3", "\"a\"", "\"b\"")
-            refused(() -> resume_warmup_mcmc(fill(target, 3), dir; checkpoint_dir=dir, n_draws=200, parallel, run_key="b"),
+            refused(() -> resume_warmup_mcmc(fill(target, 3), dir; checkpoint_dir=dir, parallel, run_key="b"),
                 dir, "chain_3", "\"a\"", "\"b\"")
             refused(() -> run(2; n_draws=200, resume=true), dir, "chain_1", "\"b\"")
             @test all(r -> size(r.posterior_position, 2) >= 200, run(2; n_draws=200, resume=true, run_key="b"))

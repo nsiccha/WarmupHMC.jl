@@ -5,6 +5,22 @@ Notable changes to WarmupHMC.jl. The public compatibility boundary is in
 Released entries describe the version that shipped; historical paths below
 refer to that version's tree.
 
+## 0.3.58
+
+- `run_key="..."` in all three samplers names the model and data of a run. It is
+  saved with the checkpoints, and `resume=true` refuses a run saved under another
+  key, a finished completion run included. Without a key nothing changes: a
+  resume cannot see that the model or the data changed, and continues, or
+  returns, the old draws. A run saved without a key resumes with a warning.
+- `keep_windows=n` in all three samplers keeps only the `n` newest numbered window
+  checkpoints of each chain (at least 2). The default keeps all of them.
+- `init=[0.1, 0.2, ...]`, a vector of numbers, is now one starting position for
+  every chain in `adaptive_warmup_mcmc` and `completion_warmup_mcmc` too, as in
+  `cooperative_warmup_mcmc`. Before, with as many numbers as chains, chain `i`
+  started at random within `±init[i]`; otherwise the call failed. For one range per
+  chain, pass the starts themselves. A per-chain vector of the wrong length now
+  raises an `ArgumentError` that says so.
+
 ## 0.3.57
 
 - A dense matrix given as `init.scale` now works with the default adaptation.

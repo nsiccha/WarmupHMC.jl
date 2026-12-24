@@ -57,6 +57,52 @@ _write_json(path, pairs) = begin
     nothing
 end
 
+# --- Run key -------------------------------------------------------------------
+#
+# A checkpoint holds neither the model nor the data, so a resume cannot see that they
+# changed. `run_key` is the caller's name for both, saved with the run and compared
+# before a resume reads anything else from it.
+
+_validate_run_key(::Nothing) = nothing
+_validate_run_key(key::AbstractString) = isempty(key) ?
+    throw(ArgumentError("`run_key` must not be empty; omit it for a run without a key")) : String(key)
+_validate_run_key(key) = throw(ArgumentError(
+    "`run_key` must be a string that names the model and its data, such as a hash of both; got $(typeof(key))"))
+
+# Refuse to resume the run `saved` under another key. Returns the key the run keeps: one
+# saved without a key gains none, because nothing says which model it belongs to.
+function _check_run_key(saved, key, source)
+    key = _validate_run_key(key)
+    saved_key = get(saved, :run_key, nothing)
+    saved_key == key && return saved_key
+    if isnothing(saved_key)
+        @warn "$(repr(source)) was saved without a `run_key`, so whether it belongs to this " *
+            "model and data ($(repr(key))) cannot be checked. Resuming it anyway."
+        return nothing
+    end
+    throw(ArgumentError(
+        "$(repr(source)) belongs to run_key=$(repr(saved_key)), but this call " *
+        (isnothing(key) ? "passes no `run_key`" : "has run_key=$(repr(key))") *
+        ". Resume it with the model and data it was started with, or use another directory " *
+        "(or `overwrite=true`) for the new ones."))
+end
+
+# --- Numbered window checkpoints -------------------------------------------------
+
+# A completion resume reads the last two windows (`_warming_stepsizes`).
+_validate_keep_windows(::Nothing) = nothing
+_validate_keep_windows(n) = n isa Integer && !(n isa Bool) && n >= 2 ? Int(n) : throw(ArgumentError(
+    "`keep_windows` must be `nothing`, which keeps every window checkpoint, or an integer of at least 2; got $(repr(n))"))
+
+# Delete the numbered checkpoints of `dir` older than the `keep` newest, `latest` included.
+_prune_windows(dir, latest, ::Nothing) = nothing
+function _prune_windows(dir, latest, keep)
+    for file in readdir(dir)
+        window = match(r"^cp_window_(\d+)\.jls$", file)
+        isnothing(window) || parse(Int, window[1]) > latest - keep || rm(joinpath(dir, file))
+    end
+end
+
 """
     checkpoint_schema_version() -> Int
 

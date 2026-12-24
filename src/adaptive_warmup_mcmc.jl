@@ -1257,6 +1257,8 @@ Base.@kwdef mutable struct AWMState{L,K,A,DA,P,R,RL,NR,SO,EO,VP,VG,TA,POS,PG,SS,
     start_time::UInt64 = time_ns()
     # Transitions and evaluations before `start_time` (`_resumed_counts`).
     resumed_counts::NTuple{2,Int} = (0, 0)
+    # What the caller says this run's model and data are (`_check_run_key`).
+    run_key::Union{Nothing,String} = nothing
     # ── dynamic (mutated during warm-up) ──
     rng::R
     recording_lpdf::RL
@@ -2419,6 +2421,7 @@ checkpoint_payload(state::AWMState) = (;
                    state.window_in_progress ? 3 : checkpoint_schema_version(),
     _centering_checkpoint(state.recording_lpdf.leaves)...,
     sampler=:adaptive,
+    state.run_key,
     state.adaptation,
     state.dimension,
     halo_position=state.recording_lpdf.halo_position,
@@ -2465,8 +2468,8 @@ checkpoint_payload(state::AWMState) = (;
 # which is what `resume_warmup_mcmc` reads by default: a plain `serialize`
 # straight to that path leaves it corrupt if the process dies mid-write, i.e.
 # exactly the crash the checkpoint exists to survive.
-_write_checkpoint(::Nothing, state::AWMState, stage::Symbol) = nothing
-_write_checkpoint(dir, state::AWMState, stage::Symbol) = begin
+_write_checkpoint(::Nothing, state::AWMState, stage::Symbol; keep_windows=nothing) = nothing
+_write_checkpoint(dir, state::AWMState, stage::Symbol; keep_windows=nothing) = begin
     mkpath(dir)
     payload = checkpoint_payload(state)
     if stage !== :transition
@@ -2474,6 +2477,7 @@ _write_checkpoint(dir, state::AWMState, stage::Symbol) = begin
         _atomic_serialize(joinpath(dir, name), payload)
     end
     _atomic_serialize(joinpath(dir, "cp_latest.jls"), payload)
+    stage === :window && _prune_windows(dir, state.outer_counter, keep_windows)
     nothing
 end
 
@@ -2516,12 +2520,12 @@ function _poll_adaptive_control!(control::AdaptiveCheckpointControl, state::AWMS
 end
 
 # Shared by the sampler and the deprecated file-based resume entry point.
-function _run_adaptive_windows!(state, callback, checkpoint_dir, control)
+function _run_adaptive_windows!(state, callback, checkpoint_dir, control; keep_windows=nothing)
     while size(state.recording_lpdf.posterior_position, 2) < state.n_draws
         _poll_adaptive_control!(control, state) && break
         run_outer_iteration!(state, control)
         state.window_in_progress && break  # checkpointed stop inside the window
-        _write_checkpoint(checkpoint_dir, state, :window)
+        _write_checkpoint(checkpoint_dir, state, :window; keep_windows)
         _checkpoint_saved!(control)
         _stop_requested(callback, state, :window) && break
     end
@@ -3344,8 +3348,9 @@ Requirements and limits:
 * `missing` (default) — random `Uniform(-2, +2)` start, then Pathfinder.
 * a `Real` — random `Uniform(-init, +init)` start, then Pathfinder.
 * a `Distribution` — sample from it, then Pathfinder.
-* an `AbstractVector` — use as the unconstrained starting position, then
-  Pathfinder.
+* an `AbstractVector` of numbers — use as the unconstrained starting position,
+  then Pathfinder. With several chains, every chain starts there. Any other
+  vector holds one `init` per chain.
 * a `PathfinderResult` — take the first draw, skip running Pathfinder.
 * a `NamedTuple` — interpret as a pre-built initialization and skip
   Pathfinder entirely. The required keys are `position`, an unconstrained
@@ -3589,6 +3594,14 @@ off, and with them off the run is byte-for-byte identical to the plain sampler.
   layout before installing controls, even for an empty pair vector. Rebuild
   the same model, data and accessor functions. The multi-chain method
   writes chain `i` under `path/chain_<i>/`.
+* **`run_key="..."`** names the model and data the run belongs to, for example a
+  hash of the model source and the data. A checkpoint does not hold either, so
+  without a key a resume after a change continues the old draws on the new
+  model. The key is saved with the checkpoint, and `resume=true` refuses another
+  key, or none. A checkpoint saved without a key still resumes, with a warning
+  that nothing could be compared.
+* **`keep_windows=n`** (at least 2) keeps only the `n` newest `cp_window_<k>.jls`
+  files of each chain. The default `nothing` keeps all of them.
 * **`stop_requested=() -> Bool`** opts into stopping inside a window. It is
   polled before starting/continuing a window and after each complete transition
   inside it; only literal `true` stops. The sampler saves `cp_latest.jls` when
@@ -3715,6 +3728,10 @@ _adaptive_warmup_mcmc(
     # byte-identical (the write is a pure read + file I/O).
     checkpoint_dir=nothing,
     checkpoint_interval=nothing,
+    # Numbered window files to keep; `nothing` keeps all. See `_prune_windows`.
+    keep_windows=nothing,
+    # The caller's name for this model and data; see `_check_run_key`.
+    run_key=nothing,
     stop_requested=nothing,
     # Continue from `checkpoint_dir`'s `cp_latest.jls` instead of initializing.
     # Config comes from THIS call, so resuming with a larger `n_draws` keeps
@@ -3737,11 +3754,14 @@ _adaptive_warmup_mcmc(
     checked_mode, nonlinear_adapt = _resolve_adaptation(adaptation, nonlinear_adapt, centering_schedule)
     resume || (adaptation = checked_mode)
     control = _adaptive_checkpoint_control(stop_requested, checkpoint_interval, checkpoint_dir)
+    keep_windows = _validate_keep_windows(keep_windows)
+    run_key = _validate_run_key(run_key)
     resume || _check_fresh_centering(lpdf, centering_schedule, centering_persistence, centering_max_updates,
                                      centering_terminal_buffer, something(nonlinear_adapt, true), nonlinear_evidence, centering_initial_ensemble)
     # Refuse ambiguous directories before initialization, but keep the old
     # checkpoints until the replacement state has initialized successfully.
     resumed = resolve_checkpoint_dir(checkpoint_dir, resume, overwrite; discard=false)
+    isnothing(resumed) || (run_key = _check_run_key(resumed, run_key, checkpoint_dir))
     with_progress(progress, n_draws+stepsize_adaptation_limit; description) do progress
         # On resume, do NOT re-fire the init callback or rewrite CP-0: the
         # original run already did both at that boundary.
@@ -3783,12 +3803,14 @@ _adaptive_warmup_mcmc(
                 kwargs..., pathfinder_kw...
             )
         end
+        state.run_key = run_key
         try
             fresh && overwrite && resolve_checkpoint_dir(checkpoint_dir, false, true)
             fresh && _write_checkpoint(checkpoint_dir, state, :init)
             stop = fresh && _stop_requested(callback, state, :init)
             _checkpoint_saved!(control)
-            stop ? finalize_warmup!(state) : _run_adaptive_windows!(state, callback, checkpoint_dir, control)
+            stop ? finalize_warmup!(state) :
+                _run_adaptive_windows!(state, callback, checkpoint_dir, control; keep_windows)
         finally
             _finish_pass!(cost, state, fresh)
         end
@@ -3963,7 +3985,7 @@ end
 
 """
     resume_warmup_mcmc(lpdf, checkpoint_path; progress=nothing, description="MCMC",
-                       callback=nothing, checkpoint_dir=nothing, blas_threads=1)
+                       callback=nothing, checkpoint_dir=nothing, run_key=nothing, blas_threads=1)
 
 !!! warning "Deprecated"
     Resuming is no longer a separate function. Point the sampler itself at the
@@ -3990,14 +4012,16 @@ original run's config must now pass it explicitly.
 """
 resume_warmup_mcmc(lpdf, checkpoint_path;
     progress=nothing, description="MCMC", callback=nothing, checkpoint_dir=nothing,
-    checkpoint_interval=nothing, stop_requested=nothing,
+    checkpoint_interval=nothing, stop_requested=nothing, run_key=nothing,
     n_draws=1000, stepsize_adaptation_limit=50, blas_threads=_DEFAULT_BLAS_THREADS, kwargs...
 ) = _with_blas_threads(blas_threads) do
     control = _adaptive_checkpoint_control(stop_requested, checkpoint_interval, checkpoint_dir)
     payload = deserialize(checkpoint_path)
+    run_key = _check_run_key(payload, run_key, checkpoint_path)
     with_progress(progress, n_draws+stepsize_adaptation_limit; description) do progress
         state = restore_state(payload, lpdf, progress;
             n_draws, stepsize_adaptation_limit, monitor_ess=!isnothing(progress), kwargs...)
+        state.run_key = run_key
         # Continue from AFTER the resumed boundary: the original run already fired
         # the callback / wrote the checkpoint there, so we do not re-fire it here.
         _run_adaptive_windows!(state, callback, checkpoint_dir, control)
@@ -4007,7 +4031,7 @@ end
 """
     resume_warmup_mcmc(lpdfs::AbstractArray, dir; checkpoint_name="cp_latest.jls",
                        parallel=true, progress=nothing, description="MCMC",
-                       callback=nothing, checkpoint_dir=nothing, blas_threads=1)
+                       callback=nothing, checkpoint_dir=nothing, run_key=nothing, blas_threads=1)
 
 Multi-chain resume: resume chain `i` from `dir/chain_<i>/<checkpoint_name>` — the
 per-chain layout written by the multi-chain `adaptive_warmup_mcmc(rngs, lpdfs;
@@ -4015,7 +4039,7 @@ checkpoint_dir=dir)`. Returns a `Vector` of per-chain result `NamedTuple`s.
 """
 resume_warmup_mcmc(lpdfs::AbstractArray, dir; checkpoint_name="cp_latest.jls",
     parallel=true, progress=nothing, description="MCMC", callback=nothing, checkpoint_dir=nothing,
-    checkpoint_interval=nothing, stop_requested=nothing,
+    checkpoint_interval=nothing, stop_requested=nothing, run_key=nothing,
     blas_threads=_DEFAULT_BLAS_THREADS,
 ) = _with_blas_threads(blas_threads) do
     _refuse_unsafe_concurrent_gradients(:resume_warmup_mcmc, lpdfs,
@@ -4024,7 +4048,7 @@ resume_warmup_mcmc(lpdfs::AbstractArray, dir; checkpoint_name="cp_latest.jls",
         _map_chains(length(lpdfs), parallel, progress) do i
             resume_warmup_mcmc(lpdfs[i], joinpath(_chain_dir(dir, i), checkpoint_name);
                 progress, description=description*".$i", callback, checkpoint_dir=_chain_dir(checkpoint_dir, i),
-                checkpoint_interval, stop_requested,
+                checkpoint_interval, stop_requested, run_key,
                 blas_threads)
         end
     end
@@ -4049,11 +4073,13 @@ function _map_chains(f, n, parallel, progress)
     identity.(results)
 end
 
+# The `init` of each of `n` chains. A vector of numbers is one position, which every
+# chain gets its own copy of (as in the cooperative sampler, `_chain_init`); any other
+# vector holds one entry per chain.
 ensurevector(x, n) = Fill(x, n)
-ensurevector(x::AbstractVector, n) = begin
-    @assert length(x) == n
-    x
-end
+ensurevector(x::AbstractVector{<:Real}, n) = [copy(x) for _ in 1:n]
+ensurevector(x::AbstractVector, n) = length(x) == n ? x : throw(ArgumentError(
+    "a per-chain `init` vector needs one entry per chain: got $(length(x)) for $n chains."))
 # Per-chain checkpoint subdirectory, so chains never collide on `cp_*.jls`.
 _chain_dir(::Nothing, i) = nothing
 _chain_dir(dir, i) = joinpath(dir, "chain_$i")

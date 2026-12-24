@@ -34,7 +34,20 @@ use a persistent directory for a real run.
 
 Checkpoints do not serialize the target's model definition or data. Reconstruct
 the same target before restoring. A dimension check cannot detect changed data
-or a changed likelihood, so keep that identity with the checkpoint yourself.
+or a changed likelihood, so name both with `run_key` (0.3.58), a string such as a
+hash of the model source and the data:
+
+```julia
+run_key = bytes2hex(sha256(model_source * repr(data)))  # using SHA
+adaptive_warmup_mcmc(rng, target; checkpoint_dir, resume, run_key)
+```
+
+All three samplers save the key with the run. `resume=true` refuses another key,
+or none, before it reads or writes anything else, also when a finished
+`completion_warmup_mcmc` run would only be returned. A run saved without a key
+resumes with a warning and stays without one: nothing says which model it
+belongs to. Choose what the key covers so that it is the same in the next Julia
+session; `hash` of a type or a function is not.
 Resume, back-transformation and re-scoring check the saved coordinate layout
 before applying controls. An empty pair vector still describes a frame.
 Match the pair order, chain states, ordered stages and any fixed map.
@@ -62,6 +75,13 @@ Use `resume_warmup_mcmc` when a specific checkpoint path is already available.
 The primary entry point's `resume=true` form is useful when the caller manages a
 checkpoint directory. Consult the [sampling reference](../reference/sampling.md)
 for the path layouts and options inherited from the saved state.
+
+## Disk use
+
+Every completed window leaves a numbered `cp_window_<k>.jls` file, and each holds
+the full sampler state at that point, its retained draws included. `keep_windows=n` (0.3.58, at least 2) deletes all but
+the `n` newest of each chain. `cp_latest.jls`, from which a run resumes, always
+stays. Leave it out, as by default, to be able to look at every window later.
 
 ## Reading draws from a checkpoint
 

@@ -105,6 +105,22 @@ end
         parent(state.recording_lpdf), state.position_and_gradient) / 2
 end
 
+# An online centering installation starts a new adaptation, and the same transition can
+# end its window with a restart: an average without updates at an adapting limit.
+@testset "a restart right after a new adaptation started keeps its step size" begin
+    captured = Ref{Any}()
+    adaptive_warmup_mcmc(Xoshiro(20261224), narrow; init=unit, n_draws=100, progress=nothing,
+        callback=(state, stage) -> (captured[] = state; false))
+    state = captured[]
+    W._drop_retained_draws!(state)
+    state.stepsize_state = DynamicHMC.initial_adaptation_state(state.stepsize_adaptation, 0.3)
+    state.stepsize = DynamicHMC.current_ϵ(state.stepsize_state)
+    state.restart = true
+    W._finish_outer_iteration!(state)
+    @test state.current_transition_counter == 0
+    @test state.stepsize ≈ 0.3
+end
+
 @testset "limit 2 adapts: the search's own start, then the average" begin
     result, log = sample(narrow, 2; init=unit, variance_cond_target=Inf)
     @test last(log).updates == 1

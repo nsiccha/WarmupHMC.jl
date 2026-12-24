@@ -264,6 +264,6 @@ function _update_centering!(state, leaves::_CenteringLeaves)
     state.active_transformation = :diagonal
     state.kinetic_energy = state.energy_options.diagonal
     state.stepsize_state = DynamicHMC.initial_adaptation_state(
-        state.stepsize_adaptation, DynamicHMC.final_ϵ(state.stepsize_state))
+        state.stepsize_adaptation, _settled_stepsize(state))
     state.stepsize = DynamicHMC.current_ϵ(state.stepsize_state)
 end

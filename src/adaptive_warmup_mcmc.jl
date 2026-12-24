@@ -2058,6 +2058,12 @@ _final_chain_progress!(progress, state, ess, n) = begin
         "divergent: $(short_string(100 * state.n_divergent_samples / state.n_samples))%")
 end
 
+# The step size the adaptation so far has settled on: the average of its iterates.
+# A dual averaging state starts at `m = 1` with an average of 1, whatever step size
+# it was started from, so before its first update the step size in use stays.
+_settled_stepsize(state) = state.stepsize_state.m == 1 ? state.stepsize :
+    DynamicHMC.final_ϵ(state.stepsize_state)
+
 # One warm-up/sampling window ("big iteration"): the inner transition loop plus
 # the end-of-window step-size freeze, variance-condition check, and (on restart)
 # reparametrization + transformation reselection. Mutates `state` in place;
@@ -2121,10 +2127,8 @@ run_outer_iteration!(state::AWMState, control=nothing) = begin
             _update_centering!(state, recording_lpdf.leaves, trajectory_stepsize)
         elseif state.current_transition_counter == state.stepsize_adaptation_limit
             # The current warm-up window hits the step size adaptation limit.
-            # Finalize the stepsize. Without an update (`m == 1`) the average is still
-            # its starting value of 1, so keep the step size the search found.
-            state.stepsize_state.m == 1 ||
-                (state.stepsize = DynamicHMC.final_ϵ(state.stepsize_state))
+            # Finalize the stepsize.
+            state.stepsize = _settled_stepsize(state)
         else
             # The current warm-up window has been sampling with the same linear transformation and step size.
             # Record posterior positions, gradients and whether the current transition diverged
@@ -2210,7 +2214,7 @@ _finish_outer_iteration!(state::AWMState) = begin
     state.acceptance_pending = false
     state.target_acceptance == state.stepsize_adaptation.δ ||
         (state.stepsize_adaptation = DynamicHMC.DualAveraging(δ=state.target_acceptance))
-    state.stepsize = DynamicHMC.final_ϵ(state.stepsize_state)
+    state.stepsize = _settled_stepsize(state)
     state.stepsize_state = DynamicHMC.initial_adaptation_state(state.stepsize_adaptation, state.stepsize)
     state.stepsize = DynamicHMC.current_ϵ(state.stepsize_state)
     # Reset the so far recorded intermediate and MCMC positions and gradients

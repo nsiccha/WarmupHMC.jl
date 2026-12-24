@@ -12,7 +12,9 @@ refer to that version's tree.
   passed the initial search's acceptance test, and a restart searches again under its
   new metric. Before, a chain could stop moving: a correlated normal in 50 dimensions
   was stuck in every run tried. Limits of 2 and more, the default of 50 included, keep
-  the same chains.
+  the same chains, with one exception: under `centering_schedule=:online`, a restart in
+  the very transition that installed new centering controls started the next adaptation
+  from a step size of 1, and now starts it from the step size in use.
 
 ## 0.3.60
 

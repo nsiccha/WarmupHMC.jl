@@ -18,18 +18,17 @@
 # than restate it. A conclusion re-typed downstream is the same duplication as
 # a cached aggregate and goes stale the same silent way.
 #
-# DEFINITIONS ONLY -- this file is `load_harness`ed into the docs build (see
-# `bench/tables.jl`), so nothing here may run at include time: no `ARGS`, no
-# reads, no writes. Dependencies are limited to what `docs/Project.toml` has:
+# DEFINITIONS ONLY -- the scripts below include this file, so nothing here may
+# run at include time: no `ARGS`, no reads, no writes. Dependencies are limited to what `docs/Project.toml` has:
 # JSON, Markdown, Printf, Statistics. The two entry points that DO act live
 # next door:
 #
 #   * `nonlinear_weighting_report.jl` -- prints the tables, writes the summary
 #   * `nonlinear_weighting_run.jl`    -- re-measures the rows
 #
-# Names are prefixed `nw_` on purpose. `load_harness` includes into the CALLING
-# module, so every harness loaded by one page shares a namespace; a bare
-# `conclusion` would silently collide with the next harness that defines one.
+# Names are prefixed `nw_` on purpose: `include` puts them into the CALLING
+# module, where a bare `conclusion` would silently collide with that of another
+# file included there.
 import JSON
 using Markdown, Printf, Statistics
 
@@ -258,8 +257,6 @@ function nw_conclusion(rows)
 end
 
 # --- tables -----------------------------------------------------------------
-# Built here rather than with `bench/tables.jl`'s `md_table` so that the same
-# functions render when this file is run outside the docs environment.
 
 function _nw_table(headers, cells)
     io = IOBuffer()

@@ -5,6 +5,24 @@ Notable changes to WarmupHMC.jl. The public compatibility boundary is in
 Released entries describe the version that shipped; historical paths below
 refer to that version's tree.
 
+## 0.3.59
+
+- `WarmupHMC.failed_criteria(d; rhat_max, bulk_ess_min, tail_ess_min, min_chains,
+  divergences_max)` lists the limits that a fit misses, from the result of
+  `WarmupHMC.sampler_diagnostics`. An undefined R-hat or ESS fails. Divergent
+  transitions fail a fit only when `divergences_max` is given.
+- `WarmupHMC.pathfinder_starts(rngs, lpdf; init, n_draws, maxiters)` returns the
+  Pathfinder start of each chain without sampling: position, covariance with a
+  factor of it, the mean of the fitted distribution, and draws from it.
+- `completion_warmup_mcmc(rng, lpdf; n_chains=4)` and
+  `adaptive_warmup_mcmc(rng, lpdf; n_chains)` seed the chains from one generator, as
+  `cooperative_warmup_mcmc` does. The quorum of this form defaults to three quarters
+  of the chains. The forms with one generator per chain are unchanged.
+- With an Enzyme that lacks the repair for gradients beside other threads, a single
+  chain in a process with an interactive thread (`-t 1,1`, the default start of
+  Julia 1.12) is refused too; before, only chains running at once were. The repair in
+  registered Enzyme, from 0.13.228, is now recognized.
+
 ## 0.3.58
 
 - `run_key="..."` in all three samplers names the model and data of a run. It is

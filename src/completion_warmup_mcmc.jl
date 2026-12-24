@@ -891,6 +891,8 @@ end
         n_draws=1000, stuck_stepsize_ratio=10, max_admitted_divergent_fraction=0.1,
         max_admitted_log_mass_gap=25, checkpoint_dir=nothing, resume=false,
         overwrite=false, kwargs...)
+    completion_warmup_mcmc(rng, lpdf_or_lpdfs; n_chains=4,
+        min_completed=max(1, div(3n_chains, 4)), kwargs...)
 
 Run independent [`adaptive_warmup_mcmc`](@ref) chains until enough full chains
 pass admission. For example, with 16 RNGs and `min_completed=12`, reaching
@@ -1265,3 +1267,6 @@ end
 
 completion_warmup_mcmc(rngs::AbstractVector, lpdf; kwargs...) =
     completion_warmup_mcmc(rngs, fill(lpdf, length(rngs)); kwargs...)
+completion_warmup_mcmc(rng::Random.AbstractRNG, lpdf; n_chains::Integer=4,
+        min_completed=max(1, div(3n_chains, 4)), kwargs...) =
+    completion_warmup_mcmc(_chain_streams(rng, n_chains), lpdf; min_completed, kwargs...)

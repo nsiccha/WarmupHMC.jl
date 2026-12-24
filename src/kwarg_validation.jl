@@ -104,6 +104,10 @@ const _SAMPLER_KWARGS = Dict{Symbol,Tuple{Vararg{Symbol}}}(
     ),
 )
 
+# No sampler: its keywords besides the initializer's.
+_SAMPLER_KWARGS[:pathfinder_starts] = (:init, :n_draws, :maxiters, :parallel, :progress,
+    :description, :pathfinder_kw, :blas_threads)
+
 # Completion forwards every adaptive single-chain keyword to each chain,
 # `scale_centering` included (each chain then runs both passes; snag
 # adaptive-two-lev-635adfff).
@@ -114,15 +118,19 @@ _SAMPLER_KWARGS[:completion_warmup_mcmc] = (
 )
 
 """
-Keywords declared by `adaptive_warmup_mcmc`'s MULTI-CHAIN method but deliberately
-kept OUT of its accepted set. They are consumed by the multi-chain signature and
-never forwarded onward, so the single-chain method must still reject them —
-`parallel=` on the single-chain method (where there is nothing to parallelise)
-was one of the reported silent no-ops. The drift guard in
-`test/kwarg_validation.jl` exempts these for that entry point only, so the guard
-stays strict for the samplers that genuinely declare and honour `parallel`.
+Keywords declared by a MULTI-CHAIN method of `adaptive_warmup_mcmc` or
+`completion_warmup_mcmc` but deliberately kept OUT of the accepted sets. That
+method consumes them and never forwards them, so any that reach the check are a
+mistake: `parallel=` on the single-chain method, where there is nothing to
+parallelise, or `n_chains=` beside a vector of generators, which already says how
+many chains there are. The drift guard in `web/src/test/kwarg_validation.jl`
+exempts them for these two entry points only.
 """
-const _MULTICHAIN_ONLY_KWARGS = (:parallel,)
+const _MULTICHAIN_ONLY_KWARGS = (:parallel, :n_chains)
+
+const _N_CHAINS_HINT = "`n_chains` with ONE generator: `adaptive_warmup_mcmc(rng, lpdf; n_chains=4, …)`, " *
+    "or one `rng` per chain and no number: `adaptive_warmup_mcmc(rngs, lpdf; …)`. " *
+    "`completion_warmup_mcmc` takes both forms too"
 
 """
 Keywords that are idiomatic in a NEIGHBOURING sampler package, or in a different
@@ -135,9 +143,9 @@ const _FOREIGN_IDIOMS = Dict{Symbol,String}(
     :nadapts        => "`n_evaluations` (per-window gradient budget) and/or `stepsize_adaptation_limit`",
     :drop_warmup    => "nothing — WarmupHMC already returns post-warm-up draws",
     :discard_initial=> "nothing — WarmupHMC already returns post-warm-up draws",
-    :n_chains       => "one `rng` per chain, positionally: `adaptive_warmup_mcmc(rngs, lpdf; …)`",
-    :chains         => "one `rng` per chain, positionally: `adaptive_warmup_mcmc(rngs, lpdf; …)`",
-    :nchains        => "one `rng` per chain, positionally: `adaptive_warmup_mcmc(rngs, lpdf; …)`",
+    :n_chains       => _N_CHAINS_HINT,
+    :chains         => _N_CHAINS_HINT,
+    :nchains        => _N_CHAINS_HINT,
     :seed           => "a seeded `rng`, positionally: `adaptive_warmup_mcmc(Xoshiro(1), lpdf; …)`",
     :rng            => "the `rng` is POSITIONAL: `adaptive_warmup_mcmc(rng, lpdf; …)`",
     :thin           => "nothing — WarmupHMC does not thin; subsample the returned draws yourself",
@@ -184,7 +192,7 @@ end
 # here" for a real capability difference (`callback` on the cooperative path)
 # rather than a generic "unknown keyword".
 _supported_elsewhere(k::Symbol, fname::Symbol) =
-    sort!([f for (f, ks) in _SAMPLER_KWARGS if f !== fname && k in ks])
+    sort!([f for (f, ks) in _SAMPLER_KWARGS if f !== fname && f !== :pathfinder_starts && k in ks])
 
 _unknown_kwarg_message(fname::Symbol, k::Symbol, accepted) = begin
     io = IOBuffer()
@@ -197,7 +205,8 @@ _unknown_kwarg_message(fname::Symbol, k::Symbol, accepted) = begin
         print(io, "\n  Instead, use ", _FOREIGN_IDIOMS[k], ".\n")
     end
 
-    others = _supported_elsewhere(k, fname)
+    # A spelled-out alternative already says where the keyword goes.
+    others = haskey(_FOREIGN_IDIOMS, k) ? Symbol[] : _supported_elsewhere(k, fname)
     isempty(others) || print(io, "\n  `", k, "` IS supported by ",
         join(string.("`", others, "`"), ", ", " and "), " — but not by `", fname, "`.\n")
 

@@ -637,7 +637,7 @@ _coop_cold_init(init, index, rng) = _require_cold_init(_chain_init(init, index),
 # drawn from the seed RNG serially first, in index order, so the seed-to-chain
 # map does not depend on scheduling (decision `0m8p12j`, prong `rng`).
 _create_chains!(run::CoopRun, indices) = begin
-    streams = [Random.Xoshiro(rand(run.rng, UInt64)) for _ in indices]
+    streams = _chain_streams(run.rng, length(indices))
     nodes = [initialize_progress!(run.progress; description="$(run.description).$i") for i in indices]
     created = Vector{CoopChain}(undef, length(indices))
     _parallel_foreach(eachindex(indices), run.cfg.n_cores) do j

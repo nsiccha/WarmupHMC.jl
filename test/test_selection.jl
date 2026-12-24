@@ -1,147 +1,68 @@
-@testitem "TestRoutes exact selections reach the package and web runners" default_imports=false begin
+@testitem "the package and web runners run the selected items only" default_imports=false begin
     using Test
-    # Execute the real entry points against inert items. This checks that
-    # selecting one item never falls through to running the full scientific suite.
+    # How the two entry points call `run_test_items`, on inert items: a selection
+    # never falls through to the full scientific suite, and a failure is reported.
+    # SelectiveTests tests the selection itself.
     root = normpath(joinpath(@__DIR__, ".."))
     environment = dirname(Base.active_project())
-    for relative_runner in ("test/runtests.jl", "web/src/test/runtests.jl")
+
+    function check_runner(relative_runner, suite_root, cases)
         mktempdir() do fixture
             write(joinpath(fixture, "Project.toml"), "[deps]\n")
             runner = joinpath(fixture, relative_runner)
-            mkpath(dirname(runner))
+            directory = mkpath(dirname(runner))
             cp(joinpath(root, relative_runner), runner)
-            write(joinpath(dirname(runner), "setup.jl"), """
-                @testsnippet SelectionSetup begin
-                    fixture_value = 42
-                end
-                """)
-            items = joinpath(dirname(runner), "items.jl")
-            write(items, """
-                @testitem "alpha" tags=[:fast] setup=[SelectionSetup] begin
-                    open(io -> println(io, "alpha"), ENV["WHMC_SELECTION_TRACE"], "a")
-                    @test fixture_value == 42
+            record(name) = "open(io -> println(io, $(repr(name))), ENV[\"WHMC_SELECTION_TRACE\"], \"a\")"
+            write(joinpath(directory, "items.jl"), """
+                @testitem "alpha" tags=[:fast] begin
+                    $(record("alpha"))
                 end
                 @testitem "beta" tags=[:slow] begin
-                    open(io -> println(io, "beta"), ENV["WHMC_SELECTION_TRACE"], "a")
-                    @test true
+                    $(record("beta"))
                 end
                 """)
-            other = joinpath(dirname(runner), "other.jl")
-            write(other, """
+            write(joinpath(directory, "other.jl"), """
                 @testitem "alpha" tags=[:slow] begin
-                    open(io -> println(io, "other alpha"), ENV["WHMC_SELECTION_TRACE"], "a")
-                    @test true
+                    $(record("other alpha"))
+                    @test false
                 end
                 """)
-            prefix = replace(relpath(items, fixture), '\\' => '/') * "::"
-            trace = joinpath(fixture, "executed.txt")
-            function execute(args)
-                rm(trace; force=true)
+            prefix = replace(relpath(directory, joinpath(fixture, suite_root)), '\\' => '/')
+            key(item) = "--htmxo-test=" * (prefix == "." ? "" : prefix * "/") * item
+            # Two processes at a time; the checks stay in this task's test set.
+            outcomes = asyncmap(enumerate(cases(key)); ntasks=2) do (i, (args, expected, message))
+                trace = joinpath(fixture, "executed_$i.txt")
                 output = IOBuffer()
                 command = `$(Base.julia_cmd()) --startup-file=no --project=$environment $runner $args`
                 process = run(pipeline(ignorestatus(addenv(command, "WHMC_SELECTION_TRACE" => trace));
                                        stdout=output, stderr=output))
-                executed = isfile(trace) ? sort!(readlines(trace)) : String[]
-                return success(process), executed, String(take!(output))
+                text = String(take!(output))
+                (; args, expected, message, text, passed=success(process),
+                    ran=isfile(trace) ? sort!(readlines(trace)) : String[])
             end
-            alpha = "--htmxo-test=" * prefix * "alpha"
-            beta = "--htmxo-test=" * prefix * "beta"
-            missing = "--htmxo-test=" * prefix * "missing"
-            other_alpha = "--htmxo-test=" * replace(relpath(other, fixture), '\\' => '/') * "::alpha"
-
-            ok, ran, _ = execute(String[])
-            @test ok
-            @test ran == ["alpha", "beta", "other alpha"]
-            ok, ran, _ = execute([alpha])
-            @test ok
-            @test ran == ["alpha"]
-            ok, ran, _ = execute([alpha, beta, alpha])
-            @test ok
-            @test ran == ["alpha", "beta"]
-            ok, ran, _ = execute(["--htmxo-test", prefix * "alpha"])
-            @test ok
-            @test ran == ["alpha"]
-            ok, ran, _ = execute([replace(alpha, '/' => '\\')])
-            @test ok
-            @test ran == ["alpha"]
-            ok, ran, _ = execute([other_alpha])
-            @test ok
-            @test ran == ["other alpha"]
-            ok, ran, _ = execute([alpha, other_alpha])
-            @test ok
-            @test ran == ["alpha", "other alpha"]
-            ok, ran, output = execute([missing])
-            @test !ok
-            @test isempty(ran)
-            @test occursin("unknown item key", output)
-            ok, ran, output = execute([alpha, missing])
-            @test !ok
-            @test ran == ["alpha"] # Validation follows execution, as before.
-            @test occursin("unknown item key", output)
-
-            for args in (["--htmxo-test="], ["--htmxo-test=alpha"],
-                         ["--htmxo-test=::alpha"], ["--htmxo-test=" * prefix],
-                         ["--htmxo-test"], ["--htmxo-test", "--list"])
-                ok, ran, output = execute(args)
-                @test !ok
-                @test isempty(ran)
-                @test occursin("file::name", output)
+            for (; args, expected, message, text, passed, ran) in outcomes
+                ran == expected && passed == isnothing(message) &&
+                    (isnothing(message) || occursin(message, text)) ||
+                    @error "wrong selection" relative_runner args ran text
+                @test ran == expected
+                @test passed == isnothing(message)
+                @test isnothing(message) || occursin(message, text)
             end
-
-            if startswith(relative_runner, "web/")
-                ok, ran, _ = execute([alpha, beta, "--tag=slow"])
-                @test ok
-                @test ran == ["beta"]
-                ok, ran, output = execute([alpha, "--skip-tag=fast"])
-                @test !ok
-                @test isempty(ran)
-                @test occursin("matched zero tests", output)
-                ok, ran, output = execute([alpha, beta, "--list"])
-                @test ok
-                @test isempty(ran)
-                @test occursin(prefix * "alpha", output)
-                @test occursin(prefix * "beta", output)
-                @test occursin(prefix * "alpha [fast]", output)
-
-                ok, ran, _ = execute(["--name", "ALPHA", "--file", "items.jl", "--tag", ":fast"])
-                @test ok
-                @test ran == ["alpha"]
-                ok, ran, _ = execute(["--skip-tag=absent"])
-                @test ok
-                @test ran == ["alpha", "beta", "other alpha"]
-                ok, ran, output = execute([alpha, "--tag=slow"])
-                @test !ok
-                @test isempty(ran)
-                @test occursin("matched zero tests", output)
-                for args in (["--name=missing"], ["--file=missing"],
-                             ["--list", "--name=missing"])
-                    ok, ran, output = execute(args)
-                    @test !ok
-                    @test isempty(ran)
-                    @test occursin("matched zero tests", output)
-                end
-                ok, ran, output = execute(["--tag=missing"])
-                @test !ok
-                @test isempty(ran)
-                @test occursin("Unknown tag selection", output)
-                ok, ran, output = execute(["--unknown-selector"])
-                @test !ok
-                @test isempty(ran)
-                @test occursin("Unknown test selector", output)
-            end
-
-            # A fresh child must observe source edits and preserve test failure
-            # output/nonzero status; the shared selector never executes a body.
-            original = read(items, String)
-            write(items, replace(original, "fixture_value == 42" => "fixture_value == 43"))
-            ok, ran, output = execute([alpha])
-            @test !ok
-            @test ran == ["alpha"]
-            @test occursin("Test Failed", output)
-            write(items, replace(original, "println(io, \"alpha\")" => "println(io, \"edited alpha\")"))
-            ok, ran, _ = execute([alpha])
-            @test ok
-            @test ran == ["edited alpha"]
         end
     end
+
+    # Each case: the arguments, the items that run, and the message of a failure.
+    check_runner("test/runtests.jl", ".", key -> [
+        (String[], ["alpha", "beta", "other alpha"], "Test Failed"),
+        ([key("items.jl::alpha"), key("items.jl::beta")], ["alpha", "beta"], nothing),
+        (["--tag=fast"], ["alpha"], nothing),
+        ([key("items.jl::alpha"), key("items.jl::missing")], String[], "unknown item key"),
+        (["--unknown"], String[], "unknown argument"),
+    ])
+    check_runner("web/src/test/runtests.jl", "web/src/test", key -> [
+        ([key("items.jl::alpha")], ["alpha"], nothing),
+        (["--skip-tag=fast"], ["beta", "other alpha"], "Test Failed"),
+        (["--name=ALPH", "--file=items"], ["alpha"], nothing),
+        (["--tag=slow", "--tag=fast"], String[], "matched zero tests"),
+    ])
 end

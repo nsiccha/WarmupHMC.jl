@@ -284,20 +284,17 @@ out = joinpath(OUT_DIR, "sampler_comparison.json")
 # --porcelain --untracked-files=no -- <out>` prints nothing before the `open`
 # and ` M <out>` from inside it.
 #
-# It fails in the loudest possible wrong direction. `bench/tables.jl:provenance`
-# renders a dirty flag as "**Recorded from a worktree with uncommitted
-# changes**, so the revision named above does not describe the code that ran —
-# and no revision does", which is a strong and false claim about a measurement
-# that was perfectly clean. And it only appears on REgeneration: the first run
+# It fails in the loudest possible wrong direction: a dirty flag says that the
+# recorded revision does not describe the code that ran, which is a strong and
+# false claim about a measurement that was perfectly clean. And it only appears on REgeneration: the first run
 # writes an untracked file, `git_provenance()` passes `--untracked-files=no`,
 # and the flag reads `false`. So the bug is invisible exactly when a harness is
 # new, and shows up later looking like a real problem with the tree.
 const PROV = git_provenance()
 # Provenance goes INSIDE `config`, merged, not beside it under its own key.
-# `bench/tables.jl:provenance` reads `config` first and falls back to the top
-# level; a `"provenance"` key is neither, so the caption rendered "an
-# **unrecorded** WarmupHMC revision" while the SHA sat in the file two lines
-# away. The one shape that cannot go wrong is a single flat object — there is
+# A reader looks in `config` first and then at the top level; a `"provenance"`
+# key is neither, so a caption once said "an **unrecorded** WarmupHMC revision"
+# while the SHA sat in the file two lines away. The one shape that cannot go wrong is a single flat object — there is
 # then no second copy of `warmuphmc_sha` for the first to disagree with, which
 # is exactly the reason `config` is the preferred shape there.
 #

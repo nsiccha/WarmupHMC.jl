@@ -3,8 +3,8 @@
 The public interface comprises exported names, their documented behavior, the
 accepted keywords of `adaptive_warmup_mcmc`, and the names and order of its
 returned `NamedTuple` fields. The documented, qualified
-`WarmupHMC.rescore_warmup_checkpoint` and `WarmupHMC.sampler_diagnostics`
-operations, the documented
+`WarmupHMC.rescore_warmup_checkpoint`, `WarmupHMC.sampler_diagnostics`,
+`WarmupHMC.failed_criteria` and `WarmupHMC.pathfinder_starts` operations, the documented
 [fixed-map extension protocol](transformations.md#Fixed-model-maps) for
 `ComposedReparametrization`, the [stage protocol](transformations.md#Ordered-adaptive-stages)
 for `AdaptiveStage` and the documented inspection fields of composed and

@@ -56,7 +56,7 @@ WarmupHMC = "60658175-6863-4866-a322-ab51a11c0cfe"
 
 [compat]
 FiniteDifferences = "0.12"
-SelectiveTests = "0.1.1"
+SelectiveTests = "0.1.2"
 
 # The same Enzyme `dogfood` commit as `test/Project.toml` (see the note there).
 [sources.Enzyme]
@@ -70,7 +70,7 @@ subdir = "lib/EnzymeCore"
 
 [sources.SelectiveTests]
 url = "https://github.com/nsiccha/SelectiveTests.jl"
-rev = "0ab7f733778dc2f0158d4208c1b72581c1eb6ec5"
+rev = "aee4dfba34623188dc7bb35d0e5fbac83edeaabc"
 
 [extras]
 Enzyme_jll = "7cc45869-7501-5eee-bdea-0790c847d4ef"

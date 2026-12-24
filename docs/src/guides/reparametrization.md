@@ -252,15 +252,13 @@ problem's gradient and differentiates the coordinate map and Jacobian. Load
 DifferentiationInterface and the package implementing the chosen backend. For
 Enzyme, load `Enzyme` and pass `AutoEnzyme()`; no function annotation is needed.
 
-Registered Enzyme releases compile gradients that are not memory-safe while
-another thread of the process allocates, which chains running at once do for
-one another. So multi-chain `adaptive_warmup_mcmc` and `resume_warmup_mcmc` with
-`parallel=true`, `completion_warmup_mcmc`, `cooperative_warmup_mcmc` with
-`n_cores > 1`, and multi-chain `stream_mcmc` refuse, on more than one thread and
-before any work, to run chains whose wrapper WarmupHMC differentiates with such
-an Enzyme. The repair is on the `dogfood` branch of
-[nsiccha/Enzyme.jl](https://github.com/nsiccha/Enzyme.jl/tree/dogfood) from
-`72d5d25`.
+Registered Enzyme before 0.13.228 compiles gradients that are not memory-safe
+while another thread allocates: another chain's, or an interactive one, which
+Julia 1.12 starts by default. In both cases every sampler refuses, before any
+work, to differentiate a wrapper with such an Enzyme. The `dogfood` branch of
+[nsiccha/Enzyme.jl](https://github.com/nsiccha/Enzyme.jl/tree/dogfood) has the
+repair from `72d5d25`. Without it, run one chain at a time under `-t 1`, or
+`-t N,0` from Julia 1.12.
 
 The two-argument constructor evaluates a transformed log density but supplies
 no sampling gradient. An empty indexed map adapts no coordinates.

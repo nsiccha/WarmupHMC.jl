@@ -104,6 +104,8 @@ end
 # checkpoint-seeded entry point; called once per chain (on that chain's own lpdf
 # copy) in the multi-chain forms, which is why it takes and mutates `lpdf`.
 _checkpoint_kernel!(payload::NamedTuple, lpdf) = begin
+    # Before the caller's `lpdf` gets the checkpoint's centerings.
+    _refuse_unsafe_concurrent_gradients(:stream_mcmc, (lpdf,), 1)
     _check_kernel_checkpoint(payload)
     _check_checkpoint_dimension(payload, lpdf)
     restore_reparam_sources!(lpdf, get(payload, :reparam_sources, Pair[]))
@@ -242,6 +244,7 @@ count afterwards, as for [`adaptive_warmup_mcmc`](@ref); `nothing` leaves BLAS
 untouched.
 """
 fixed_kernel_nuts_step(state::FixedKernelNUTSState, lpdf; blas_threads=_DEFAULT_BLAS_THREADS) = _with_blas_threads(blas_threads) do
+    _refuse_unsafe_concurrent_gradients(:fixed_kernel_nuts_step, (lpdf,), 1)
     dimension = LogDensityProblems.dimension(lpdf)
     length(state.position) == dimension || throw(DimensionMismatch(
         "state holds a $(length(state.position))-dimensional position but the " *
@@ -615,6 +618,7 @@ end
 # Every single-chain entry point ends here. A `path` with a committed draw
 # CONTINUES, unless `overwrite`; anything else starts fresh from `(rng, position)`.
 _stream_run(lpdf, rng, position; path, overwrite, kwargs...) = begin
+    _refuse_unsafe_concurrent_gradients(:stream_mcmc, (lpdf,), 1)
     ring_path = _ring_path(path)
     resumable = !overwrite && _is_resumable(path, ring_path)
     resumable || _guard_fresh_over_existing(path, ring_path, overwrite)
@@ -764,6 +768,7 @@ stream_mcmc(lpdf; path, n_draws::Integer, metric, stepsize::Real,
         max_tree_depth::Integer=10, durable::Bool=false,
         progress=nothing, description::AbstractString="stream_mcmc",
         blas_threads=_DEFAULT_BLAS_THREADS) = _with_blas_threads(blas_threads) do
+    _refuse_unsafe_concurrent_gradients(:stream_mcmc, (lpdf,), 1)
     ring_path = _ring_path(path)
     _is_resumable(path, ring_path) || throw(ArgumentError(
         "no resumable run at $(repr(path)) (need both the samples file and a valid " *

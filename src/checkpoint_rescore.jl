@@ -111,6 +111,7 @@ and an independent payload copy; no dense adaptation matrix is constructed.
 function rescore_warmup_checkpoint(lpdf, payload::NamedTuple; rtol=1e-10)
     rtol isa Real && !(rtol isa Bool) && isfinite(rtol) && rtol >= 0 ||
         throw(ArgumentError("rtol must be a finite nonnegative real number"))
+    _refuse_unsafe_concurrent_gradients(:rescore_warmup_checkpoint, (lpdf,), 1)
     _check_checkpoint(payload, :adaptive, (:adaptive,))
     _check_candidate_scoring_compatible(payload, lpdf)
     p = deepcopy(payload)

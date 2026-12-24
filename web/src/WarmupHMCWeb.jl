@@ -188,11 +188,10 @@ new driver needs no change here. That is the point: this renderer must not becom
 a second place where a result's schema is written down.
 
 The object rule is what lets a harness keep its metadata under `config` (the
-shape `provenance` in `bench/tables.jl` prefers, since one copy of
+preferred shape, since one copy of
 `warmuphmc_sha` cannot disagree with a duplicate of itself) render identically to
 the older flat shape, instead of collapsing into one mashed `k=v k=v` cell with
-the SHA unreachable. The nested entry wins a name collision, matching
-`tables.jl`. It is stated as a rule about objects rather than about `config`, so
+the SHA unreachable. The nested entry wins a name collision. It is stated as a rule about objects rather than about `config`, so
 it holds for whatever the next harness calls its grouping.
 """
 benchmark_load(key) = BenchmarkEvidence.benchmark_load(key)

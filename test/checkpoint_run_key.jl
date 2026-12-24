@@ -57,6 +57,22 @@
         end
     end
 
+    # One directory can hold chains of two runs. No chain may write before every
+    # chain's key is compared.
+    @testset "adaptive, several chains, parallel=$parallel" for parallel in (true, false)
+        mktempdir() do dir
+            run(n; kw...) = adaptive_warmup_mcmc([Xoshiro(i) for i in 1:n], target; init, checkpoint_dir=dir,
+                parallel, kw...)
+            run(3; n_draws=100, run_key="a")
+            run(2; n_draws=100, run_key="b", overwrite=true)
+            refused(() -> run(3; n_draws=200, resume=true, run_key="b"), dir, "chain_3", "\"a\"", "\"b\"")
+            refused(() -> resume_warmup_mcmc(fill(target, 3), dir; checkpoint_dir=dir, n_draws=200, parallel, run_key="b"),
+                dir, "chain_3", "\"a\"", "\"b\"")
+            refused(() -> run(2; n_draws=200, resume=true), dir, "chain_1", "\"b\"")
+            @test all(r -> size(r.posterior_position, 2) >= 200, run(2; n_draws=200, resume=true, run_key="b"))
+        end
+    end
+
     @testset "completion, $kind" for (kind, stop) in ("unfinished" => stop_early, "finished" => nothing)
         mktempdir() do dir
             run(; kw...) = try

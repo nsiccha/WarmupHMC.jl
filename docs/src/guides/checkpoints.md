@@ -79,9 +79,10 @@ for the path layouts and options inherited from the saved state.
 ## Disk use
 
 Every completed window leaves a numbered `cp_window_<k>.jls` file, and each holds
-the full sampler state at that point, its retained draws included. `keep_windows=n` (0.3.58, at least 2) deletes all but
-the `n` newest of each chain. `cp_latest.jls`, from which a run resumes, always
-stays. Leave it out, as by default, to be able to look at every window later.
+the full sampler state at that point, its retained draws included. `keep_windows=n`
+(0.3.58, at least 2) deletes all but the `n` newest of each chain. The files from which
+a run resumes always stay: `cp_latest.jls` of each chain, and `run_latest.jls` of a
+cooperative run. Leave it out, as by default, to be able to look at every window later.
 
 ## Reading draws from a checkpoint
 

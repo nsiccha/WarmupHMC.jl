@@ -3601,7 +3601,8 @@ off, and with them off the run is byte-for-byte identical to the plain sampler.
   key, or none. A checkpoint saved without a key still resumes, with a warning
   that nothing could be compared.
 * **`keep_windows=n`** (at least 2) keeps only the `n` newest `cp_window_<k>.jls`
-  files of each chain. The default `nothing` keeps all of them.
+  files of each chain. The default `nothing` keeps all of them. Without
+  `checkpoint_dir`, `run_key` and `keep_windows` have no effect.
 * **`stop_requested=() -> Bool`** opts into stopping inside a window. It is
   polled before starting/continuing a window and after each complete transition
   inside it; only literal `true` stops. The sampler saves `cp_latest.jls` when
@@ -4044,9 +4045,11 @@ resume_warmup_mcmc(lpdfs::AbstractArray, dir; checkpoint_name="cp_latest.jls",
 ) = _with_blas_threads(blas_threads) do
     _refuse_unsafe_concurrent_gradients(:resume_warmup_mcmc, lpdfs,
         parallel ? _concurrent_chains(length(lpdfs), length(lpdfs)) : 1)
+    paths = [joinpath(_chain_dir(dir, i), checkpoint_name) for i in eachindex(lpdfs)]
+    _refuse_other_run_keys(paths, run_key)
     with_progress(progress, length(lpdfs); description) do progress
         _map_chains(length(lpdfs), parallel, progress) do i
-            resume_warmup_mcmc(lpdfs[i], joinpath(_chain_dir(dir, i), checkpoint_name);
+            resume_warmup_mcmc(lpdfs[i], paths[i];
                 progress, description=description*".$i", callback, checkpoint_dir=_chain_dir(checkpoint_dir, i),
                 checkpoint_interval, stop_requested, run_key,
                 blas_threads)
@@ -4142,15 +4145,17 @@ adaptive_warmup_mcmc(rngs::AbstractArray, lpdf; kwargs...) =
     adaptive_warmup_mcmc(rngs, map(_ -> deepcopy(lpdf), rngs); kwargs...)
 adaptive_warmup_mcmc(rngs::AbstractArray, lpdfs::AbstractArray; parallel=true, progress=nothing,
 monitor_ess=!isnothing(progress), description="MCMC", init=missing, checkpoint_dir=nothing,
-blas_threads=_DEFAULT_BLAS_THREADS, kwargs...) = _with_blas_threads(blas_threads) do
+resume=false, run_key=nothing, blas_threads=_DEFAULT_BLAS_THREADS, kwargs...) = _with_blas_threads(blas_threads) do
     _refuse_unsafe_concurrent_gradients(:adaptive_warmup_mcmc, lpdfs,
         parallel ? _concurrent_chains(length(rngs), length(rngs)) : 1)
+    resume && !isnothing(checkpoint_dir) && _refuse_other_run_keys(
+        [joinpath(_chain_dir(checkpoint_dir, i), "cp_latest.jls") for i in eachindex(rngs)], run_key)
     with_progress(progress, length(rngs); description) do progress
         n_chains = length(rngs)
         init = ensurevector(init, n_chains)
         rv = _map_chains(n_chains, parallel, progress) do i
             adaptive_warmup_mcmc(rngs[i], lpdfs[i]; progress, monitor_ess, description=description*".$i",
-                init=init[i], checkpoint_dir=_chain_dir(checkpoint_dir, i), blas_threads, kwargs...)
+                init=init[i], checkpoint_dir=_chain_dir(checkpoint_dir, i), resume, run_key, blas_threads, kwargs...)
         end
         isnothing(progress) || update_progress!(progress, _multichain_message(rv, monitor_ess))
         rv

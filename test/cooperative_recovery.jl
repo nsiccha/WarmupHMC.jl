@@ -16,7 +16,8 @@
             initializer_kw=(;), target_acceptance_rate=0.8, monitor_ess=true, n_draws=80,
             target_ess=Inf, rhat_threshold=1.01, n_evaluations_budget=typemax(Int), time_budget=Inf,
             max_clusters=8, bandwidth=1.0, restart_threshold=Inf, kappa_decay=0.9,
-            kappa_prior_weight=2.0, stepsize_adaptation_limit=4, algorithm=W.DynamicHMC.NUTS(; max_depth=6))
+            kappa_prior_weight=2.0, stepsize_adaptation_limit=4, algorithm=W.DynamicHMC.NUTS(; max_depth=6),
+            run_key=nothing, keep_windows=nothing)
         run = W.CoopRun(Xoshiro(1234), targets, cfg, starts, nothing, "recovery test",
             time_ns(), 0.0, master, W.CoopChain[], W.CoopClusters(), Threads.Atomic{Int}(0),
             1, 1, nothing, NaN)

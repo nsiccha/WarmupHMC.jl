@@ -20,8 +20,14 @@
         @test deserialize(joinpath(dir, "two", "cp_window_4.jls")).position ==
             deserialize(joinpath(dir, "all", "cp_window_4.jls")).position
         # The two files a completion resume reads (`_warming_stepsizes`) are among them.
-        @test !isnothing(WarmupHMC._warming_stepsizes(joinpath(dir, "two"),
-            deserialize(joinpath(dir, "two", "cp_latest.jls"))))
+        # So are the two it reads for a save inside the window that follows.
+        latest = deserialize(joinpath(dir, "two", "cp_latest.jls"))
+        inside = merge(latest, (; window_in_progress=true, outer_counter=latest.outer_counter + 1))
+        for payload in (latest, inside)
+            kept = WarmupHMC._warming_stepsizes(joinpath(dir, "two"), payload)
+            @test !isnothing(kept)
+            @test kept == WarmupHMC._warming_stepsizes(joinpath(dir, "all"), payload)
+        end
     end
 
     mktempdir() do dir

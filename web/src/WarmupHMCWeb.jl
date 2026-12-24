@@ -692,8 +692,8 @@ end
     end
 
     # Drop all in-memory caches on the singleton appdata when an explicit
-    # refresh is needed. Not named `cache`: every DynamicObjects struct has a
-    # field `cache`, which hides a route of that name, so the request fails.
+    # refresh is needed. Not named `cache`: before DynamicObjects 0.5.86, every
+    # struct's field `cache` hid a route of that name.
     @delete caches() = (clear_mem_caches!(__appdata__); "ok")
 
     # Per-posterior view: routes mounted under /posteriors/<name>/…

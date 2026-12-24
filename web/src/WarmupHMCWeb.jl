@@ -41,6 +41,44 @@ function reparam_backend()
     AutoEnzyme()
 end
 
+"""
+    value_status(m) -> :ready, :failed or :unstarted
+
+How the `value` of a method `m` (`compile`, `sample`, ...) stands: computed, in
+memory or on disk; failed at its last run; or not run, a run in progress included.
+
+A failed computation leaves no file, so `@cache_status` reads it as `:unstarted`.
+DynamicObjects keeps the error in memory, where `materialization_state` finds it.
+It lasts until the next run or a restart of the app.
+"""
+function value_status(m)
+    state = materialization_state(m, :value)
+    state in (:ready, :stored) ? :ready :
+        # `:stored_partial` is an empty file, left by a run that was cut off.
+        state in (:failed, :stored_partial) ? :failed : :unstarted
+end
+
+"""
+    run_method!(p, method)
+
+Compute `method`'s result for the posterior `p`, again if its last run failed.
+
+A posterior's statuses, and everything rendered from them, are memoized. The run
+changed them, so they are dropped, also when it fails: `result` with what renders
+from it, and the reparam section, which reads its own status. The sampler values
+themselves are kept, so another method's run still in flight stores its result.
+The sort key `any_cached` is kept too: the row updates where it is instead of
+jumping away from the reader, and the next page load re-reads it (`index`).
+"""
+function run_method!(p, method)
+    try
+        p.result(method).force!()
+    finally
+        DynamicObjects.clear_cache!(p, :result)
+        DynamicObjects.clear_cache!(p.reparam, :section)
+    end
+end
+
 include(joinpath(@__DIR__, "..", "..", "bench", "research", "evidence_semantics.jl"))
 const BenchmarkEvidence = WarmupHMCBenchmarkEvidence
 
@@ -264,22 +302,24 @@ benchmark_load(key) = BenchmarkEvidence.benchmark_load(key)
             no_spec = isempty(spec.pairs)
 
             # v"2": results cached before v"2" were sampled with ForwardDiff
-            # gradients.
-            @cached v"2" value = begin
+            # gradients. v"3" stores the adapted centering.
+            @cached v"3" value = begin
                 rp   = ReparametrizedProblem(spec, problem, reparam_backend())
                 init = WarmupHMC.initialize_mcmc(problem, missing; rng, progress=nothing)
-                WarmupHMC.count_and_time(rp) do cp
+                timed = WarmupHMC.count_and_time(rp) do cp
                     adaptive_warmup_mcmc(rng, cp; n_draws, init)
                 end
+                # Sampling adapts `spec` in place. A restarted app reads the draws
+                # from disk but rebuilds `spec` with its starting centering.
+                (; timed..., centering=[(idx, v.source.c) for (idx, v) in spec.pairs])
             end
-            (; elapsed, n_evaluations) = value
+            (; elapsed, n_evaluations, centering) = value
             # `result` is renamed on the way in: `posterior` already has an indexed
             # `result(method)` property, and an inline `@struct` child sees its parent's
             # scope, so a bare `result` here would redefine it.
             sampler_result = value.result
             draws       = sampler_result.posterior_position
             n_divergent = sampler_result.n_divergent_samples
-            centering   = [(idx, v.source.c) for (idx, v) in spec.pairs]
 
             # Reparam-specific composed card: result html + centering line,
             # or a "Run" button when unstarted, or "" when no spec exists.
@@ -287,7 +327,7 @@ benchmark_load(key) = BenchmarkEvidence.benchmark_load(key)
             # this section, not the detail around it.
             section(root) = if no_spec
                 ""
-            elseif (@cache_status value) == :unstarted
+            elseif value_status(__self__) == :unstarted
                 h.section(
                     h.p(h.strong("Reparam: "),
                         h.a("Run"; href="#", hx_post=root/"posteriors/$name/result/reparam/run",
@@ -305,7 +345,7 @@ benchmark_load(key) = BenchmarkEvidence.benchmark_load(key)
 
         @struct result(method::Symbol) = begin
             m      = getproperty(__parent__, method)
-            status = @cache_status m.value
+            status = value_status(m)
             label  = m.label
             run_url(root) = root/"posteriors/$name/result/$method/run"
 
@@ -323,7 +363,7 @@ benchmark_load(key) = BenchmarkEvidence.benchmark_load(key)
             # failure, "-" when unstarted.
             formatted(name::Symbol; digits=1, suffix="") =
                 status == :ready   ? "$(round(getproperty(__self__, name); digits))$suffix" :
-                status == :started ? "FAIL" : "-"
+                status == :failed  ? "FAIL" : "-"
 
             # A cell that has not passed holds a run link. A link is a control
             # of the row's own, so clicking it runs this method instead of
@@ -342,13 +382,13 @@ benchmark_load(key) = BenchmarkEvidence.benchmark_load(key)
             # Compile-status cell (PASS/FAIL/-) for the "Compiles" column.
             status_cell(root) =
                 status == :ready   ? h.td("PASS"; data_status="success") :
-                status == :started ? run_cell("FAIL", root, "error") :
+                status == :failed  ? run_cell("FAIL", root, "error") :
                                      run_cell("-", root, "muted")
 
             # Per-sampler metric cell: the value once ready, else a run link.
             metric_cell(text, root) =
                 status == :ready   ? h.td(text) :
-                status == :started ? run_cell(text, root, "error") :
+                status == :failed  ? run_cell(text, root, "error") :
                                      run_cell(text, root, "muted")
 
             # The 3 metric cells (min ESS, # grad, time) for a sampler row.
@@ -360,7 +400,7 @@ benchmark_load(key) = BenchmarkEvidence.benchmark_load(key)
 
             html = if status == :unstarted
                 ""
-            elseif status == :started
+            elseif status == :failed
                 h.section(
                     h.p(h.strong(label, ": "), status_badge(:failed; label="FAIL")),
                     h.p(h.em("Click the row's FAIL cell or re-run via the check route to view the error.")),
@@ -384,7 +424,7 @@ benchmark_load(key) = BenchmarkEvidence.benchmark_load(key)
 
             # Mutating actions on this method's cache.
             force!() = begin
-                status == :started && @clear_cache! m.value
+                status == :failed && @clear_cache! m.value
                 m.value
             end
 
@@ -413,7 +453,7 @@ benchmark_load(key) = BenchmarkEvidence.benchmark_load(key)
             r_sample      = result(:sample)
             r_dynamichmc  = result(:dynamichmc)
             statuses = (r_compile.status, r_sample.status, r_dynamichmc.status)
-            any_fail = any(==(:started), statuses)
+            any_fail = any(==(:failed), statuses)
             all_pass_or_unstarted = all(s -> s in (:ready, :unstarted), statuses)
             banner_status = any_fail ? "error" :
                             all_pass_or_unstarted ? "success" :
@@ -434,7 +474,7 @@ benchmark_load(key) = BenchmarkEvidence.benchmark_load(key)
 
         # Compact card for the `/gallery` view: title + per-method status
         # pills + deep link to `/posteriors/$name`. Cheap to render — only reads
-        # `@cache_status m.value` per method, never triggers compute.
+        # `value_status` per method, never triggers compute.
         gallery_card(root) = let methods = (:compile, :sample, :dynamichmc, :reparam)
             h.article(
                 h.h4(static_recording ? name : h.a(name; href=root/"posteriors/$name")),
@@ -443,9 +483,9 @@ benchmark_load(key) = BenchmarkEvidence.benchmark_load(key)
                         h.li(
                             h.span(r.label, ": "),
                             status_badge(s == :ready  ? :done   :
-                                         s == :started ? :failed : :info;
+                                         s == :failed ? :failed : :info;
                                 label = s == :ready  ? "PASS" :
-                                        s == :started ? "FAIL" : "-"))
+                                        s == :failed ? "FAIL" : "-"))
                      end for method in methods]...,
                 ),
                 static_recording ? h.span() :
@@ -643,23 +683,10 @@ end
             # `:reparam` returns its own section (its link sits in the detail);
             # the table's run links get their row back, which replaces the
             # row in place and reloads its detail if open.
-            # A posterior's statuses, and everything rendered from them, are
-            # memoized; the run changed what is on disk, so drop them before
-            # answering, also when the run fails: `result` with what renders
-            # from it, and the reparam section, which reads its own status.
-            # The sampler values themselves are kept, so another method's run
-            # still in flight stores its result. The sort key `any_cached` is
-            # kept too: the row updates where it is instead of jumping away
-            # from the reader; the next page load re-reads it (`index`).
             @post run() = begin
                 root = __parent__.__parent__
                 p = __appdata__.posterior(name)
-                try
-                    p.result(method).force!()
-                finally
-                    DynamicObjects.clear_cache!(p, :result)
-                    DynamicObjects.clear_cache!(p.reparam, :section)
-                end
+                run_method!(p, method)
                 method == :reparam ? p.reparam.section(root) :
                     root.posterior_table(String(name))
             end
@@ -669,14 +696,13 @@ end
 
     # Per-method view: cross-posterior aggregates mounted under /results/<method>/…
     @include results(method::Symbol) = begin
-        # Posteriors filtered by their `result(method).status`. Stays a fresh
-        # call (no @memo! / brackets) so disk-status changes are visible.
+        # Posteriors filtered by their `result(method).status`.
         matching(status_filter) = begin
             names = Symbol[]
             for name in __appdata__.posterior_names
                 s = __appdata__.posterior(name).result(method).status
                 ok = if     status_filter == "pass";      s == :ready
-                     elseif status_filter == "fail";      s == :started
+                     elseif status_filter == "fail";      s == :failed
                      elseif status_filter == "unchecked"; s == :unstarted
                      else;                                true
                      end
@@ -687,10 +713,18 @@ end
 
         @get  posteriors(status="all") = join(matching(status), "\n")
         @post run(status="fail") = begin
+            # One posterior that fails again does not keep the others from running.
+            failed = Symbol[]
             for name in matching(status)
-                __appdata__.posterior(name).result(method).force!()
+                try
+                    run_method!(__appdata__.posterior(name), method)
+                catch err
+                    err isa InterruptException && rethrow()
+                    @error "$method failed for $name" exception=(err, catch_backtrace())
+                    push!(failed, name)
+                end
             end
-            "ok"
+            isempty(failed) ? "ok" : "failed: $(join(failed, ", "))"
         end
     end
 

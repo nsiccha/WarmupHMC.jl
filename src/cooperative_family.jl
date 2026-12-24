@@ -387,6 +387,7 @@ function _cold_start_receivers!(run, waiting)
         chain.freeze.wave = old.freeze.wave
         chain.freeze.source = 0
         chain.total_evaluation_counter = old.total_evaluation_counter
+        chain.resumed_counts = old.resumed_counts
         fresh[j] = chain
     end
     for chain in fresh

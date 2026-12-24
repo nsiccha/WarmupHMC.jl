@@ -96,3 +96,33 @@ end
     end
 end
 end
+
+@testitem "a gate restart before the evaluation budget keeps the refit metric" setup=[WarmupHMCSharedFixtures] begin
+    using Test, WarmupHMC, Random, LogDensityProblems
+
+    # With a running restart source, `variance_memory` holds the last fitted leaf's
+    # gradient until the window has spent its evaluation budget, and the correction
+    # scales only then. A health gate restarts a window that reached `n_draws`
+    # before that. In one dimension the gradient is positive about half the time.
+    struct Wall end
+    LogDensityProblems.dimension(::Wall) = 1
+    LogDensityProblems.capabilities(::Type{Wall}) = LogDensityProblems.LogDensityOrder{1}()
+    LogDensityProblems.logdensity_and_gradient(::Wall, x) =
+        abs(x[1]) < 0.5 ? (-sum(abs2, x) / 2, -collect(float.(x))) : (-Inf, zero(float.(x)))
+    LogDensityProblems.logdensity(p::Wall, x) = first(LogDensityProblems.logdensity_and_gradient(p, x))
+
+    settings = (; init=(; position=[0.1], squared_scale=[0.01]), n_draws=40,
+        stepsize_adaptation_limit=10, max_divergent_fraction=0.0, max_log_density_rise=Inf,
+        linear_restart_source=:nuts_weighted, progress=nothing)
+    runs = map(1:24) do seed
+        gates = Int[]
+        result = Base.CoreLogging.with_logger(Base.CoreLogging.NullLogger()) do
+            adaptive_warmup_mcmc(Xoshiro(seed), Wall(); settings..., n_evaluations=100_000,
+                callback=(s, stage) -> (push!(gates, s.divergence_gate_restarts); false))
+        end
+        (; restarts=maximum(gates), result.linear_metric_fallbacks)
+    end
+    # Every restart here is the gate's: no window spends its budget.
+    @test all(r -> r.restarts > 0, runs)
+    @test all(r -> iszero(r.linear_metric_fallbacks), runs)
+end

@@ -232,3 +232,68 @@
         @test_logs WarmupHMC._warn_frozen(merge(state, (; variance_cond=4.0, scale_changes=Float64[])))
     end
 end
+
+# A chain the quorum leaves out while it warms up stops at its next transition, so
+# its checkpoint lies inside a window. A resume judges it from the two windows it
+# completed before that one, and does not restart it.
+@testitem "completion resume keeps a chain left out inside a window out" setup=[WarmupHMCSharedFixtures] begin
+    using Test, WarmupHMC, Random, LogDensityProblems, Serialization
+
+    # The noisy trap, which raises a flag when it is evaluated with its fourth
+    # window's checkpoint on disk: inside the fifth.
+    const BOUNDARY = Ref("")
+    const INSIDE = Threads.Atomic{Bool}(false)
+    struct WatchedTrap
+        trap::NoisyTrapProblem
+    end
+    LogDensityProblems.capabilities(::Type{WatchedTrap}) = LogDensityProblems.LogDensityOrder{1}()
+    LogDensityProblems.dimension(p::WatchedTrap) = LogDensityProblems.dimension(p.trap)
+    function LogDensityProblems.logdensity_and_gradient(p::WatchedTrap, x)
+        INSIDE[] || isfile(BOUNDARY[]) && (INSIDE[] = true)
+        LogDensityProblems.logdensity_and_gradient(p.trap, x)
+    end
+    LogDensityProblems.logdensity(p::WatchedTrap, x) = first(LogDensityProblems.logdensity_and_gradient(p, x))
+
+    healthy = NoisyTrapProblem(6, Inf, 5.0)
+    problems = [WatchedTrap(healthy), WatchedTrap(healthy), WatchedTrap(NoisyTrapProblem(6, -Inf, 5.0))]
+    rngs() = [Xoshiro(11), Xoshiro(12), Xoshiro(13)]
+    quorum(f) = try
+        f()
+    catch err
+        err isa WarmupHMC.CompletionQuorumError || rethrow()
+        err.outcome
+    end
+    mktempdir() do dir
+        chain(i) = joinpath(dir, "chain_$i")
+        latest = joinpath(chain(3), "cp_latest.jls")
+        BOUNDARY[] = joinpath(chain(3), "cp_window_4.jls")
+        start = (; position=zeros(6), squared_scale=ones(6))
+        # The step-size check is off here, so only the caller stops the third chain.
+        quorum(() -> completion_warmup_mcmc(rngs(), problems; n_draws=200, min_completed=3,
+            init=start, checkpoint_dir=dir, stuck_stepsize_ratio=Inf, stop_requested=() -> INSIDE[]))
+        payload = deserialize(latest)
+        @test payload.window_in_progress && payload.outer_counter == 5
+        @test size(payload.posterior_position, 2) < 200
+        @test all(i -> size(deserialize(joinpath(chain(i), "cp_latest.jls")).posterior_position, 2) >= 200, 1:2)
+        before = read(latest)
+        c = quorum(() -> completion_warmup_mcmc(rngs(), problems; n_draws=200, min_completed=3,
+            checkpoint_dir=dir, resume=true)).completion
+        @test c.chains[3].status === :stuck
+        @test c.chains[3].stuck_reason === :stepsize
+        @test c.completed_chain_indices == [1, 2]
+        # It took no further transition, so nothing wrote its checkpoint again.
+        @test read(latest) == before
+
+        # The step sizes the live check read: the last two completed windows',
+        # whether the checkpoint lies inside a window or at its boundary.
+        stepsize(k) = WarmupHMC._adapted_stepsize(deserialize(joinpath(chain(3), "cp_window_$k.jls")))
+        @test WarmupHMC._warming_stepsizes(chain(3), payload) == (stepsize(3), stepsize(4))
+        boundary = deserialize(joinpath(chain(3), "cp_window_4.jls"))
+        @test WarmupHMC._warming_stepsizes(chain(3), boundary) == (stepsize(3), stepsize(4))
+        # Fewer than two completed windows give no verdict, and neither does a missing file.
+        @test isnothing(WarmupHMC._warming_stepsizes(chain(3), merge(payload, (; outer_counter=2))))
+        @test isnothing(WarmupHMC._warming_stepsizes(chain(3), deserialize(joinpath(chain(3), "cp_window_1.jls"))))
+        rm(joinpath(chain(3), "cp_window_3.jls"))
+        @test isnothing(WarmupHMC._warming_stepsizes(chain(3), payload))
+    end
+end

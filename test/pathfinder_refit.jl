@@ -72,6 +72,24 @@ end
     end
 end
 
+@testset "the failing iterate is the one of the fit's own history length" begin
+    # With 12 curvature pairs other starts fail than with the default 6, and at
+    # other iterates, so the search has to fit with the length the run used.
+    history_length = 12
+    failing_12 = filter(x0 -> quietly(() -> throws_posdef(() -> plain(x0, Xoshiro(2); history_length))), starts)
+    @test !isempty(failing_12)
+    for x0 in failing_12
+        f = quietly(() -> WarmupHMC._first_unfactorizable_iterate(problem;
+            rng=Xoshiro(2), init=x0, callback=no_progress, maxiters=100, history_length))
+        @test f isa Int
+        f isa Int || continue
+        stops_at(maxiters) = quietly(() -> throws_posdef(() -> WarmupHMC.mypathfinder(problem;
+            rng=Xoshiro(2), init=x0, maxiters, history_length)))
+        @test stops_at(f)
+        @test !stops_at(f - 1)
+    end
+end
+
 @testset "a start that fits is untouched ($(keys(kw)))" for kw in trace_modes
     for x0 in fitting
         result = quietly(() -> refit(x0, Xoshiro(3); kw...))
@@ -120,4 +138,30 @@ LogDensityProblems.logdensity(p::ThrowsPastOne, x) = first(LogDensityProblems.lo
     @test err isa PosDefException
     @test err.info == -42
 end
+end
+
+@testitem "history_length sets the history of Pathfinder's fit" setup=[WarmupHMCSharedFixtures] begin
+    using Test, WarmupHMC, Random, LinearAlgebra
+    target = DiagGaussian(zeros(12), exp.(range(-1.5, 1.5, length=12)))
+    init = rand(Xoshiro(3), 12) .* 4 .- 2
+    fitted(; kw...) = WarmupHMC.mypathfinder(target; rng=Xoshiro(1), init, maxiters=100, kw...)
+    default = fitted()
+    @test WarmupHMC._fit_history_length(default.fit_distribution.Σ) ==
+        WarmupHMC.Pathfinder.DEFAULT_HISTORY_LENGTH
+    for history_length in (2, 4)
+        result = fitted(; history_length)
+        @test result.fit_iteration >= history_length
+        @test WarmupHMC._fit_history_length(result.fit_distribution.Σ) == history_length
+        # Through the initializer every sampler starts with.
+        start = WarmupHMC.initialize_mcmc(target, copy(init); rng=Xoshiro(1), progress=nothing,
+            ntries=1, pathfinder_paths=1, history_length)
+        @test WarmupHMC._fit_history_length(start.squared_scale) == history_length
+    end
+    # The default is Pathfinder's own, so runs that do not set it are unchanged.
+    explicit = fitted(; history_length=WarmupHMC.Pathfinder.DEFAULT_HISTORY_LENGTH)
+    @test explicit.draws == default.draws
+    # The search for the longest prefix that factorizes uses the fit's history too.
+    trajectory = fitted(; history_length=2, (WarmupHMC._PATHFINDER_SAVE_TRACE_OPTIONAL ?
+        (; save_trace=true) : (;))...).optim_trace
+    @test isnothing(WarmupHMC._first_unfactorizable(trajectory.points, trajectory.gradients, 2))
 end

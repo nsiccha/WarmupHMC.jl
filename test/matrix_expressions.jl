@@ -33,6 +33,16 @@
     y = copy(x)
     ldiv!(A, y)
     @test y ≈ L \ x
+    # A refit applies the factor to the whole halo at once.
+    X = [x 2x .- 1 [0.1, 3.0, -2.0] x]
+    for (B, reference) in ((A, L), (A', L'))
+        @test B * X ≈ reference * X
+        @test B \ X ≈ reference \ X
+        @test B * view(X, :, 2:3) ≈ reference * X[:, 2:3]
+        @test B \ view(X, :, 2:3) ≈ reference \ X[:, 2:3]
+    end
+    scaled = WH.MatrixFactorization(A, Diagonal([0.5, 1.0, 2.0]))
+    @test scaled \ X ≈ (L * Diagonal([0.5, 1.0, 2.0])) \ X
     # Serialization and deepcopy retain cache semantics and dictionary keys.
     io = IOBuffer()
     serialize(io, A)
@@ -644,4 +654,22 @@ end
               WarmupHMC.update_loss!(diagonal_reference, positions, gradients)
         @test diagonal == diagonal_reference
     end
+end
+
+@testitem "a dense init.scale runs the default adaptation" setup=[WarmupHMCSharedFixtures] begin
+    using Test, WarmupHMC, Random, LinearAlgebra
+    L = [-1.0 0.2 0.3; 0.4 2.0 0.5; 0.6 0.7 3.0]
+    init = (; position=[0.3, -0.2, 0.4], scale=L)
+    target = DiagGaussian(zeros(3), [0.5, 1.0, 2.0])
+    settings = (; init, n_draws=60, n_evaluations=16, recording_target=32,
+        stepsize_adaptation_limit=12, max_tree_depth=5)
+    # `variance_cond_target=1.0` restarts, and so refits, at every window that ends
+    # before `n_draws`. `Inf` restarts at none.
+    for variance_cond_target in (1.0, Inf)
+        result = adaptive_warmup_mcmc(Xoshiro(1), target; settings..., variance_cond_target)
+        @test size(result.posterior_position) == (3, 60)
+        @test all(isfinite, result.posterior_position)
+        @test !isempty(result.scale_changes)
+    end
+    @test L == [-1.0 0.2 0.3; 0.4 2.0 0.5; 0.6 0.7 3.0]
 end

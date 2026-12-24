@@ -214,6 +214,8 @@ Base.@kwdef mutable struct CoopChain{R,L,RL,N}
     const dimension::Int
     const monitor_ess::Bool
     const start_time::UInt64 = time_ns()
+    # Transitions and evaluations before `start_time` (`_resumed_counts`).
+    resumed_counts::NTuple{2,Int} = (0, 0)
     # This chain's Treebars node (`nothing` without progress); a runtime handle,
     # never checkpointed.
     const progress::Any
@@ -1255,7 +1257,7 @@ _restore_coop_chain(p, lpdf, cfg; progress, adapt_centering, geometry_current) =
     scale = p.scale_options[p.active_transformation]
     chain = CoopChain(;
         p.chain_index, p.rng, lpdf, recording_lpdf, nonlinear_recorder, geometry_current,
-        p.dimension, cfg.monitor_ess, progress, p.position_and_gradient,
+        p.dimension, cfg.monitor_ess, resumed_counts=_resumed_counts(p), progress, p.position_and_gradient,
         scale, kinetic_energy=_scale_energy(scale), p.stepsize, p.log_kappa, p.kappa_prior,
         p.backoff, p.stepsizes, p.acceptances, p.sampling_start, p.moments, status,
         p.current_transition_counter, p.total_transition_counter, p.total_evaluation_counter,

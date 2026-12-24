@@ -42,6 +42,9 @@ LinearAlgebra.mul!(y::AbstractVector, A::_DenseScale, x::AbstractVector) =
 LinearAlgebra.ldiv!(y::AbstractVector, A::_DenseScale, x::AbstractVector) =
     ldiv!(y, A.factorization, Base.mightalias(y, x) ? copy(x) : x)
 LinearAlgebra.ldiv!(A::_DenseScale, x::AbstractVector) = ldiv!(x, A, x)
+# A metric refit applies the factor to the whole halo at once.
+Base.:\(A::_DenseScale, x::AbstractMatrix) = A.factorization \ x
+Base.:*(A::_DenseScale, x::AbstractMatrix) = A.matrix * x
 # The solve cache and determinant are derived from the owned matrix. Compare
 # the matrix itself, including after serialization/deepcopy of the cache.
 Base.hash(A::_DenseScale, h::UInt) = hash(A.matrix, hash(typeof(A), h))

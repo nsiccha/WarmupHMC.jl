@@ -35,12 +35,9 @@ use a persistent directory for a real run.
 Checkpoints do not serialize the target's model definition or data. Reconstruct
 the same target before restoring. A dimension check cannot detect changed data
 or a changed likelihood, so name both with `run_key` (0.3.58), a string such as a
-hash of the model source and the data:
-
-```julia
-run_key = bytes2hex(sha256(model_source * repr(data)))  # using SHA
-adaptive_warmup_mcmc(rng, target; checkpoint_dir, resume, run_key)
-```
+hash of the model source and the data. With the SHA standard library that is
+`run_key=bytes2hex(sha256(model_source * repr(data)))`, passed beside
+`checkpoint_dir` in the first call and in every resume.
 
 All three samplers save the key with the run. `resume=true` refuses another key,
 or none, before it reads or writes anything else, also when a finished

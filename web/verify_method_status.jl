@@ -1,13 +1,14 @@
 # Verify what the dashboard reports about a method's run: that a failure shows as
 # one without running again, that clearing a result clears its status, that the
-# routes which clear answer, and that "Final centering" is the adapted centering
-# after a restart.
+# routes which clear answer, that a failed run answers with its row, and that
+# "Final centering" is the adapted centering after a restart.
 #
 #     julia --project=web web/verify_method_status.jl
 #
 # Exits nonzero on a failure. A script beside the app and not a `@testitem`, for
 # the reason given in `verify_benchmark_routes.jl`. A small Julia density stands
-# in for the Stan model, so no C++ toolchain is needed.
+# in for the Stan model, so no C++ toolchain is needed. The runs asked
+# for through the routes compile the real one, and are made to fail at that.
 
 ENV["WHMC_CACHE_DIR"] = mktempdir()
 
@@ -93,6 +94,22 @@ cleared = clearing("/posteriors/$NAME/result/compile/caches")
 check("one method's result", cleared.status == 200 &&
       occursin("Cleared compile cache for $NAME", String(cleared.body)))
 check("everything in memory", clearing("/caches").status == 200)
+
+println("\nA run that fails, as the page asks for it:")
+failing(method) = withenv("MAKE" => "/bin/false") do
+    answer = dispatch(:POST, "/posteriors/$NAME/result/$method/run";
+                      headers=["HX-Request" => "true"], operation_policy=:blocking)
+    String(answer.body), Dict(answer.headers)["X-HTMXO-Error-Id"]
+end
+body, uid = failing(:compile)
+check("answers with its row, which says FAIL",
+      occursin("id=\"row-$NAME\"", body) && occursin("FAIL", body))
+check("names its error", occursin(uid, body))
+body, uid = failing(:reparam)
+check("the reparam section says FAIL and offers another run",
+      occursin("<section", body) && occursin("FAIL", body) && occursin("Run again", body))
+check("it names its error", occursin(uid, body))
+clearing("/caches")
 
 println("\nThe centering:")
 centerings(spec) = [(idx, v.source.c) for (idx, v) in spec.pairs]

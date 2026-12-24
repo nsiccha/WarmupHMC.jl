@@ -280,6 +280,19 @@ _initial_stepsize(rng, κ, lpdf, Q) = DynamicHMC.find_initial_stepsize(
     ),
 )
 
+# A `stepsize_adaptation_limit` of 0 or 1 adapts nothing: the last transition of the
+# limit only fixes the step size.
+_adapts_stepsize(limit) = limit > 1
+
+# The step size to sample with where nothing adapts it. DynamicHMC's search starts at
+# `initial_ϵ` and doubles or halves until one leapfrog step crosses the acceptance
+# threshold. Where it doubled, it returns the first step size that failed, which is a
+# start for an adaptation but too large to keep: take the last one that passed.
+_unadapted_stepsize(rng, κ, lpdf, Q) = begin
+    ϵ = _initial_stepsize(rng, κ, lpdf, Q)
+    ϵ > DynamicHMC.InitialStepsizeSearch().initial_ϵ ? ϵ / 2 : ϵ
+end
+
 # One NUTS transition from the evaluated point `Q` under the kernel `(κ, ϵ)`: the
 # only `sample_tree` call in the package. Returns the next evaluated point,
 # DynamicHMC's tree statistics, whether the trajectory diverged, and the

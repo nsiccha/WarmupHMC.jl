@@ -1989,7 +1989,8 @@ init_state(
                                                        scale_options.diagonal.diag, centering_initial_ensemble)
         position = position_and_gradient.q
     end
-    stepsize = _initial_stepsize(rng, kinetic_energy, lpdf, position_and_gradient)
+    find_stepsize = _adapts_stepsize(stepsize_adaptation_limit) ? _initial_stepsize : _unadapted_stepsize
+    stepsize = find_stepsize(rng, kinetic_energy, lpdf, position_and_gradient)
     # Every counter starts at its field's default. Pathfinder, the initial
     # step-size search and the initial `evaluate_ℓ` run before this and are
     # counted by neither evaluation counter.
@@ -2120,8 +2121,10 @@ run_outer_iteration!(state::AWMState, control=nothing) = begin
             _update_centering!(state, recording_lpdf.leaves, trajectory_stepsize)
         elseif state.current_transition_counter == state.stepsize_adaptation_limit
             # The current warm-up window hits the step size adaptation limit.
-            # Finalize the stepsize.
-            state.stepsize = DynamicHMC.final_ϵ(state.stepsize_state)
+            # Finalize the stepsize. Without an update (`m == 1`) the average is still
+            # its starting value of 1, so keep the step size the search found.
+            state.stepsize_state.m == 1 ||
+                (state.stepsize = DynamicHMC.final_ϵ(state.stepsize_state))
         else
             # The current warm-up window has been sampling with the same linear transformation and step size.
             # Record posterior positions, gradients and whether the current transition diverged
@@ -2217,12 +2220,12 @@ _finish_outer_iteration!(state::AWMState) = begin
     if state.adaptation === :stepsize
         # Health gates restart calibration, with the same factor and frame.
         reset!(recording_lpdf)
-        return state
+        return _restart_unadapted_stepsize!(state)
     end
     if _continuous_schedule(recording_lpdf.leaves)
         recording_lpdf.leaves.schedule.frozen_after = nothing
         reset!(recording_lpdf)
-        return state
+        return _restart_unadapted_stepsize!(state)
     end
     # Update the linear transformation candidates and estimate the transformation loss,
     # using the INTERMEDIATE POSITIONS AND GRADIENTS.
@@ -2252,6 +2255,17 @@ _finish_outer_iteration!(state::AWMState) = begin
     _refit_progress!(report, state, losses, nonlinear_changed, fallback_applied)
     uses_running_restart && reset!(state.transformed_adaptation)
     reset!(recording_lpdf)
+    _restart_unadapted_stepsize!(state)
+end
+
+# Where no transition adapts the step size, a restart searches for it again, at the
+# current point and under the metric the restart installed. The step size of the last
+# window belongs to that window's metric. Halvings stay in force.
+_restart_unadapted_stepsize!(state::AWMState) = begin
+    _adapts_stepsize(state.stepsize_adaptation_limit) && return state
+    state.stepsize = _unadapted_stepsize(state.rng, state.kinetic_energy,
+        parent(state.recording_lpdf), state.position_and_gradient) / 2^state.stepsize_halvings
+    state.stepsize_state = DynamicHMC.initial_adaptation_state(state.stepsize_adaptation, state.stepsize)
     state
 end
 
@@ -2380,7 +2394,8 @@ reparam_sources(lpdf) = reparam_controls(reparametrizer(lpdf))
 # transitions and discarded restart epochs included — and it is never reset.
 # It EXCLUDES everything before the transition loop: Pathfinder, the initial
 # step-size search, and the initial `evaluate_ℓ` (the counter starts at zero in
-# `init_state`, after all three). `sampling_evaluation_counter` is the
+# `init_state`, after all three). It also excludes the search after a restart where
+# nothing adapts the step size (`_restart_unadapted_stepsize!`). `sampling_evaluation_counter` is the
 # RETAINED-EPOCH sampling total: only transitions actually appended to
 # `posterior_position`, zeroed with the draws on a restart. It is the exact
 # gradient-cost denominator for min-ESS-per-evaluation over the draws the run
@@ -3446,7 +3461,10 @@ independent adaptation, or `fill(lpdf, n)` to deliberately share one object.
 * `recording_target=1000` — maximum number of acceptance-weighted NUTS leaf
   positions/gradients to keep.
 * `stepsize_adaptation_limit=50` — per-window cap on step-size
-  adaptation transitions.
+  adaptation transitions. The last of them only fixes the step size, so 0 and 1
+  adapt nothing. Each window then samples with the step size of a short search at
+  its first point: the largest, in factors of 2 from 0.1, that one leapfrog step
+  accepts with a probability above 0.8.
 * `target_acceptance_rate=0.8`, `max_tree_depth=10` — standard NUTS knobs.
 * `max_reflections=$(_DEFAULT_MAX_REFLECTIONS)` — the most Householder reflections each window's
   `:adaptive` metric fit may add, including its collective position reflection.
@@ -3663,7 +3681,8 @@ more than 10 draws are retained; otherwise it is not an estimate for these draws
 Two evaluation counters, different scopes. `total_evaluation_counter` is the
 RUN total over every MCMC transition — the retained epoch's
 step-size-adaptation transitions and all discarded restart epochs included —
-but it excludes Pathfinder, the initial step-size search, and the initial
+but it excludes Pathfinder, the step-size searches (one at the start, and one
+after each restart where `stepsize_adaptation_limit` is 0 or 1), and the initial
 evaluation. `sampling_evaluation_counter` counts only the transitions actually
 appended to the returned `posterior_position` (past
 `stepsize_adaptation_limit`, in the retained epoch): the exact gradient-cost

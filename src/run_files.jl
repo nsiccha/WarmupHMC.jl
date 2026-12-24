@@ -69,22 +69,34 @@ _validate_run_key(key::AbstractString) = isempty(key) ?
 _validate_run_key(key) = throw(ArgumentError(
     "`run_key` must be a string that names the model and its data, such as a hash of both; got $(typeof(key))"))
 
-# Refuse to resume the run `saved` under another key. Returns the key the run keeps: one
-# saved without a key gains none, because nothing says which model it belongs to.
+# The key the run `saved` keeps when it resumes. One saved without a key gains none,
+# because nothing says which model it belongs to.
 function _check_run_key(saved, key, source)
     key = _validate_run_key(key)
+    _refuse_other_run_key(saved, key, source)
     saved_key = get(saved, :run_key, nothing)
-    saved_key == key && return saved_key
-    if isnothing(saved_key)
+    isnothing(saved_key) && !isnothing(key) &&
         @warn "$(repr(source)) was saved without a `run_key`, so whether it belongs to this " *
             "model and data ($(repr(key))) cannot be checked. Resuming it anyway."
-        return nothing
-    end
-    throw(ArgumentError(
+    saved_key
+end
+
+function _refuse_other_run_key(saved, key, source)
+    saved_key = get(saved, :run_key, nothing)
+    isnothing(saved_key) || saved_key == key || throw(ArgumentError(
         "$(repr(source)) belongs to run_key=$(repr(saved_key)), but this call " *
         (isnothing(key) ? "passes no `run_key`" : "has run_key=$(repr(key))") *
         ". Resume it with the model and data it was started with, or use another directory " *
         "(or `overwrite=true`) for the new ones."))
+end
+
+# Every chain's key, before any chain writes. The chains of one directory can belong to
+# different runs: `overwrite=true` with fewer chains leaves the other chains' files.
+function _refuse_other_run_keys(files, key)
+    key = _validate_run_key(key)
+    for file in files
+        isfile(file) && _refuse_other_run_key(deserialize(file), key, file)
+    end
 end
 
 # --- Numbered window checkpoints -------------------------------------------------

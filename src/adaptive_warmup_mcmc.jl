@@ -470,7 +470,8 @@ Set other defaults and works around https://github.com/mlcolab/Pathfinder.jl/iss
 """
 mypathfinder(lpdf;
     ndraws=1, ndraws_elbo=1, ntries=1,
-    history_length=6,
+    # Curvature pairs of the optimizer and of the fitted inverse Hessian alike.
+    history_length=Pathfinder.DEFAULT_HISTORY_LENGTH,
     # WarmupHMC targets already provide `logdensity_and_gradient`. Telling
     # Optimization to synthesize another gradient makes its default path call
     # `logdensity` with tracer-valued parameters, which native-backed targets
@@ -483,7 +484,7 @@ mypathfinder(lpdf;
 ) = pathfinder(
     _pathfinder_objective(lpdf, adtype, threw);
     input=lpdf, dim=LogDensityProblems.dimension(lpdf),
-    ndraws, ntries, ndraws_elbo, optimizer,
+    ndraws, ntries, ndraws_elbo, history_length, optimizer,
     (_PATHFINDER_SAVE_TRACE_OPTIONAL ? (; save_trace=false) : (;))..., kwargs...
 )
 
@@ -649,25 +650,23 @@ function _first_unfactorizable_iterate(lpdf; rng, init, callback, maxiters, kwar
     catch err
         err isa PosDefException || return nothing
     end
-    failing = _first_unfactorizable(points, gradients)
+    failing = _first_unfactorizable(points, gradients,
+        get(kwargs, :history_length, Pathfinder.DEFAULT_HISTORY_LENGTH))
     isnothing(failing) ? nothing : failing - 1
 end
 
 """
-    _first_unfactorizable(points, gradients)
+    _first_unfactorizable(points, gradients, history_length)
 
 The length of the shortest prefix of the trajectory `(points, gradients)` whose
-Pathfinder fit throws a `PosDefException`, or `nothing` when the whole trajectory
-fits. A prefix fits only if every shorter one does, because the fit at an iterate
-uses only the iterates up to it, so the search bisects. A single point always
-fits: it has no curvature pair.
+Pathfinder fit with `history_length` curvature pairs throws a `PosDefException`,
+or `nothing` when the whole trajectory fits. A prefix fits only if every shorter
+one does, because the fit at an iterate uses only the iterates up to it, so the
+search bisects. A single point always fits: it has no curvature pair.
 """
-function _first_unfactorizable(points, gradients)
-    # `mypathfinder` sets the optimizer's history but does not pass
-    # `history_length` to `pathfinder`, so the fit uses Pathfinder's default.
+function _first_unfactorizable(points, gradients, history_length)
     fits(n) = try
-        Pathfinder.fit_mvnormals(points[1:n], gradients[1:n];
-            history_length=Pathfinder.DEFAULT_HISTORY_LENGTH)
+        Pathfinder.fit_mvnormals(points[1:n], gradients[1:n]; history_length)
         true
     catch err
         err isa PosDefException || rethrow()
@@ -1256,6 +1255,8 @@ Base.@kwdef mutable struct AWMState{L,K,A,DA,P,R,RL,NR,SO,EO,VP,VG,TA,POS,PG,SS,
     # ── runtime handles (re-supplied on resume, not restored) ──
     progress::P
     start_time::UInt64 = time_ns()
+    # Transitions and evaluations before `start_time` (`_resumed_counts`).
+    resumed_counts::NTuple{2,Int} = (0, 0)
     # ── dynamic (mutated during warm-up) ──
     rng::R
     recording_lpdf::RL
@@ -2235,9 +2236,11 @@ _finish_outer_iteration!(state::AWMState) = begin
     state.active_transformation, losses = _select_transformation!(state.scale_options,
         old_active, recording_lpdf.halo_position, recording_lpdf.halo_gradient, report; state.kwargs...)
     nonlinear_changed = !isnothing(old_sources) && reparam_sources(lpdf) != old_sources
+    # Before the budget is spent `variance_memory` is still the scratch vector of the
+    # last fitted leaf's gradient, not the correction scales: a health gate restarted.
     fallback_applied = uses_running_restart && _apply_linear_metric_fallback!(
         state.scale_options, old_diagonal, state.variance_memory;
-        enabled=state.linear_metric_fallback, old_active,
+        enabled=state.linear_metric_fallback && reached_budget, old_active,
         new_active=state.active_transformation, nonlinear_changed)
     fallback_applied && (state.linear_metric_fallbacks += 1)
     state.kinetic_energy = state.energy_options[state.active_transformation]
@@ -3059,7 +3062,7 @@ restore_state(p, lpdf, progress;
         recording_target=p.recorder.target, kwargs=(; kwargs...),
         algorithm=DynamicHMC.NUTS(; max_depth=max_tree_depth),
         stepsize_adaptation=DynamicHMC.DualAveraging(δ=target_acceptance),
-        progress, recording_lpdf, nonlinear_recorder, energy_options, kinetic_energy,
+        progress, resumed_counts=_resumed_counts(p), recording_lpdf, nonlinear_recorder, energy_options, kinetic_energy,
         transformed_position_memory=zeros(p.dimension), transformed_adaptation,
         p.dimension, p.rng, p.position, p.scale_options, p.active_transformation,
         p.variance_memory, p.variance_position, p.variance_gradient, p.variance_cond,

@@ -122,3 +122,58 @@ end
     @test shown.active_transformation == silent.active_transformation
     @test shown.stepsize == silent.stepsize
 end
+
+@testitem "progress rates count from a resume" setup=[WarmupHMCSharedFixtures] begin
+    using Test, WarmupHMC, Random, Serialization
+
+    target = DiagGaussian(zeros(2), [1.0, 2.0])
+    # `chain` as it stands `seconds` after its start, with `n` transitions and
+    # `10n` evaluations since then.
+    function labels(chain, n, seconds)
+        chain.total_transition_counter += n
+        chain.total_evaluation_counter += 10n
+        progress = CaptureProgress()
+        shown = (; (k => getproperty(chain, k) for k in propertynames(chain))...,
+            start_time=time_ns() - round(UInt64, 1e9 * seconds))
+        WarmupHMC._transition_progress!(progress, nothing, shown)
+        seen = Dict(p for p in progress.seen if p isa Pair)
+        string(seen[:total_transition_counter]), string(seen[:total_evaluation_counter])
+    end
+    rate(n) = "($(_Treebars.short_string(n)) / s)"
+    init = (; position=zeros(2), squared_scale=ones(2))
+
+    @testset "adaptive" begin
+        mktempdir() do dir
+            result = adaptive_warmup_mcmc(Xoshiro(1), target; init, n_draws=100, checkpoint_dir=dir)
+            payload = deserialize(joinpath(dir, "cp_latest.jls"))
+            state = WarmupHMC.restore_state(payload, target, nothing; n_draws=200)
+            before = state.total_transition_counter
+            @test before > 100
+            transitions, evaluations = labels(state, 50, 10)
+            # The total is the whole run's; the rate is this call's.
+            @test startswith(transitions, "$(before + 50),")
+            @test occursin("50 since the resume", transitions)
+            @test occursin(rate(5.0), transitions)
+            @test occursin(rate(50.0), evaluations)
+        end
+    end
+
+    @testset "cooperative" begin
+        mktempdir() do dir
+            cooperative_warmup_mcmc(Xoshiro(3), target; init, n_chains=2, n_draws=60, checkpoint_dir=dir)
+            # The whole-run file is older here: it was last written at initialization.
+            payload = deserialize(joinpath(dir, "chain_1", "cp_latest.jls"))
+            chain = WarmupHMC._restore_coop_chain(payload, target,
+                (; n_draws=60, stepsize_adaptation_limit=50, monitor_ess=false);
+                progress=nothing, adapt_centering=false, geometry_current=true)
+            @test payload.total_transition_counter > 60
+            transitions, evaluations = labels(chain, 50, 10)
+            @test occursin(rate(5.0), transitions)
+            @test occursin(rate(50.0), evaluations)
+        end
+    end
+
+    @testset "a fresh run's label is unchanged" begin
+        @test string(WarmupHMC.Speed(100, UInt64(10^10))) == "100 in 10 seconds (10 / s)"
+    end
+end

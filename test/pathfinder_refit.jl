@@ -121,3 +121,29 @@ LogDensityProblems.logdensity(p::ThrowsPastOne, x) = first(LogDensityProblems.lo
     @test err.info == -42
 end
 end
+
+@testitem "history_length sets the history of Pathfinder's fit" setup=[WarmupHMCSharedFixtures] begin
+    using Test, WarmupHMC, Random, LinearAlgebra
+    target = DiagGaussian(zeros(12), exp.(range(-1.5, 1.5, length=12)))
+    init = rand(Xoshiro(3), 12) .* 4 .- 2
+    fitted(; kw...) = WarmupHMC.mypathfinder(target; rng=Xoshiro(1), init, maxiters=100, kw...)
+    default = fitted()
+    @test WarmupHMC._fit_history_length(default.fit_distribution.Σ) ==
+        WarmupHMC.Pathfinder.DEFAULT_HISTORY_LENGTH
+    for history_length in (2, 4)
+        result = fitted(; history_length)
+        @test result.fit_iteration >= history_length
+        @test WarmupHMC._fit_history_length(result.fit_distribution.Σ) == history_length
+        # Through the initializer every sampler starts with.
+        start = WarmupHMC.initialize_mcmc(target, copy(init); rng=Xoshiro(1), progress=nothing,
+            ntries=1, pathfinder_paths=1, history_length)
+        @test WarmupHMC._fit_history_length(start.squared_scale) == history_length
+    end
+    # The default is Pathfinder's own, so runs that do not set it are unchanged.
+    explicit = fitted(; history_length=WarmupHMC.Pathfinder.DEFAULT_HISTORY_LENGTH)
+    @test explicit.draws == default.draws
+    # The search for the longest prefix that factorizes uses the fit's history too.
+    trajectory = fitted(; history_length=2, (WarmupHMC._PATHFINDER_SAVE_TRACE_OPTIONAL ?
+        (; save_trace=true) : (;))...).optim_trace
+    @test isnothing(WarmupHMC._first_unfactorizable(trajectory.points, trajectory.gradients, 2))
+end

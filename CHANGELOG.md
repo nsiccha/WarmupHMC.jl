@@ -5,6 +5,23 @@ Notable changes to WarmupHMC.jl. The public compatibility boundary is in
 Released entries describe the version that shipped; historical paths below
 refer to that version's tree.
 
+## 0.3.57
+
+- A dense matrix given as `init.scale` now works with the default adaptation.
+  Before, the run stopped with an indexing error at the end of its first full
+  window. Only `adaptation=:stepsize` ran.
+- `history_length` now sets the number of curvature pairs in Pathfinder's fitted
+  inverse Hessian too. Before, it reached only the optimizer, and the fit kept
+  Pathfinder's default of 6. Runs that do not pass it are unchanged.
+- With `linear_restart_source=:nuts_weighted` or `:all_good_leaves`, a warm-up
+  restart by a health gate no longer multiplies the diagonal metric by a leftover
+  gradient. The default `:halo` was not affected.
+- `completion_warmup_mcmc(...; resume=true)` no longer restarts a chain that the
+  quorum had left out in the middle of a warm-up window.
+- After a resume, the progress lines count transitions and gradient evaluations
+  per second from the resume. Before, they divided the totals of the whole run by
+  the time since the resume.
+
 ## 0.3.56
 
 - `WarmupHMC.sampler_diagnostics(chains; n_divergent, details=false)`

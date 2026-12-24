@@ -37,11 +37,16 @@ struct ActiveTransformation{K}
     scale_changes::Vector{Float64}
 end
 
+# `n` events, `before` of them from before the clock started: a resumed run restores
+# its counters and starts a new clock, so its rate leaves those out.
 struct Speed
     n::Int
     dt::Float64
-    Speed(n, dt::UInt64) = new(n, Float64(dt))
+    before::Int
+    Speed(n, dt::UInt64, before=0) = new(n, Float64(dt), before)
 end
+# The counters a resumed chain starts its clock with, from its checkpoint payload.
+_resumed_counts(p) = (p.total_transition_counter, p.total_evaluation_counter)
 # Render a throughput. A per-second RATE reads badly for a SLOW process
 # (`0.016 / s`), so once it drops below 1/s we show the reciprocal PACE — the
 # time PER event — via Treebars' `short_duration` (`pace: 1m 4s`, `pace: 2h 49m`,
@@ -53,7 +58,11 @@ _rate_or_pace(n::Real, seconds::Real) = begin
         "pace: $(short_duration(Dates.Millisecond(round(Int, 1000 / rate))))" :
         "$(short_string(rate)) / s"
 end
-Base.string(x::Speed) = "$(x.n) in $(short_string(x.dt/1e9)) seconds ($(_rate_or_pace(x.n, x.dt/1e9)))"
+Base.string(x::Speed) = begin
+    counted = x.n - x.before
+    events = iszero(x.before) ? "$(x.n)" : "$(x.n), $counted since the resume,"
+    "$events in $(short_string(x.dt/1e9)) seconds ($(_rate_or_pace(counted, x.dt/1e9)))"
+end
 Base.string(x::ActiveTransformation) = "$(short_string(x.kinetic_energy.M⁻¹.m1)) (marginal scale changes = $(short_string(_ScaleChange.(x.scale_changes))))"
 # One entry of `scale_changes`, as the label shows it. A restart test that could
 # not measure a coordinate's scale, because the window's recorded positions never
@@ -109,8 +118,8 @@ _transition_progress!(progress, counter, chain) = update_progress!(progress, cou
         "$(chain.n_nonfinite_leaves) leapfrog points where the target answered +Inf or NaN (counted as divergences)") : (;))...,
     active_transformation=ActiveTransformation(chain.kinetic_energy, chain.scale_changes),
     sampling_performance=_sampling_performance(chain),
-    total_transition_counter=Speed(chain.total_transition_counter, time_ns()-chain.start_time),
-    total_evaluation_counter=Speed(chain.total_evaluation_counter, time_ns()-chain.start_time),
+    total_transition_counter=Speed(chain.total_transition_counter, time_ns()-chain.start_time, chain.resumed_counts[1]),
+    total_evaluation_counter=Speed(chain.total_evaluation_counter, time_ns()-chain.start_time, chain.resumed_counts[2]),
 )
 # At the end of a window that retained more than 10 draws, in the sampler's
 # working frame, and once more from the returned `ess` when a chain finishes.

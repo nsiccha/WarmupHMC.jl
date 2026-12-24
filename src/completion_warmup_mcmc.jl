@@ -789,6 +789,21 @@ function _completion_batch(run_chain, n; min_completed, admission=_ADMIT_EVERY_F
     (; results, completion)
 end
 
+# The step sizes `(previous, latest)` at the last two window boundaries a
+# checkpointed chain completed, as the live check read them (`_report_boundary!`).
+# A chain left out while it warms up stops inside a window, so a checkpoint inside
+# window `k` stands for the windows `k - 1` and `k - 2`, whose own checkpoints lie
+# beside it. `nothing` before the second boundary, or without those files.
+function _warming_stepsizes(dir, payload)
+    inside = get(payload, :window_in_progress, false)
+    completed = get(payload, :outer_counter, 0) - inside
+    completed >= 2 || return nothing
+    boundary(k) = joinpath(dir, "cp_window_$k.jls")
+    isfile(boundary(completed - 1)) && (!inside || isfile(boundary(completed))) || return nothing
+    latest = inside ? deserialize(boundary(completed)) : payload
+    (_adapted_stepsize(deserialize(boundary(completed - 1))), _adapted_stepsize(latest))
+end
+
 function _completion_directory(dir, n, resume, overwrite; adaptation=:all)
     resume && overwrite && throw(ArgumentError("`resume` and `overwrite` are mutually exclusive."))
     if isnothing(dir)
@@ -1220,14 +1235,8 @@ completion_warmup_mcmc(rngs::AbstractVector, lpdfs::AbstractVector;
                     if retained > 0
                         initial_stepsizes[i] = _adapted_stepsize(payload)
                     end
-                    # Written at a window boundary, as the live check reads it (not
-                    # at initialization, nor inside a window), with the previous
-                    # window's boundary checkpoint beside it.
-                    k = get(payload, :outer_counter, 0)
-                    previous = joinpath(_chain_dir(checkpoint_dir, i), "cp_window_$(k - 1).jls")
-                    k >= 2 && !get(payload, :window_in_progress, false) && isfile(previous) &&
-                        (initial_warming_stepsizes[i] =
-                            (_adapted_stepsize(deserialize(previous)), _adapted_stepsize(payload)))
+                    warming = _warming_stepsizes(_chain_dir(checkpoint_dir, i), payload)
+                    isnothing(warming) || (initial_warming_stepsizes[i] = warming)
                 end
             end
         end

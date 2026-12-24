@@ -331,6 +331,23 @@ function _largest_singular_value(normal!, d; maxiter=1000, rtol=1e-8)
     sqrt(max(λ, 0.0))
 end
 
+# `g` for `tsvd`, with every product checked. TSVD 0.4.4 divides each Lanczos vector
+# by its length without looking at it. A vector that vanished turns into NaN, which
+# shows in the next product, before the bidiagonal matrix holds it. LAPACK returns
+# for every finite bidiagonal matrix, but can loop forever on a non-finite one. The
+# sum bounds the length that `tsvd` computes from the product, so that is finite too.
+struct _CheckedProducts{M}
+    g::M
+end
+Base.size(a::_CheckedProducts, dims...) = size(a.g, dims...)
+Base.eltype(a::_CheckedProducts) = eltype(a.g)
+Base.adjoint(a::_CheckedProducts) = _CheckedProducts(a.g')
+Base.:*(a::_CheckedProducts, x::AbstractVector) = begin
+    y = a.g * x
+    isfinite(sum(abs, y)) || error("the Lanczos iteration broke down: the block has no direction left")
+    y
+end
+
 # How far the scale `B` is from the scale `A`, as metrics: the relative condition
 # number σ_max(A⁻¹B) · σ_max(B⁻¹A) of the change A → B. Two power iterations of
 # operator products, O(d · reflections) each, never a d × d matrix (decision
@@ -361,8 +378,13 @@ end
 # logged an error with a stack trace (snag `tsvd-fallback-er-38ce8e53`). Blocks
 # with two or more rows of ordinary draws leave rounding noise and pass, also when
 # they are rank-deficient.
+#
+# A block can still run out of directions exactly: two draws leave rounding noise
+# after two reflections, sometimes with a column of zeros. `bdsdc!` does not always
+# throw then. On some OpenBLAS builds it never returns, and no fallback catches
+# that, so both `tsvd` calls get the block as `_CheckedProducts`.
 grad_cov_ev(p, g) = size(g, 1) == 1 ? ones(1) : try
-    tsvd(g; initvec=ones(size(g, 1)))[1][:, 1]
+    tsvd(_CheckedProducts(g); initvec=ones(size(g, 1)))[1][:, 1]
 catch e
     @error "tsvd(...) failed, falling back to power iteration" size(g) exception=(e, catch_backtrace())
     _top_left_singular_vector(g)
@@ -466,7 +488,7 @@ _leading_directions(g, k) = begin
         svd(Matrix(g)).U
     else
         try
-            tsvd(g, k; initvec=ones(m))[1]
+            tsvd(_CheckedProducts(g), k; initvec=ones(m))[1]
         catch e
             @error "tsvd(..., $k) failed, searching the top direction only" size(g) exception=(e, catch_backtrace())
             reshape(_top_left_singular_vector(g), m, 1)

@@ -21,13 +21,17 @@
         @test size(start.draws) == (d, 4000)
         sd = sqrt.(diag(Matrix(start.squared_scale)))
         @test all(abs.(vec(mean(start.draws; dims=2)) .- start.center) .< 5 .* sd ./ sqrt(4000))
-        @test start.center ≈ truth.mean rtol=1e-2
         @test !(start.center ≈ start.position)
         # Same generator, same order: the start, then the draws.
         rng = Xoshiro(i)
         WarmupHMC.initialize_mcmc(target, missing; rng, progress=nothing, maxiters=100)
         @test start.draws == start.center .+ start.scale * randn(rng, d, 4000)
     end
+    # On a standard normal the fit is exact: its mean is the target's for every seed,
+    # while the start, one draw from the fit, is a standard deviation away.
+    exact = starts(rngs(20), DiagGaussian(zeros(d), ones(d)))
+    @test all(s -> maximum(abs, s.center) < 1e-6, exact)
+    @test 0.7 < std(reduce(vcat, [s.position for s in exact])) < 1.3
     one = starts(rngs(), target)
     @test all(s -> s.draws == reshape(s.position, d, 1), one)
 

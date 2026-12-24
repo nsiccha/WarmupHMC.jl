@@ -104,6 +104,8 @@ end
 # checkpoint-seeded entry point; called once per chain (on that chain's own lpdf
 # copy) in the multi-chain forms, which is why it takes and mutates `lpdf`.
 _checkpoint_kernel!(payload::NamedTuple, lpdf) = begin
+    # Before the caller's `lpdf` gets the checkpoint's centerings.
+    _refuse_unsafe_concurrent_gradients(:stream_mcmc, (lpdf,), 1)
     _check_kernel_checkpoint(payload)
     _check_checkpoint_dimension(payload, lpdf)
     restore_reparam_sources!(lpdf, get(payload, :reparam_sources, Pair[]))

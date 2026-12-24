@@ -24,7 +24,9 @@ adaptive_warmup_mcmc(rngs, lpdf; init=starts)
 `init` has the meaning it has for the samplers: `missing`, a number, a distribution,
 one position for all chains, or a vector with one `init` per chain. Where Pathfinder
 gives no usable fit, the samplers' fallback is returned, with a warning. It has a
-position and a diagonal covariance, and `center` is the position.
+position and a diagonal covariance, and `center` is the position. An `init` that gives a
+start itself keeps what it gives: `center` is its position unless it names one, a
+`squared_scale` determines `scale`, and one with a `scale` only gets no `squared_scale`.
 
 `maxiters`, `pathfinder_paths`, `ntries` and the other initializer keywords mean what
 they mean for the samplers. Give further Pathfinder options as `pathfinder_kw`. With
@@ -63,7 +65,8 @@ end
 function _start_with_draws(rng, start, n_draws)
     position = collect(Float64, start.position)
     d = length(position)
-    scale = haskey(start, :scale) ? start.scale : _initial_pathfinder_scale(start.squared_scale, d)
+    # The covariance decides where a start has both, as in the samplers.
+    scale = haskey(start, :squared_scale) ? _initial_pathfinder_scale(start.squared_scale, d) : start.scale
     center = get(start, :center, position)
     draws = n_draws == 1 ? reshape(copy(position), d, 1) :
         center .+ scale * randn(rng, d, n_draws)

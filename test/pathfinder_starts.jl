@@ -40,6 +40,17 @@
     start = only(starts(rngs(1), target; init=[given], n_draws=4000))
     @test start.center == start.position == zeros(d)
     @test all(isapprox.(vec(std(start.draws; dims=2)), 2; rtol=0.1))
+    # A covariance changed by the caller decides, not the factor of the old one.
+    wide = merge(many[1], (; squared_scale=4 .* Matrix(many[1].squared_scale)))
+    start = only(starts(rngs(1), target; init=[wide], n_draws=4000))
+    L = start.scale * Matrix(1.0I, d, d)
+    @test L * L' ≈ wide.squared_scale
+    @test start.center == many[1].center
+    @test all(isapprox.(vec(std(start.draws; dims=2)), sqrt.(diag(wide.squared_scale)); rtol=0.1))
+    # A factor alone stays one: its covariance is not formed.
+    start = only(starts(rngs(1), target; init=[(; position=zeros(d), scale=Diagonal(fill(3.0, d)))], n_draws=4000))
+    @test !haskey(start, :squared_scale)
+    @test all(isapprox.(vec(std(start.draws; dims=2)), 3; rtol=0.1))
     @test_throws ArgumentError starts(rngs(), target; n_draws=0)
     @test_throws ArgumentError starts(rngs(), target; n_draw=3)
     @test_throws ArgumentError starts(rngs(), target; init=[given])

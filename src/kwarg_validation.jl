@@ -205,7 +205,8 @@ _unknown_kwarg_message(fname::Symbol, k::Symbol, accepted) = begin
         print(io, "\n  Instead, use ", _FOREIGN_IDIOMS[k], ".\n")
     end
 
-    others = _supported_elsewhere(k, fname)
+    # A spelled-out alternative already says where the keyword goes.
+    others = haskey(_FOREIGN_IDIOMS, k) ? Symbol[] : _supported_elsewhere(k, fname)
     isempty(others) || print(io, "\n  `", k, "` IS supported by ",
         join(string.("`", others, "`"), ", ", " and "), " — but not by `", fname, "`.\n")
 

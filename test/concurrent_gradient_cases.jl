@@ -110,6 +110,11 @@ function run_interactive_cases()
             @test refused(() -> stream_mcmc(Xoshiro(1), unsafe(), zeros(D);
                 path=dir, n_draws=2, metric=Diagonal(ones(D)), stepsize=0.5))
             @test refused(() -> stream_mcmc(unsafe(); path=dir, n_draws=2, metric=Diagonal(ones(D)), stepsize=0.5))
+            # From a checkpoint: refused before the payload is read or `lpdf` changed.
+            @test refused(() -> stream_mcmc((;), unsafe(); path=dir, n_draws=2))
+            @test refused(() -> stream_mcmc((;), unsafe(), zeros(D); path=dir, n_draws=2))
+            @test refused(() -> WarmupHMC.rescore_warmup_checkpoint(unsafe(), (;)))
+            @test refused(() -> WarmupHMC.pathfinder_starts([Xoshiro(1)], unsafe(); init=[INIT]))
             state = FixedKernelNUTSState(Xoshiro(1), zeros(D); metric=Diagonal(ones(D)), stepsize=0.5)
             @test refused(() -> fixed_kernel_nuts_step(state, unsafe()))
             @test refused(() -> ContinuousNUTSState(Xoshiro(1), unsafe(); init=INIT))

@@ -9,12 +9,16 @@
     @test judge((; good..., rhat_max=1.02, bulk_ess_min=399, tail_ess_min=3, n_chains=1)) ==
         ["fewer than 2 chains", "R-hat above 1.01", "bulk ESS below 400", "tail ESS below 400"]
     # What cannot be computed fails, also when it is not there at all.
-    for undefined in (NaN, Inf, -Inf, nothing, missing)
+    for undefined in (NaN, Inf, -Inf, nothing, missing, true)
         @test judge((; good..., rhat_max=undefined)) == ["R-hat missing or not finite"]
         @test judge((; good..., bulk_ess_min=undefined)) == ["bulk ESS missing or not finite"]
         @test judge((; good..., tail_ess_min=undefined)) == ["tail ESS missing or not finite"]
     end
     @test length(judge((;))) == 4
+    @test judge(nothing; divergences_max=0) == ["fewer than 2 chains", "R-hat missing or not finite",
+        "bulk ESS missing or not finite", "tail ESS missing or not finite", "divergence count missing"]
+    # A limit that a caller stores as a floating-point number reads the same.
+    @test judge((; good..., bulk_ess_min=3); bulk_ess_min=400.0) == ["bulk ESS below 400"]
     # No limit on divergent transitions unless one is stated.
     @test isempty(judge((; good..., n_divergent=4000)))
     @test judge(good; divergences_max=0) == ["divergent transitions"]
@@ -24,7 +28,9 @@
     @test isempty(judge((; good..., rhat_max=1.04, bulk_ess_min=100, tail_ess_min=100, n_chains=1);
         rhat_max=1.05, bulk_ess_min=100, tail_ess_min=100, min_chains=1))
     # Read back from JSON.
-    @test isempty(judge(Dict{String,Any}(String(k) => v for (k, v) in pairs(good))))
+    for K in (String, Any)
+        @test isempty(judge(Dict{K,Any}(String(k) => v for (k, v) in pairs(good))))
+    end
     @test judge(Dict{Symbol,Any}(pairs((; good..., rhat_max=2.0)))) == ["R-hat above 1.01"]
     for limits in ((; rhat_max=NaN), (; rhat_max=0.9), (; bulk_ess_min=-1), (; tail_ess_min=Inf),
                    (; min_chains=0), (; divergences_max=-1))

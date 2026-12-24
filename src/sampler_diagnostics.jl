@@ -83,8 +83,8 @@ end
                               tail_ess_min=400, divergences_max=nothing)
 
 The criteria that a fit fails, one sentence each; empty when it passes.
-`diagnostics` is the result of [`sampler_diagnostics`](@ref), or a dictionary with
-the same keys, for example one read back from JSON.
+`diagnostics` is the result of [`sampler_diagnostics`](@ref), a dictionary with the
+same keys, for example one read back from JSON, or `nothing` for a fit without any.
 
 ```julia
 failed = WarmupHMC.failed_criteria(d; rhat_max=1.05, bulk_ess_min=100, tail_ess_min=100)
@@ -112,9 +112,9 @@ function failed_criteria(diagnostics; min_chains::Integer=2, rhat_max::Real=1.01
     n_chains = _diagnostic(diagnostics, :n_chains)
     _is_defined(n_chains) && n_chains >= min_chains || push!(failed, "fewer than $min_chains chains")
     for (key, name, passes, limit) in (
-            (:rhat_max, "R-hat", <=(rhat_max), "above $rhat_max"),
-            (:bulk_ess_min, "bulk ESS", >=(bulk_ess_min), "below $bulk_ess_min"),
-            (:tail_ess_min, "tail ESS", >=(tail_ess_min), "below $tail_ess_min"))
+            (:rhat_max, "R-hat", <=(rhat_max), "above $(_limit_text(rhat_max))"),
+            (:bulk_ess_min, "bulk ESS", >=(bulk_ess_min), "below $(_limit_text(bulk_ess_min))"),
+            (:tail_ess_min, "tail ESS", >=(tail_ess_min), "below $(_limit_text(tail_ess_min))"))
         value = _diagnostic(diagnostics, key)
         if !_is_defined(value)
             push!(failed, "$name missing or not finite")
@@ -133,6 +133,9 @@ function failed_criteria(diagnostics; min_chains::Integer=2, rhat_max::Real=1.01
     failed
 end
 
-_diagnostic(d, key) = get(d, key, nothing)
-_diagnostic(d::AbstractDict{<:AbstractString}, key) = get(d, String(key), nothing)
-_is_defined(x) = x isa Real && isfinite(x)
+_diagnostic(::Nothing, key) = nothing
+_diagnostic(d::NamedTuple, key) = get(d, key, nothing)
+_diagnostic(d::AbstractDict, key) = get(() -> get(d, String(key), nothing), d, key)
+_is_defined(x) = x isa Real && !(x isa Bool) && isfinite(x)
+# `400`, also for a limit that was stored as `400.0`.
+_limit_text(x) = isinteger(x) ? string(Integer(x)) : string(x)

@@ -102,6 +102,15 @@
             sprint(showerror, e)
         end
         @test occursin("`init`", msg)
+
+        # where that spelling exists in this sampler too, nothing says it does not
+        msg = try
+            _check_kwargs(:completion_warmup_mcmc, pairs((; n_chains=2)))
+            ""
+        catch e
+            sprint(showerror, e)
+        end
+        @test occursin("`n_chains` with ONE generator", msg) && !occursin("but not by", msg)
     end
 
     @testset "kwarg validation — edit distance" begin

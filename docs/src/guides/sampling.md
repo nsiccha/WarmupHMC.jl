@@ -89,7 +89,9 @@ progress bar. In particular, an early completion rule can select chains by
 runtime; assess that selection when runtime depends on posterior location. The
 completion sampler warns, and records the caveat in
 `completion.selection_warning`, only when its returned chains are such a
-selection. Requiring every chain, the default `min_completed`, never selects.
+selection. Requiring every chain never selects. That is the default `min_completed`
+with one generator per chain; the form with a single generator (0.3.59) defaults to
+three quarters of the chains, so it can select.
 The completion sampler also leaves out chains that are stuck: a chain whose
 step size collapses far below its siblings' is stopped while it is still
 warming up, and a finished chain must pass its step-size, divergence and mass

@@ -1,0 +1,1 @@
+import{ht as e,kt as t,mt as r,n}from"./chunks/framework.yss0iy2t.js";var i=JSON.parse(`{"title":"WarmupHMC.jl","description":"","frontmatter":{},"headers":[],"relativePath":"index.md","filePath":"index.md","lastUpdated":0}`),a=n({name:`index.md`},[[`render`,function(n,i,a,o,s,c){return t(),r(`div`,null,[...i[0]||=[e("",10)]])}]]);export{i as __pageData,a as default};

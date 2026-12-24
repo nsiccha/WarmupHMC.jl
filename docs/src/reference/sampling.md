@@ -109,3 +109,12 @@ WarmupHMC.FixedCoordinates
 ```@docs
 WarmupHMC.completion_warmup_mcmc
 ```
+
+## Convergence summary
+
+From 0.3.56. The function is public but not exported, so call it by its
+qualified name.
+
+```@docs
+WarmupHMC.sampler_diagnostics
+```

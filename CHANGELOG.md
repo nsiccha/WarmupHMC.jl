@@ -5,6 +5,15 @@ Notable changes to WarmupHMC.jl. The public compatibility boundary is in
 Released entries describe the version that shipped; historical paths below
 refer to that version's tree.
 
+## 0.3.56
+
+- `WarmupHMC.sampler_diagnostics(chains; n_divergent, details=false)`
+  summarizes the convergence of a fit: maximum R-hat, minimum bulk and tail ESS,
+  and the divergence count and percentage. An infinite R-hat stays infinite and
+  an undefined one makes the maximum `NaN`, so neither can be mistaken for
+  convergence. Call it by its qualified name: it is not exported, so it cannot
+  clash with a function of this name that another package already exports.
+
 ## 0.3.55
 
 - WarmupHMC no longer requires DocStringExtensions 0.10.2. It never loaded that

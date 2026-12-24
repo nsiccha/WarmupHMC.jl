@@ -32,8 +32,9 @@
 #
 # Covered: the exported names below, the FIELD SET of the NamedTuple returned by
 # `adaptive_warmup_mcmc`, and the keywords it accepts. Not covered: everything
-# under `WarmupHMC.` that is not exported (the documented public exception,
-# `rescore_warmup_checkpoint`, is tested in `checkpoint_rescore.jl`), the element
+# under `WarmupHMC.` that is not exported (the documented public exceptions,
+# `rescore_warmup_checkpoint` and `sampler_diagnostics`, are tested in
+# `checkpoint_rescore.jl` and `sampler_diagnostics.jl`), the element
 # types and array types of those fields, and the numeric
 # values themselves — those are sampler behaviour, not API.
 

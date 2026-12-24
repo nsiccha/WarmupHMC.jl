@@ -5,6 +5,17 @@ Notable changes to WarmupHMC.jl. The public compatibility boundary is in
 Released entries describe the version that shipped; historical paths below
 refer to that version's tree.
 
+## 0.3.61
+
+- `stepsize_adaptation_limit` 0 and 1, which adapt no step size, no longer sample with
+  a step size of 1 whatever the target. Each window now uses the last step size that
+  passed the initial search's acceptance test, and a restart searches again under its
+  new metric. Before, a chain could stop moving: a correlated normal in 50 dimensions
+  was stuck in every run tried. Limits of 2 and more, the default of 50 included, keep
+  the same chains, with one exception: under `centering_schedule=:online`, a restart in
+  the very transition that installed new centering controls started the next adaptation
+  from a step size of 1, and now starts it from the step size in use.
+
 ## 0.3.60
 
 - A warm-up can no longer hang in the metric fit. When a window's gradients had no

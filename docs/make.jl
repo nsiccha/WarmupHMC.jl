@@ -1,7 +1,6 @@
 using Documenter, DocumenterVitepress, WarmupHMC
 
-include("lint.jl")
-lint_docs()
+include("lint.jl") # defines `pages`
 
 include("prepare-figures.jl")
 prepare_figures()
@@ -13,25 +12,7 @@ makedocs(
     format = DocumenterVitepress.MarkdownVitepress(
         repo = "github.com/nsiccha/WarmupHMC.jl", devurl = "dev", devbranch = "dev",
     ),
-    pages = [
-        "Start" => ["WarmupHMC" => "index.md"],
-        "Guides" => [
-            "Sampling" => "guides/sampling.md",
-            "Checkpoints" => "guides/checkpoints.md",
-            "Reparametrization" => "guides/reparametrization.md",
-            "Changing targets" => "guides/changing-targets.md",
-        ],
-        "Examples" => [
-            "Gaussian calibration" => "examples/gaussian.md",
-            "Changing Gaussian target" => "examples/changing-target.md",
-        ],
-        "Reference" => [
-            "Adaptive sampling" => "reference/sampling.md",
-            "Streams and transitions" => "reference/streams.md",
-            "Transformations" => "reference/transformations.md",
-            "Compatibility" => "reference/compatibility.md",
-        ],
-    ],
+    pages = pages,
     checkdocs = :exports,
     warnonly = false,
 )

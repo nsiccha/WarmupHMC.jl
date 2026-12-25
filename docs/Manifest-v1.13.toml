@@ -2,7 +2,7 @@
 
 julia_version = "1.13.4"
 manifest_format = "2.1"
-project_hash = "2c82a687b3a595ad7e6e3d37d5f25e733fd3d5a2"
+project_hash = "cfaa91390a7e25083c9f9977a4478ca7515d0037"
 
 [[deps.ADTypes]]
 deps = ["PrecompileTools"]
@@ -455,11 +455,11 @@ version = "0.10.2"
 
 [[deps.DocsFits]]
 deps = ["Dates", "Downloads", "DynamicObjects", "Markdown", "PrecompileTools", "SHA", "Serialization", "Tables", "Tar"]
-git-tree-sha1 = "a083663bd4eaf0a104ce8220cb1a89376620500d"
-repo-rev = "7a61da1ae60d02a6b5b1444a4b33d9bb3e9c6b80"
+git-tree-sha1 = "99f39d83a43ac8346e85b1840e965214a4bd7d04"
+repo-rev = "764cc2b6f0de4674fa518ec750e400be3248d474"
 repo-url = "https://github.com/nsiccha/DocsFits.jl"
 uuid = "66c51dce-5c3a-463d-ac68-e5e6d4c53273"
-version = "0.1.9"
+version = "0.1.12"
 weakdeps = ["AlgebraOfVega"]
 
     [deps.DocsFits.extensions]
@@ -1920,7 +1920,7 @@ version = "1.11.0"
 deps = ["CRC32c", "Dates", "DifferentiationInterface", "Distributions", "DynamicHMC", "ElasticArrays", "FillArrays", "InverseFunctions", "JSON", "LinearAlgebra", "LogDensityProblems", "LogExpFunctions", "MCMCDiagnosticTools", "Mmap", "NearestNeighbors", "OnlineStatsBase", "OptimizationBase", "OptimizationOptimJL", "Pathfinder", "PrecompileTools", "Random", "RecipesBase", "ReparametrizableDistributions", "SciMLBase", "SciMLOperators", "Serialization", "SparseConnectivityTracer", "Statistics", "StatsBase", "TSVD", "Treebars"]
 path = ".."
 uuid = "60658175-6863-4866-a322-ab51a11c0cfe"
-version = "0.3.55"
+version = "0.3.61"
 
     [deps.WarmupHMC.extensions]
     WarmupHMCEnzymeExt = "Enzyme"

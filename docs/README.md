@@ -1,6 +1,6 @@
 # Manual structure
 
-The manual has four navigation groups. This list owns its scope; `make.jl`
+The manual has four navigation groups. This list owns its scope; `pages.jl`
 owns the order and `lint.jl` checks their agreement.
 
 | Group | Page | Purpose |

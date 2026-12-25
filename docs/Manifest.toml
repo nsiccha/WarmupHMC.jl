@@ -2,7 +2,7 @@
 
 julia_version = "1.10.12"
 manifest_format = "2.0"
-project_hash = "9e642594a29808fdcfc92a2730f6f05de26d565a"
+project_hash = "fcb8580486aca41ca76ea8e608e1a3d2c7f3b054"
 
 [[deps.ADTypes]]
 deps = ["PrecompileTools"]
@@ -420,11 +420,11 @@ version = "0.10.2"
 
 [[deps.DocsFits]]
 deps = ["Dates", "Downloads", "DynamicObjects", "Markdown", "PrecompileTools", "SHA", "Serialization", "Tables", "Tar"]
-git-tree-sha1 = "a083663bd4eaf0a104ce8220cb1a89376620500d"
-repo-rev = "7a61da1ae60d02a6b5b1444a4b33d9bb3e9c6b80"
+git-tree-sha1 = "99f39d83a43ac8346e85b1840e965214a4bd7d04"
+repo-rev = "764cc2b6f0de4674fa518ec750e400be3248d474"
 repo-url = "https://github.com/nsiccha/DocsFits.jl.git"
 uuid = "66c51dce-5c3a-463d-ac68-e5e6d4c53273"
-version = "0.1.9"
+version = "0.1.12"
 weakdeps = ["AlgebraOfVega"]
 
     [deps.DocsFits.extensions]
@@ -956,7 +956,7 @@ version = "1.8.1"
 [[deps.OpenBLAS_jll]]
 deps = ["Artifacts", "CompilerSupportLibraries_jll", "Libdl"]
 uuid = "4536629a-c528-5b80-bd46-f80d51c5b363"
-version = "0.3.34+1"
+version = "0.3.23+5"
 
 [[deps.OpenLibm_jll]]
 deps = ["Artifacts", "Libdl"]
@@ -1747,7 +1747,7 @@ uuid = "4ec0a83e-493e-50e2-b9ac-8f72acf5a8f5"
 deps = ["CRC32c", "Dates", "DifferentiationInterface", "Distributions", "DynamicHMC", "ElasticArrays", "FillArrays", "InverseFunctions", "JSON", "LinearAlgebra", "LogDensityProblems", "LogExpFunctions", "MCMCDiagnosticTools", "Mmap", "NearestNeighbors", "OnlineStatsBase", "OptimizationBase", "OptimizationOptimJL", "Pathfinder", "PrecompileTools", "Random", "RecipesBase", "ReparametrizableDistributions", "SciMLBase", "SciMLOperators", "Serialization", "SparseConnectivityTracer", "Statistics", "StatsBase", "TSVD", "Treebars"]
 path = ".."
 uuid = "60658175-6863-4866-a322-ab51a11c0cfe"
-version = "0.3.55"
+version = "0.3.61"
 
     [deps.WarmupHMC.extensions]
     WarmupHMCEnzymeExt = "Enzyme"

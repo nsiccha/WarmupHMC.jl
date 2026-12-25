@@ -37,7 +37,7 @@ path = ".."
 
 [compat]
 AlgebraOfVega = "0.2.192"
-DocsFits = "0.1.9"
+DocsFits = "0.1.12"
 DocumenterVitepress = "0.3.14"
 NodeJS = "2.0.2"
 
@@ -47,7 +47,7 @@ rev = "881b97071e7f83ee8d195fd7a5bdf96e94c4e7e0"
 
 [sources.DocsFits]
 url = "https://github.com/nsiccha/DocsFits.jl"
-rev = "7a61da1ae60d02a6b5b1444a4b33d9bb3e9c6b80"
+rev = "764cc2b6f0de4674fa518ec750e400be3248d474"
 
 [sources.DocumenterVitepress]
 url = "https://github.com/nsiccha/DocumenterVitepress.jl"

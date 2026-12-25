@@ -1,7 +1,8 @@
 # Verify what the dashboard reports about a method's run: that a failure shows as
 # one without running again, that clearing a result clears its status, that the
-# routes which clear answer, that a failed run answers with its row, and that
-# "Final centering" is the adapted centering after a restart.
+# routes which clear answer, that a failed run answers with its row, that the
+# detail opens without a Stan model, and that "Final centering" is the adapted
+# centering after a restart.
 #
 #     julia --project=web web/verify_method_status.jl
 #
@@ -109,6 +110,21 @@ body, uid = failing(:reparam)
 check("the reparam section says FAIL and offers another run",
       occursin("<section", body) && occursin("FAIL", body) && occursin("Run again", body))
 check("it names its error", occursin(uid, body))
+
+println("\nThe detail of a posterior whose compile fails:")
+opened(path) = withenv("MAKE" => "/bin/false") do
+    answer = dispatch(:GET, path; operation_policy=:blocking)
+    answer.status, String(answer.body)
+end
+for path in ("/posteriors/$NAME/detail", "/posteriors/$NAME")
+    clearing("/caches")
+    status, body = opened(path)
+    check("$path opens before any run", status == 200 && occursin("Reparam", body))
+    failing(:compile)
+    status, body = opened(path)
+    check("$path says FAIL and links to the row", status == 200 &&
+          occursin("Compiles", body) && occursin("FAIL", body) && occursin("#$NAME\"", body))
+end
 clearing("/caches")
 
 println("\nThe centering:")
@@ -124,6 +140,16 @@ check("it rebuilds the starting centering", centerings(restarted.reparam.spec) =
 check("its line still shows the adapted one", restarted.reparam.centering == adapted)
 check("its section renders it",
       occursin("Final centering", string(restarted.reparam.section(root))))
+run_method!(working, :sample)
+detail = try
+    # No density and no dimension, as when the model does not build.
+    string(remake(WhmcAppData().posterior(NAME); problem=nothing).detail_body(root))
+catch err
+    sprint(showerror, err)
+end
+check("stored runs show without the model",
+      occursin("Final centering", detail) && occursin("WarmupHMC", detail) &&
+      occursin("PASS", detail) && count("Dimension", detail) == 2)
 
 if !isempty(failures)
     println("\n$(length(failures)) FAILURE(S):")

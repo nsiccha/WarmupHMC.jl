@@ -321,8 +321,10 @@ benchmark_load(key) = BenchmarkEvidence.benchmark_load(key)
             # posteriordb_reparametrizations.jl. The function takes a String
             # posterior name, the dimension, and the loaded Stan JSON data.
             # It always returns an IndexedReparametrization (empty for unknown
-            # posteriors, non-empty when a spec exists).
-            spec = reparametrization(String(name), dimension,
+            # posteriors, non-empty when a spec exists). The dimension is passed
+            # as a function: it builds the Stan model, which may fail, and the
+            # detail must open without it.
+            spec = reparametrization(String(name), () -> dimension,
                                      PosteriorDB.load(PosteriorDB.dataset(pdb_posterior)))
             no_spec = isempty(spec.pairs)
 
@@ -351,8 +353,8 @@ benchmark_load(key) = BenchmarkEvidence.benchmark_load(key)
             # The run answers with this section alone, so it replaces only
             # this section, not the detail around it. `uid` is the id of the
             # error that the answered run failed with.
-            # `no_spec` builds the Stan model, which may be what the run failed at,
-            # so a failed run is shown without asking for it.
+            # A failed run is shown even without a spec, so that its request
+            # never gets an empty answer.
             section(root, uid=nothing) = if value_status(__self__) != :failed && no_spec
                 ""
             elseif value_status(__self__) != :ready
@@ -370,7 +372,7 @@ benchmark_load(key) = BenchmarkEvidence.benchmark_load(key)
                     h.p(h.strong("Final centering: "),
                         join(["[$idx] = $(round(c; digits=3))" for (idx, c) in centering[1:min(8,end)]], ", "),
                         length(centering) > 8 ? ", ..." : "") : ""
-                h.section(__parent__.result(:reparam).html, centering_info)
+                h.section(__parent__.result(:reparam).card(root), centering_info)
             end
         end
 
@@ -431,12 +433,15 @@ benchmark_load(key) = BenchmarkEvidence.benchmark_load(key)
                 metric_cell(formatted(:elapsed; digits=2, suffix="s"), root),
             )
 
-            html = if status == :unstarted
+            # What the detail shows of this method. Only the card of a passed
+            # compile reads `dimension`, which builds the Stan model.
+            card(root) = if status == :unstarted
                 ""
             elseif status == :failed
                 h.section(
                     h.p(h.strong(label, ": "), status_badge(:failed; label="FAIL")),
-                    h.p(h.em("Run it again from the table row to see the ID of its error.")),
+                    h.p("Run it again from ", h.a("its table row"; href=root/"#$name"),
+                        " to see the ID of its error."),
                 )
             elseif method == :compile
                 h.section(
@@ -446,7 +451,7 @@ benchmark_load(key) = BenchmarkEvidence.benchmark_load(key)
             else
                 h.section(
                     h.p(h.strong(label, ": "), status_badge(:done; label="PASS")),
-                    h.p(h.strong("Dimension: "), dimension),
+                    h.p(h.strong("Dimension: "), size(m.draws, 1)),
                     h.p(h.strong("Draws: "), size(m.draws, 2),
                         " | ", h.strong("Min ESS: "),    formatted(:min_ess),
                         " | ", h.strong("Median ESS: "), formatted(:median_ess),
@@ -479,8 +484,9 @@ benchmark_load(key) = BenchmarkEvidence.benchmark_load(key)
         ]
 
         # The expanded detail: one posterior's results, loaded on demand
-        # (`/posteriors/<name>/detail`) because it builds the Stan model
-        # (`reparam.section` and the compile card need `dimension`).
+        # (`/posteriors/<name>/detail`) because it reads the stored draws, and
+        # builds the Stan model for the card of a passed compile. A posterior
+        # whose model does not build must still open.
         detail_body(root) = begin
             r_compile     = result(:compile)
             r_sample      = result(:sample)
@@ -493,10 +499,10 @@ benchmark_load(key) = BenchmarkEvidence.benchmark_load(key)
                             "neutral"
             h.div(; class="htmxo-status-banner", data_status=banner_status)(
                 h.h4(name),
-                r_compile.html,
-                r_sample.html,
+                r_compile.card(root),
+                r_sample.card(root),
                 reparam.section(root),
-                r_dynamichmc.html,
+                r_dynamichmc.card(root),
             )
         end
 

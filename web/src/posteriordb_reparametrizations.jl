@@ -31,9 +31,21 @@ _grouped_pairs(c, n, o, location, log_scale) = begin
     [(o + i) => r for i in 1:n]
 end
 
+_dimension(dim::Integer) = dim
+_dimension(dim) = dim()
+
+"""
+    reparametrization(posterior_name, dim, stan_jdata) -> IndexedReparametrization
+
+The reparametrization of a PosteriorDB posterior, empty for one that has none.
+
+`dim` is the dimension, or a function that computes it. It is called only where
+the posterior needs it (`funnel`), so asking whether a posterior has a
+reparametrization does not build its Stan model.
+"""
 reparametrization(posterior_name, dim, stan_jdata) = if startswith(posterior_name, "funnel")
     c = 1.
-    2:dim .=> Ref(Reparametrization(
+    2:_dimension(dim) .=> Ref(Reparametrization(
         PartiallyCentered(c),
         PartiallyCentered(c),
         0.,

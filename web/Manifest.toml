@@ -2,7 +2,7 @@
 
 julia_version = "1.10.12"
 manifest_format = "2.0"
-project_hash = "388f7d64ab07d36bd1d7befa3e8f072047e6e25a"
+project_hash = "fb8e5ba3ea35d76792b5c486b4833baa68d2b1f2"
 
 [[deps.ADTypes]]
 deps = ["PrecompileTools"]
@@ -648,11 +648,11 @@ version = "1.4.14"
 
 [[deps.HTMXObjects]]
 deps = ["Base64", "CodecZlib", "CodecZstd", "CommonMark", "Dates", "DynamicObjects", "FileWatching", "HTMX", "HTTP", "IntervalSets", "JSON", "LazyArtifacts", "LibGit2", "MIMEs", "Markdown", "PrecompileTools", "REPL", "Random", "SHA", "ScopedValues", "Sockets", "Tables"]
-git-tree-sha1 = "a41177a4de79cdab3fc32ae8fe36b091ad6e7285"
-repo-rev = "5836e567e6c487ed3d649850203a78c49ba48182"
+git-tree-sha1 = "9bc23458175c8bc4e68a6a5603a2132d108df499"
+repo-rev = "48cc38aeb3aa3d4876d4b4a5c232cb80414aa761"
 repo-url = "https://github.com/nsiccha/HTMXObjects.jl.git"
 uuid = "b12ef442-5798-4353-80f3-9562b03a0cb6"
-version = "0.1.340"
+version = "0.1.344"
 weakdeps = ["Treebars"]
 
     [deps.HTMXObjects.extensions]
@@ -997,7 +997,7 @@ version = "1.8.1"
 [[deps.OpenBLAS_jll]]
 deps = ["Artifacts", "CompilerSupportLibraries_jll", "Libdl"]
 uuid = "4536629a-c528-5b80-bd46-f80d51c5b363"
-version = "0.3.34+1"
+version = "0.3.23+5"
 
 [[deps.OpenLibm_jll]]
 deps = ["Artifacts", "Libdl"]
@@ -1786,11 +1786,11 @@ version = "0.3.2"
 
 [[deps.Treebars]]
 deps = ["Dates", "JSON", "OrderedCollections", "PrecompileTools"]
-git-tree-sha1 = "c3d71e16e0ff7cd8481010625ad8939357efd626"
-repo-rev = "debb49e7f10991c3329df9e256c671e8ce7229a1"
+git-tree-sha1 = "e3311182583fd386f8006d78e21b78e85a739be5"
+repo-rev = "a502f51e1dbbeb7683088a5262cf25d90a7b8516"
 repo-url = "https://github.com/nsiccha/Treebars.jl.git"
 uuid = "e1e568c4-3a56-40a4-95fa-9b9c6c16fccb"
-version = "0.1.19"
+version = "0.1.20"
 weakdeps = ["HTMXObjects", "HTTP", "Term"]
 
     [deps.Treebars.extensions]

@@ -127,9 +127,9 @@ jobs:
           WHMC_LINEAR_BENCH_DRAWS: '250'
           WHMC_LINEAR_BENCH_EVALS: '250'
           WHMC_LINEAR_BENCH_TARGETS: diag_gaussian,diag_fallback_probe,correlated_gaussian
-        # About half a minute when it finishes. It sometimes hangs in
-        # diag_fallback_probe, cause unknown: SIGTERM after ten minutes makes Julia
-        # print the stack it hangs in, which the job's own limit does not.
+        # About half a minute. Before 0.3.60 it sometimes hung in
+        # diag_fallback_probe, in a metric fit. Should it hang again, SIGTERM after
+        # ten minutes makes Julia print the stack, which the job's own limit does not.
         run: timeout --kill-after=60 600 julia --project=bench/research bench/research/run_linear_restart_benchmark.jl
       - name: Check qualitative controls
         run: |

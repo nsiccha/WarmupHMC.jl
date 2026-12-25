@@ -95,6 +95,16 @@ finally
     drop_statuses!(p)
 end
 
+"""
+    run_failure(name, method, uid)
+
+What the page shows for a failed request about `method` of the posterior `name`:
+the id under which HTMXObjects logged the error.
+"""
+run_failure(name, method, uid) = h.article(
+    h.header("Something went wrong with $method of $name"),
+    h.p("Error ID: ", h.code(uid)); aria_invalid="true")
+
 include(joinpath(@__DIR__, "..", "..", "bench", "research", "evidence_semantics.jl"))
 const BenchmarkEvidence = WarmupHMCBenchmarkEvidence
 
@@ -339,8 +349,11 @@ benchmark_load(key) = BenchmarkEvidence.benchmark_load(key)
             # Reparam-specific composed card: result html + centering line,
             # or a run link when there is no result, or "" when no spec exists.
             # The run answers with this section alone, so it replaces only
-            # this section, not the detail around it.
-            section(root) = if no_spec
+            # this section, not the detail around it. `uid` is the id of the
+            # error that the answered run failed with.
+            # `no_spec` builds the Stan model, which may be what the run failed at,
+            # so a failed run is shown without asking for it.
+            section(root, uid=nothing) = if value_status(__self__) != :failed && no_spec
                 ""
             elseif value_status(__self__) != :ready
                 # Nothing here may read `value`: a failed one would run again.
@@ -350,7 +363,8 @@ benchmark_load(key) = BenchmarkEvidence.benchmark_load(key)
                         failed ? status_badge(:failed; label="FAIL") : "", " ",
                         h.a(failed ? "Run again" : "Run"; href="#",
                             hx_post=root/"posteriors/$name/result/reparam/run",
-                            hx_target="closest section", hx_swap="outerHTML")))
+                            hx_target="closest section", hx_swap="outerHTML")),
+                    isnothing(uid) ? "" : run_failure(name, :reparam, uid))
             else
                 centering_info = !isempty(centering) ?
                     h.p(h.strong("Final centering: "),
@@ -422,7 +436,7 @@ benchmark_load(key) = BenchmarkEvidence.benchmark_load(key)
             elseif status == :failed
                 h.section(
                     h.p(h.strong(label, ": "), status_badge(:failed; label="FAIL")),
-                    h.p(h.em("Click the row's FAIL cell or re-run via the check route to view the error.")),
+                    h.p(h.em("Run it again from the table row to see the ID of its error.")),
                 )
             elseif method == :compile
                 h.section(
@@ -678,8 +692,8 @@ end
     end
 
     # Drop all in-memory caches on the singleton appdata when an explicit
-    # refresh is needed. Not named `cache`: every DynamicObjects struct has a
-    # field `cache`, which hides a route of that name, so the request fails.
+    # refresh is needed. Not named `cache`: before DynamicObjects 0.5.86, every
+    # struct's field `cache` hid a route of that name.
     @delete caches() = (clear_mem_caches!(__appdata__); "ok")
 
     # Per-posterior view: routes mounted under /posteriors/<name>/…
@@ -711,6 +725,16 @@ end
                     root.posterior_table(String(name))
             end
             @delete caches() = clear_method!(__appdata__.posterior(name), method)
+
+            # A failed run answers with the same row or section as a good one,
+            # which now says FAIL, and with the error's id. HTMXObjects shows
+            # what is no row below the row. Its `send_ahead` would not do: it
+            # sends nothing for a run that fails before the first progress.
+            __error__(err, uid) = begin
+                root = __parent__.__parent__
+                method == :reparam ? __appdata__.posterior(name).reparam.section(root, uid) :
+                    h.div(root.posterior_table(String(name)), run_failure(name, method, uid))
+            end
         end
     end
 

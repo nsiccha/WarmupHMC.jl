@@ -2,7 +2,7 @@
 
 julia_version = "1.10.12"
 manifest_format = "2.0"
-project_hash = "d9b8a195f935f2cc45d86a8a203aa6e9571f6b0c"
+project_hash = "388f7d64ab07d36bd1d7befa3e8f072047e6e25a"
 
 [[deps.ADTypes]]
 deps = ["PrecompileTools"]
@@ -414,11 +414,11 @@ version = "3.6.2"
 
 [[deps.DynamicObjects]]
 deps = ["FileWatching", "Malt", "MappedArrays", "Mmap", "OrderedCollections", "PrecompileTools", "SHA", "ScopedValues", "Serialization", "Treebars"]
-git-tree-sha1 = "4697e696c4863f10cf98b57d0c0609f518908713"
-repo-rev = "51e6d38f893826079eef287c99d7396fb146e4e1"
+git-tree-sha1 = "779e869b6179789663c08cebb17f3a88eb11f7f7"
+repo-rev = "a35af3efcb4cde05328d95e936097339993d4f3c"
 repo-url = "https://github.com/nsiccha/DynamicObjects.jl.git"
 uuid = "23d02862-63fe-4c6e-8fdb-1d52cbbd39d5"
-version = "0.5.84"
+version = "0.5.86"
 
     [deps.DynamicObjects.extensions]
     DataFramesArrowExt = ["Arrow", "DataFrames"]
@@ -648,11 +648,11 @@ version = "1.4.14"
 
 [[deps.HTMXObjects]]
 deps = ["Base64", "CodecZlib", "CodecZstd", "CommonMark", "Dates", "DynamicObjects", "FileWatching", "HTMX", "HTTP", "IntervalSets", "JSON", "LazyArtifacts", "LibGit2", "MIMEs", "Markdown", "PrecompileTools", "REPL", "Random", "SHA", "ScopedValues", "Sockets", "Tables"]
-git-tree-sha1 = "c98e3acaa1b4fc3c087b42faabd99020f636a8d8"
-repo-rev = "390f35c43e19666cd460bfd4b182c4816a6f6080"
+git-tree-sha1 = "a41177a4de79cdab3fc32ae8fe36b091ad6e7285"
+repo-rev = "5836e567e6c487ed3d649850203a78c49ba48182"
 repo-url = "https://github.com/nsiccha/HTMXObjects.jl.git"
 uuid = "b12ef442-5798-4353-80f3-9562b03a0cb6"
-version = "0.1.336"
+version = "0.1.340"
 weakdeps = ["Treebars"]
 
     [deps.HTMXObjects.extensions]
@@ -1786,11 +1786,11 @@ version = "0.3.2"
 
 [[deps.Treebars]]
 deps = ["Dates", "JSON", "OrderedCollections", "PrecompileTools"]
-git-tree-sha1 = "d86665da38178d90a23232196584e4a30c2917f2"
-repo-rev = "e5f8570a8413bf32ae3446c969c7b1c40b3e0cf2"
+git-tree-sha1 = "c3d71e16e0ff7cd8481010625ad8939357efd626"
+repo-rev = "debb49e7f10991c3329df9e256c671e8ce7229a1"
 repo-url = "https://github.com/nsiccha/Treebars.jl.git"
 uuid = "e1e568c4-3a56-40a4-95fa-9b9c6c16fccb"
-version = "0.1.12"
+version = "0.1.19"
 weakdeps = ["HTMXObjects", "HTTP", "Term"]
 
     [deps.Treebars.extensions]
@@ -1831,7 +1831,7 @@ version = "0.4.1"
 deps = ["CRC32c", "Dates", "DifferentiationInterface", "Distributions", "DynamicHMC", "ElasticArrays", "FillArrays", "InverseFunctions", "JSON", "LinearAlgebra", "LogDensityProblems", "LogExpFunctions", "MCMCDiagnosticTools", "Mmap", "NearestNeighbors", "OnlineStatsBase", "OptimizationBase", "OptimizationOptimJL", "Pathfinder", "PrecompileTools", "Random", "RecipesBase", "ReparametrizableDistributions", "SciMLBase", "SciMLOperators", "Serialization", "SparseConnectivityTracer", "Statistics", "StatsBase", "TSVD", "Treebars"]
 path = ".."
 uuid = "60658175-6863-4866-a322-ab51a11c0cfe"
-version = "0.3.60"
+version = "0.3.61"
 
     [deps.WarmupHMC.extensions]
     WarmupHMCEnzymeExt = "Enzyme"

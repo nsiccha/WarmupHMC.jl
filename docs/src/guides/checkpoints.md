@@ -39,12 +39,16 @@ hash of the model source and the data. With the SHA standard library that is
 `run_key=bytes2hex(sha256(model_source * repr(data)))`, passed beside
 `checkpoint_dir` in the first call and in every resume.
 
-All three samplers save the key with the run. `resume=true` refuses another key,
-or none, before it reads or writes anything else, also when a finished
-`completion_warmup_mcmc` run would only be returned. A run saved without a key
-resumes with a warning and stays without one: nothing says which model it
-belongs to. Choose what the key covers so that it is the same in the next Julia
-session; `hash` of a type or a function is not.
+All three samplers save the key with the run. If the run has a saved key,
+`resume=true` rejects a missing or different key, even when
+`completion_warmup_mcmc` would only return a finished run. Choose a key that
+stays the same across Julia sessions. The `hash` of a type or function can change.
+
+If the run was saved without a key, check the model and data yourself.
+Omitting `run_key` on resume gives no warning about the missing key. If you
+supply a key, WarmupHMC warns that it has no saved key to compare it with.
+Either way, the run resumes and stays unkeyed.
+
 Resume, back-transformation and re-scoring check the saved coordinate layout
 before applying controls. An empty pair vector still describes a frame.
 Match the pair order, chain states, ordered stages and any fixed map.

@@ -174,9 +174,12 @@ mutable struct CoopFreeze
     probe_moves::Int
     probes::Int
     probe_evaluations::Int
+    centering_check::Symbol       # first pooled check, carried across restarts and replacements
+    centering_divergences::Int   # discarded outside the batch log, this generation only
 end
 CoopFreeze(warmup) = CoopFreeze(warmup, 1, 0, 0, Vector{Float64}[], 0, 0, 0,
-    Float64[], Float64[], false, false, 0, 0, Float64[], Float64[], 0, 0, 0, nothing, Float64[], 0, 0, 0)
+    Float64[], Float64[], false, false, 0, 0, Float64[], Float64[], 0, 0, 0, nothing, Float64[], 0, 0, 0,
+    :pending, 0)
 
 function _second_wave_length(donors)
     length(donors) >= 2 || return 50
@@ -307,6 +310,7 @@ function _coop_carry_freeze!(new, old)
     new.freeze.prior_rescues = old.freeze.prior_rescues + _coop_rescue_count(old.batches)
     new.freeze.warmup_transitions += old.freeze.warmup_transitions
     new.freeze.divergences += old.freeze.divergences
+    new.freeze.centering_check = old.freeze.centering_check
     new.freeze.total_reviews = old.freeze.total_reviews
     new.freeze.probes = old.freeze.probes
     new.freeze.peer_evaluations = old.freeze.peer_evaluations

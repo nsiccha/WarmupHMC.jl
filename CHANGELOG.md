@@ -5,6 +5,15 @@ Notable changes to WarmupHMC.jl. The public compatibility boundary is in
 Released entries describe the version that shipped; historical paths below
 refer to that version's tree.
 
+## 0.3.63
+
+- `cooperative_warmup_mcmc` checks pooled centering before retaining draws
+  on a shared target with nonlinear adaptation. Previously, a good initial
+  metric or a short run could leave every chain in a poor parametrization.
+  A change can restart warm-up once before sampling, even if the metrics
+  already fit. Each chain reports the first check in
+  `accounting.centering_check`. Crash resume preserves that outcome.
+
 ## 0.3.62
 
 - Random initialization compares its four Pathfinder paths by the evidence lower

@@ -2,10 +2,8 @@
     using Test, WarmupHMC, Random, LinearAlgebra, Statistics, LogDensityProblems, Serialization
     using DifferentiationInterface, Enzyme
 
-# The merged sampler shares one nonlinear reparametrization across its chains and
-# refits it from the pooled halos at batch ends where every chain restarts
-# (decision 0m327rr). Neal's funnel with no data is the textbook case where the
-# non-centered parametrization wins, so a run started fully centered must move.
+# Neal's funnel with no data favors a non-centered parametrization even when
+# chains already start at stationarity with the correct marginal variances.
 
 # v ~ N(0, 3²); x_i ~ N(0, exp(v)) in the MODEL frame.
 struct Funnel
@@ -25,21 +23,28 @@ funnel_rp(k) = ReparametrizedProblem(
                               for i in 2:k+1]),
     Funnel(k), AutoEnzyme())
 
-@testset "the pooled refit moves a funnel toward non-centered" begin
+function funnel_start(seed, i)
+    rng = Xoshiro(10_000 + 10seed + i)
+    v = 3randn(rng)
+    (; position=[v; exp(v/2) .* randn(rng, 4)], squared_scale=[9.0; fill(exp(4.5), 4)])
+end
+
+@testset "the pooled refit moves a funnel toward non-centered, seed $seed" for seed in (1, 64, 72)
     dir = mktempdir()
-    # The centering is refitted when every chain restarts. A chain whose start is good
-    # enough never does and can finish centered (todo `0ndgke2`), so these start with
-    # widths 100 times too narrow, whatever a random start would have been.
-    init = (; position=zeros(5), squared_scale=fill(1e-4, 5))
-    out = cooperative_warmup_mcmc(Xoshiro(1), funnel_rp(4); n_chains=4, n_draws=1000, checkpoint_dir=dir, init)
+    # Keep the narrow-start control. Previously seed 64 ended in mixed frames
+    # and seed 72 kept all four chains centered with exact starts.
+    init = seed == 1 ? (; position=zeros(5), squared_scale=fill(1e-4, 5)) :
+        [funnel_start(seed, i) for i in 1:4]
+    out = cooperative_warmup_mcmc(Xoshiro(seed), funnel_rp(4); n_chains=4, n_draws=1000, checkpoint_dir=dir, init)
     @test out.stop_reason === :n_draws
+    @test all(r -> r.status === :done && r.n_samples == size(r.posterior_position, 2) == 1000, out.results)
     sources = deserialize(joinpath(dir, "chain_1", "cp_latest.jls")).reparam_sources
     @test all(s -> last(s).c < 0.5, sources)
     # Every chain shares it.
     for i in 2:4
         @test deserialize(joinpath(dir, "chain_$i", "cp_latest.jls")).reparam_sources == sources
     end
-    @test any(r -> any(b -> b.centering_refit, r.batches), out.results)
+    @test all(r -> r.accounting.centering_check === :changed || any(b -> b.centering_refit, r.batches), out.results)
     # Model-frame draws: v keeps its N(0, 3²) marginal.
     v = reduce(vcat, [r.posterior_position[1, :] for r in out.results])
     @test abs(mean(v)) < 0.5
@@ -105,6 +110,110 @@ function select_from_sample!(ir, q, g)
     true
 end
 
+@testset "check before the first draw, without a metric restart or a batch end" begin
+    config = (; n_chains=2, n_cores=1, n_evaluations=10_000, n_draws=1,
+        restart_threshold=Inf, stepsize_adaptation_limit=12, max_tree_depth=3,
+        init=(; position=zeros(2), squared_scale=ones(2)))
+    # A rule which always moves would prevent production if retried at every
+    # qualification. A second call would leave a different coefficient.
+    function move!(ir, q, g)
+        @test size(q, 2) > 2
+        old = last(only(W.reparam_controls(ir))).c
+        W.restore_reparam_controls!(ir, [2 => PartiallyCentered(old + 0.1)])
+        true
+    end
+    dir = mktempdir()
+    out = cooperative_warmup_mcmc(Xoshiro(31), test_problem(WindowSelectionPlan(move!));
+        config..., checkpoint_dir=dir, n_evaluations_budget=20_000)
+    @test out.stop_reason === :n_draws && out.n_batches == 0
+    for r in out.results
+        p = deserialize(joinpath(dir, "chain_$(r.chain_index)", "cp_latest.jls"))
+        @test r.accounting.centering_check === :changed
+        @test r.n_samples == 1 && r.n_restarts == 1
+        @test isempty(p.dropped_posterior_position)
+        @test last(only(p.reparam_sources)).c == 0.1
+        @test last(only(p.dropped_reparam_sources)).c == 0.0
+        # Back-transform the saved source draw independently.
+        x, y = p.posterior_position[:, 1]
+        @test r.posterior_position[:, 1] ≈ [x, y * exp(-0.1x)]
+    end
+    @test out.total_evaluation_counter == sum(r -> r.accounting.gradient_evaluations, out.results)
+
+    keep = WindowSelectionPlan((ir, q, g) -> false)
+    sample(; kw...) = cooperative_warmup_mcmc(Xoshiro(31), test_problem(keep); config..., kw...)
+    mixed = mktempdir()
+    fixed = sample(; nonlinear_adapt=false, checkpoint_dir=mixed)
+    kept = sample()
+    empty_pool = cooperative_warmup_mcmc(Xoshiro(31), test_problem(scorer());
+        config..., nonlinear_good_leaf_threshold=Inf)
+    limited = sample(; n_evaluations_budget=1)
+    @test limited.stop_reason === :eval_budget
+    @test all(r -> r.n_samples == 0 && r.accounting.centering_check === :pending, limited.results)
+    for (run, outcome) in ((fixed, :fixed), (kept, :kept), (empty_pool, :insufficient))
+        @test run.stop_reason === :n_draws
+        for (r, ref) in zip(run.results, fixed.results)
+            @test r.accounting.centering_check === outcome
+            @test r.n_restarts == 0 && r.n_samples == 1
+            @test r.posterior_position == ref.posterior_position
+            @test r.total_evaluation_counter == ref.total_evaluation_counter
+        end
+    end
+
+    # Assemble a mixed checkpoint from the initial and final fixed-frame
+    # states. One slot already holds a draw, the other is still warming.
+    path = joinpath(mixed, "run_latest.jls")
+    initial = deserialize(path)
+    ready = deserialize(joinpath(mixed, "chain_1", "cp_latest.jls"))
+    warming = initial.chains[2]
+    @test ready.status === :done && warming.status === :warming
+    legacy(p) = merge(p, (; freeze=Base.structdiff(p.freeze,
+        (; centering_check=nothing, centering_divergences=nothing))))
+    for (convert_payload, n_draws) in ((legacy, 2), (identity, 1))
+        chains = map(convert_payload, [ready, warming])
+        serialize(path, merge(initial, (; chains, total_evaluations=ready.total_evaluation_counter)))
+        rm(joinpath(mixed, "run_summary.json"))
+        resumed = cooperative_warmup_mcmc(Xoshiro(1), test_problem(WindowSelectionPlan(move!));
+            config..., n_draws, checkpoint_dir=mixed, resume=true)
+        @test resumed.stop_reason === :n_draws
+        @test all(r -> r.accounting.centering_check === :unknown && r.n_restarts == 0, resumed.results)
+        @test resumed.results[1].posterior_position[:, 1] == fixed.results[1].posterior_position[:, 1]
+        for i in 1:2
+            @test deserialize(joinpath(mixed, "chain_$i", "cp_latest.jls")).reparam_sources == ready.reparam_sources
+        end
+    end
+end
+
+@testset "exact replay before and after the first centering check" begin
+    config = (; n_chains=2, n_cores=1, n_evaluations=16, n_draws=80, max_tree_depth=3,
+        recording_target=32, restart_threshold=Inf, nonlinear_evidence=:nuts_weighted,
+        init=(; position=zeros(2), squared_scale=ones(2)))
+    sample_dir(dir; kw...) = cooperative_warmup_mcmc(Xoshiro(21),
+        test_problem(WindowSelectionPlan(select_from_sample!)); config..., checkpoint_dir=dir, kw...)
+    before, after = mktempdir(), mktempdir()
+    full = sample_dir(after)
+    @test full.stop_reason === :n_draws
+    @test all(r -> r.accounting.centering_check === :changed, full.results)
+    # One evaluation into round two leaves a replay boundary before the
+    # first qualification. The full run keeps its last complete round.
+    budget = 1 + sum(deserialize(joinpath(after, "chain_$i", "cp_window_1.jls")).total_evaluation_counter for i in 1:2)
+    @test sample_dir(before; n_evaluations_budget=budget).stop_reason === :eval_budget
+    for (dir, check) in ((before, :pending), (after, :changed))
+        saved = deserialize(joinpath(dir, "run_latest.jls"))
+        @test all(p -> p.freeze.centering_check === check, saved.chains)
+        rm(joinpath(dir, "run_summary.json"))
+        resumed = sample_dir(dir; resume=true, n_cores=2)
+        @test resumed.stop_reason === full.stop_reason
+        @test resumed.total_evaluation_counter == full.total_evaluation_counter
+        for (r, ref) in zip(resumed.results, full.results)
+            @test r.posterior_position == ref.posterior_position
+            @test r.posterior_gradient == ref.posterior_gradient
+            @test isequal(r.batches, ref.batches)
+            @test isequal(r.accounting, ref.accounting)
+            @test r.n_restarts == ref.n_restarts
+        end
+    end
+end
+
 @testset "pooled refits replay from a round of streaming evidence" begin
     for (plan, mode) in ((scorer(), :linear_pool), (WindowSelectionPlan(select_from_sample!), :nuts_weighted))
         config = (; n_chains=2, n_cores=1, n_evaluations=32, n_draws=55,
@@ -122,7 +231,7 @@ end
         if plan isa CandidateScoringPlan
             @test last(only(p2(1).reparam_sources)).c ≈ 0.3
         end
-        @test any(b -> b.centering_refit, first(reference.results).batches)
+        @test first(reference.results).accounting.centering_check === :changed
         # Stopping in round 3 leaves its previous complete round (2) on disk.
         stop = sample_dir(sliced; evidence..., n_evaluations_budget=sum(p2(i).total_evaluation_counter for i in 1:2))
         @test stop.stop_reason === :eval_budget
@@ -156,6 +265,7 @@ function barrier_run(plan; mode, n_chains)
     rp = test_problem(plan)
     cfg = (; family=false, max_reflections=0, recording_target=11, n_evaluations=32, n_cores=1, target_acceptance_rate=0.8,
         initializer_kw=(;), monitor_ess=false, kappa_prior_weight=2.0, max_clusters=2,
+        time_budget=Inf, n_evaluations_budget=typemax(Int),
         bandwidth=1.0, restart_threshold=1.5, nonlinear_settings=(; nonlinear_evidence=mode))
     init = (; position=[0.2,0.1], squared_scale=ones(2))
     run = W.CoopRun(Xoshiro(81), rp, cfg, init, nothing, "centering barrier", time_ns(),
@@ -175,8 +285,20 @@ end
         @test all(r -> r.groups == 2 && ismissing(r.loss), candidate_scoring_losses(c.nonlinear_recorder))
         @test isempty(c.recording_lpdf.halo_position)
     end
-    controls = W._refit_reparametrization!(run)
-    @test last(only(controls)).c ≈ 0.3
+    # Only one chain has qualified. The still warming peer supplies the
+    # remaining observations and must switch frames with it.
+    a, b = run.chains
+    a.status = :piloting
+    a.freeze.pending = true
+    a.n_divergent = 2
+    @test b.status === :warming
+    W._check_initial_centering!(run)
+    @test a.freeze.centering_divergences == 2 && a.n_divergent == 0
+    for c in run.chains
+        @test last(only(W.reparam_sources(c.lpdf))).c ≈ 0.3
+        @test c.status === :warming && c.n_restarts == 1 && !c.freeze.pending
+        @test c.freeze.centering_check === :changed
+    end
 end
 
 @testset "one shared refit validates every running point before committing" begin
@@ -222,7 +344,7 @@ end
     logs, change = Test.collect_test_logs() do
         W._refit_reparametrization!(run)
     end
-    @test isnothing(change)
+    @test change === :kept
     @test occursin("current point has nonfinite coordinates", only(logs).message)
     @test Dict(only(logs).kwargs)[:chain] == 2
     @test last(only(W.reparam_sources(run.reparam_lpdf))).c == 0.0
@@ -233,7 +355,7 @@ end
     end
 
     b.position_and_gradient = old_point
-    @test !isnothing(W._refit_reparametrization!(run))
+    @test W._refit_reparametrization!(run) === :changed
     for (c, q) in zip((a,b), positions)
         @test last(only(W.reparam_sources(c.lpdf))).c == 1.0
         @test c.recording_lpdf.halo_position != q

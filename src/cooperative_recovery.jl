@@ -110,7 +110,7 @@ function _replace_coop_chain!(run, chain, reason)
     # Pre-recovery checkpoints did not record the divergence count at a
     # restart. Preserve that uncertainty for a generation started by old code.
     generation_divergences = all(b -> haskey(b, :n_divergent), restarts) ?
-        chain.n_divergent + sum(b -> b.n_divergent, restarts; init=0) : missing
+        chain.n_divergent + chain.freeze.centering_divergences + sum(b -> b.n_divergent, restarts; init=0) : missing
     prior_evaluations = isempty(abandoned) ? 0 : last(abandoned).total_evaluation_counter
     summary = (; generation, reason, batch=run.batch, round=run.round, chain.stepsize,
         n_transitions=chain.current_transition_counter, chain.n_divergent, chain.n_samples,

@@ -698,6 +698,7 @@ _run_round!(run::CoopRun) = begin
         end
         any(c -> c.freeze.pending, chains) || break
         _qualify_freezes!(run.chains)
+        _check_initial_centering!(run)
         _check_pilot_positions!(run)
         unfinished = filter(c -> _running(c) && c.round_evaluations < cfg.n_evaluations, chains)
     end
@@ -715,6 +716,33 @@ _batch_ends_after(round) = ispow2(round + 1)
 
 include("cooperative_recovery.jl")
 include("cooperative_qualification.jl")
+
+# The first chain ready for qualification can finish before the first batch
+# ends. Use this existing barrier, before any probe or production transition.
+# A prior joint batch refit already gave the pool its chance.
+function _check_initial_centering!(run)
+    isnothing(run.reparam_lpdf) && return
+    all(c -> c.freeze.centering_check === :pending, run.chains) || return
+    any(c -> c.status === :piloting && c.freeze.pending, run.chains) || return
+    _stop_requested(run) && return
+    chains = _running_chains(run)
+    all(c -> c.status in (:warming, :piloting) && _coop_geometry_current(c), chains) || return
+    before = deepcopy(reparam_sources(run.reparam_lpdf))
+    _refit_reparametrization!(run; qualifying=true) === :changed || return
+    geometry = _transported_geometry!(run)
+    for c in chains
+        metric = _cluster_metric(geometry, c.chain_index)
+        c.freeze.centering_divergences = c.n_divergent
+        _restart!(c, metric.scale, metric.relative_condition, run.cfg; sampled_under=deepcopy(before))
+    end
+    _update_kappa_priors!(run.clusters, run.chains)
+end
+
+function _transported_geometry!(run)
+    run.clusters = CoopClusters()
+    _update_clusters!(run.clusters, run.chains, run.cfg)
+    _cluster_geometry(run.clusters, run.chains, run.cfg; within_target=run.cfg.family)
+end
 
 # Each running chain's restart, decided from its cluster-pooled estimate, all from
 # the same pre-restart state.
@@ -738,7 +766,7 @@ _batch_end!(run::CoopRun) = begin
     end
     decisions = [decide(i, c) for (i, c) in enumerate(run.chains)]
     running = filter(!isnothing, decisions)
-    # Refit the shared reparametrization only when every running chain restarts
+    # At batch ends, refit only when every running chain restarts
     # anyway, so no kept draw is ever left in a stale frame. After a change the
     # chains re-cluster in the new frame and take their metrics from their
     # transported halos, as `adaptive_warmup_mcmc` does after its refit.
@@ -747,10 +775,8 @@ _batch_end!(run::CoopRun) = begin
     refit = !isnothing(run.reparam_lpdf) && !isempty(running) && all(d -> d.restart, running) &&
         all(c -> !_running(c) || _coop_geometry_current(c), run.chains)
     sampled_under = refit ? Dict(d.chain.chain_index => deepcopy(reparam_sources(d.chain.lpdf)) for d in running) : nothing
-    if refit && !isnothing(_refit_reparametrization!(run))
-        run.clusters = CoopClusters()
-        _update_clusters!(run.clusters, run.chains, cfg)
-        transported = _cluster_geometry(run.clusters, run.chains, cfg; within_target=cfg.family)
+    if refit && _refit_reparametrization!(run) === :changed
+        transported = _transported_geometry!(run)
         decisions = map(eachindex(decisions)) do i
             d = decisions[i]
             isnothing(d) && return nothing
@@ -792,26 +818,49 @@ _batch_end!(run::CoopRun) = begin
     run.batch += 1
 end
 
+# An empty batch leaves the initial check pending. At qualification, report
+# insufficient evidence and allow production without retrying at every freeze.
+function _refit_reparametrization!(run::CoopRun; qualifying=false)
+    outcome = _try_pooled_centering!(run)
+    if qualifying || outcome !== :insufficient
+        for c in run.chains
+            c.freeze.centering_check === :pending && (c.freeze.centering_check = outcome)
+        end
+    end
+    outcome
+end
+
 # Refit the shared reparametrization from the running chains' evidence
 # on the master copy. On a change, restore the new
 # controls onto every running chain, move its current point into the new frame,
 # and refill its moments from its transported halo. A transported point that is
-# not finite rolls the whole refit back. Returns the new controls, or `nothing`
-# when they did not change.
-_refit_reparametrization!(run::CoopRun) = begin
+# not finite rolls the whole refit back.
+_try_pooled_centering!(run::CoopRun) = begin
     master = run.reparam_lpdf
     chains = _running_chains(run)
-    isempty(chains) && return nothing
-    all(_coop_geometry_current, chains) || return nothing
+    isempty(chains) && return :insufficient
+    all(_coop_geometry_current, chains) || return :insufficient
     recorder = deepcopy(first(chains).nonlinear_recorder)
     columns = [size(c.recording_lpdf.halo_position, 2) for c in chains]
     if _effective_nonlinear_evidence(recorder, master) === :linear_pool
-        sum(columns) > 0 || return nothing
+        sum(columns) > 0 || return :insufficient
+        # Native pair losses require three observations. Leave custom
+        # selectors and ordered stages in charge of their own thresholds.
+        indexed = _indexed_map(reparametrizer(master))
+        if indexed isa IndexedReparametrization && isempty(indexed.chains) &&
+                !(candidate_scoring_plan(master) isa WindowSelectionPlan)
+            sum(columns) > 2 || return :insufficient
+        end
     else
-        rng = isnothing(_leaf_sample(recorder.online)) ? nothing : Random.Xoshiro(rand(run.rng, UInt64))
+        sample = _leaf_sample(recorder.online)
+        if !isnothing(sample)
+            any(c -> _leaf_sample(c.nonlinear_recorder.online).total > 0, chains) || return :insufficient
+        end
+        rng = isnothing(sample) ? nothing : Random.Xoshiro(rand(run.rng, UInt64))
         for c in Iterators.drop(chains, 1)
             _merge_nonlinear!(recorder.online, c.nonlinear_recorder.online, rng)
         end
+        recorder.online isa OnlineReparametrizer && OnlineStatsBase.nobs(recorder.online) <= 2 && return :insufficient
     end
     before = deepcopy(reparam_sources(master))
     old_ir = snapshot_reparametrization(reparametrizer(master))
@@ -819,14 +868,14 @@ _refit_reparametrization!(run::CoopRun) = begin
     halo_gradient = reduce(hcat, [Matrix(c.recording_lpdf.halo_gradient) for c in chains])
     first_point = find_reparametrization!(master, recorder, halo_position, halo_gradient, first(chains).position_and_gradient)
     after = reparam_sources(master)
-    after == before && return nothing
+    after == before && return :kept
     points = [first_point]
     for c in Iterators.drop(chains, 1)
         pg, rejection = _checked_centering_point(master, old_ir, c.position_and_gradient)
         if !isnothing(rejection)
             restore_reparam_sources!(master, before)
             @warn "Rejected the pooled centering update: $(rejection.reason)" chain=c.chain_index rejection.fields...
-            return nothing
+            return :kept
         end
         push!(points, pg)
     end
@@ -848,7 +897,7 @@ _refit_reparametrization!(run::CoopRun) = begin
     for c in run.chains
         _running(c) || (c.geometry_current = false)
     end
-    after
+    :changed
 end
 
 # =============================================================================
@@ -1033,6 +1082,7 @@ chain_result(chain::CoopChain) = begin
         total_evaluation_counter=chain.total_evaluation_counter,
         n_restarts=chain.n_restarts,
         accounting=(; wave=chain.freeze.wave, source=chain.freeze.source,
+            centering_check=isnothing(chain.nonlinear_recorder) ? :fixed : chain.freeze.centering_check,
             warmup_transitions=chain.freeze.warmup_transitions, divergences=chain.freeze.divergences,
             freeze_extensions=chain.freeze.total_extensions, pilot_draws=length(chain.freeze.pilot),
             metric_reviews=chain.freeze.total_reviews, independent_probes=chain.freeze.probes,
@@ -1293,6 +1343,14 @@ _restore_coop_run(dir, lpdf, cfg, init, progress, description, adapt_centering) 
     chains = [_restore_coop_chain(p, deepcopy(_coop_target(lpdf, p.chain_index)), cfg; progress=node, adapt_centering,
                 geometry_current=get(p, :geometry_current, cfg.family || p.reparam_sources == controls))
               for (p, node) in zip(state.chains, nodes)]
+    # A legacy run, or one resumed with adaptation newly enabled, may have
+    # passed qualification without recording an outcome. Preserve
+    # those draws and their frame, even if a peer is still warming up.
+    if adapt_centering && any(c -> c.status in (:sampling, :done, :probing), chains)
+        for c in chains
+            c.freeze.centering_check === :pending && (c.freeze.centering_check = :unknown)
+        end
+    end
     master = adapt_centering ? restore_reparam_sources!(deepcopy(lpdf), controls) : nothing
     cold_init = ismissing(init) ? get(state, :replacement_init, missing) : init
     stop_reason = _slot_failure_ends_run(lpdf) && any(c -> c.status === :recovery_failed, chains) ?
@@ -1376,8 +1434,17 @@ and `abandoned` attempt summaries.
 * `init` (as for [`adaptive_warmup_mcmc`](@ref), except that the factor-only form
   `(; position, scale)` is refused) is shared by every chain, or a vector of
   per-chain inits; a position vector of reals is one shared start.
-* With `nonlinear_adapt=true`, every running chain contributes to one shared
-  centering refit at a batch end where all of them already need to restart.
+* With `nonlinear_adapt=true` on a shared reparametrized target, the sampler
+  checks the pooled centering before it keeps draws, even with a good initial
+  metric. If no batch has checked it yet, the first chain ready to qualify
+  its kernel triggers the check using all running chains' warm-up evidence.
+  A change restarts their warm-up in the new coordinates. Later refits occur
+  only at batch ends where every running chain already needs to restart.
+  The first check appears in `results[i].accounting.centering_check` as
+  `:changed`, `:kept` (including a rejected transport), or `:insufficient`
+  (too little evidence). It is `:pending` before the check, `:fixed` without
+  adaptation, and `:unknown` if a checkpoint past qualification has no
+  record of a check, including when enabling adaptation on resume.
   `nonlinear_evidence=:linear_pool` uses their combined retained halos.
   A [`CandidateScoringPlan`](@ref) scores `:all_good_leaves` online even
   under that default. `:all_good_leaves` uses noninitial leaves above

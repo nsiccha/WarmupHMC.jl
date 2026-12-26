@@ -1,6 +1,6 @@
 # Verify what the dashboard reports about a method's run: that a failure shows as
 # one without running again, that clearing a result clears its status, that the
-# routes which clear answer, that a failed run answers with its row, that the
+# routes which clear answer, that retries replace the row or section error, that the
 # detail opens without a Stan model, and that "Final centering" is the adapted
 # centering after a restart.
 #
@@ -15,7 +15,8 @@ ENV["WHMC_CACHE_DIR"] = mktempdir()
 
 using WarmupHMCWeb
 using WarmupHMCWeb: AppContext, WhmcAppData, clear_method!, remake, run_method!, value_status
-using HTMXObjects: dispatch
+using HTMXObjects: dispatch, OperationPolicy
+import HTMX
 import WarmupHMCWeb.LogDensityProblems as LDP
 
 const NAME = Symbol("eight_schools-eight_schools_centered")
@@ -96,20 +97,38 @@ check("one method's result", cleared.status == 200 &&
       occursin("Cleared compile cache for $NAME", String(cleared.body)))
 check("everything in memory", clearing("/caches").status == 200)
 
-println("\nA run that fails, as the page asks for it:")
-failing(method) = withenv("MAKE" => "/bin/false") do
+println("\nFailed runs and retries, as the page asks for them:")
+# A POST without the page's swap header blocks in dispatch, dropping what
+# the row sent ahead. Give even a cold run time to fail before the first poll.
+request_run(method) = withenv("MAKE" => "/bin/false") do
+    swap = method == :reparam ? "outerHTML" : "innerHTML"
     answer = dispatch(:POST, "/posteriors/$NAME/result/$method/run";
-                      headers=["HX-Request" => "true"], operation_policy=:blocking)
-    String(answer.body), Dict(answer.headers)["X-HTMXO-Error-Id"]
+                      headers=["HX-Request" => "true", "HTMXO-Swap" => swap],
+                      operation_policy=OperationPolicy(:auto; grace_period=60))
+    # The error carries the row's HTML in an attribute.
+    HTMX.unescape(String(answer.body)), get(Dict(answer.headers), "X-HTMXO-Error-Id", nothing)
 end
-body, uid = failing(:compile)
-check("answers with its row, which says FAIL",
-      occursin("id=\"row-$NAME\"", body) && occursin("FAIL", body))
-check("names its error", occursin(uid, body))
-body, uid = failing(:reparam)
-check("the reparam section says FAIL and offers another run",
-      occursin("<section", body) && occursin("FAIL", body) && occursin("Run again", body))
-check("it names its error", occursin(uid, body))
+row_id = "id=\"row-$NAME\""
+for method in (:compile, :reparam)
+    previous = nothing
+    for attempt in ("run", "retry")
+        body, uid = request_run(method)
+        check("$method $attempt shows its own error once",
+              !isnothing(uid) && count(uid, body) == 1 &&
+              (isnothing(previous) || !occursin(previous, body)))
+        if method == :compile
+            check("$attempt returns one failed row with a retry link",
+                  count(row_id, body) == 1 && occursin("FAIL", body) &&
+                  occursin("/result/compile/run", body))
+        else
+            check("$attempt returns the failed section and its retry link",
+                  !occursin(row_id, body) && occursin("FAIL", body) &&
+                  occursin("Run again", body) && occursin("/result/reparam/run", body) &&
+                  count("<section", body) == 1 && occursin("closest section", body))
+        end
+        previous = uid
+    end
+end
 
 println("\nThe detail of a posterior whose compile fails:")
 opened(path) = withenv("MAKE" => "/bin/false") do
@@ -120,7 +139,7 @@ for path in ("/posteriors/$NAME/detail", "/posteriors/$NAME")
     clearing("/caches")
     status, body = opened(path)
     check("$path opens before any run", status == 200 && occursin("Reparam", body))
-    failing(:compile)
+    request_run(:compile)
     status, body = opened(path)
     check("$path says FAIL and links to the row", status == 200 &&
           occursin("Compiles", body) && occursin("FAIL", body) && occursin("#$NAME\"", body))
@@ -150,6 +169,14 @@ end
 check("stored runs show without the model",
       occursin("Final centering", detail) && occursin("WarmupHMC", detail) &&
       occursin("PASS", detail) && count("Dimension", detail) == 2)
+
+println("\nSuccessful requests for the stored runs:")
+body, uid = request_run(:sample)
+check("the sampler returns its row without an error",
+      isnothing(uid) && count(row_id, body) == 1 && !occursin("/result/sample/run", body))
+body, uid = request_run(:reparam)
+check("reparam returns its section without an error",
+      isnothing(uid) && occursin("Final centering", body) && !occursin(row_id, body))
 
 if !isempty(failures)
     println("\n$(length(failures)) FAILURE(S):")

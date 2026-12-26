@@ -95,16 +95,6 @@ finally
     drop_statuses!(p)
 end
 
-"""
-    run_failure(name, method, uid)
-
-What the page shows for a failed request about `method` of the posterior `name`:
-the id under which HTMXObjects logged the error.
-"""
-run_failure(name, method, uid) = h.article(
-    h.header("Something went wrong with $method of $name"),
-    h.p("Error ID: ", h.code(uid)); aria_invalid="true")
-
 include(joinpath(@__DIR__, "..", "..", "bench", "research", "evidence_semantics.jl"))
 const BenchmarkEvidence = WarmupHMCBenchmarkEvidence
 
@@ -366,7 +356,9 @@ benchmark_load(key) = BenchmarkEvidence.benchmark_load(key)
                         h.a(failed ? "Run again" : "Run"; href="#",
                             hx_post=root/"posteriors/$name/result/reparam/run",
                             hx_target="closest section", hx_swap="outerHTML")),
-                    isnothing(uid) ? "" : run_failure(name, :reparam, uid))
+                    isnothing(uid) ? "" : h.article(
+                        h.header("Something went wrong with reparam of $name"),
+                        h.p("Error ID: ", h.code(uid)); aria_invalid="true"))
             else
                 centering_info = !isempty(centering) ?
                     h.p(h.strong("Final centering: "),
@@ -726,21 +718,24 @@ end
             @post run() = begin
                 root = __parent__.__parent__
                 p = __appdata__.posterior(name)
-                run_method!(p, method)
+                try
+                    run_method!(p, method)
+                catch
+                    # run_method! has dropped the cached statuses. Send the
+                    # finished row even if the run failed before the first poll.
+                    method == :reparam || send_ahead(root.posterior_table(String(name)))
+                    rethrow()
+                end
                 method == :reparam ? p.reparam.section(root) :
                     root.posterior_table(String(name))
             end
             @delete caches() = clear_method!(__appdata__.posterior(name), method)
 
-            # A failed run answers with the same row or section as a good one,
-            # which now says FAIL, and with the error's id. HTMXObjects shows
-            # what is no row below the row. Its `send_ahead` would not do: it
-            # sends nothing for a run that fails before the first progress.
-            __error__(err, uid) = begin
-                root = __parent__.__parent__
-                method == :reparam ? __appdata__.posterior(name).reparam.section(root, uid) :
-                    h.div(root.posterior_table(String(name)), run_failure(name, method, uid))
-            end
+            # HTMXObjects places the error below a row. A reparam retry swaps
+            # the entire section, so its error belongs inside that section.
+            __error__(err, uid) = method == :reparam ?
+                __appdata__.posterior(name).reparam.section(__parent__.__parent__, uid) :
+                default_error()
         end
     end
 

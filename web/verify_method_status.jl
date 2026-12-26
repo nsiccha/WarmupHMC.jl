@@ -98,11 +98,12 @@ check("one method's result", cleared.status == 200 &&
 check("everything in memory", clearing("/caches").status == 200)
 
 println("\nFailed runs and retries, as the page asks for them:")
-# Use the page's :auto policy. Give even a cold run time to fail before the
-# first poll. A blocking in-process dispatch has no page for send_ahead.
+# A POST without the page's swap header blocks in dispatch, dropping what
+# the row sent ahead. Give even a cold run time to fail before the first poll.
 request_run(method) = withenv("MAKE" => "/bin/false") do
+    swap = method == :reparam ? "outerHTML" : "innerHTML"
     answer = dispatch(:POST, "/posteriors/$NAME/result/$method/run";
-                      headers=["HX-Request" => "true"],
+                      headers=["HX-Request" => "true", "HTMXO-Swap" => swap],
                       operation_policy=OperationPolicy(:auto; grace_period=60))
     # The error carries the row's HTML in an attribute.
     HTMX.unescape(String(answer.body)), get(Dict(answer.headers), "X-HTMXO-Error-Id", nothing)

@@ -37,7 +37,7 @@ WarmupHMC = "60658175-6863-4866-a322-ab51a11c0cfe"
 
 [compat]
 DynamicObjects = "0.5.84"
-HTMXObjects = "0.1.344"
+HTMXObjects = "0.1.348"
 PosteriorDB = "0.7.2"
 PrecompileTools = "1"
 

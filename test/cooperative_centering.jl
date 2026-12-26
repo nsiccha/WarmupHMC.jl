@@ -141,7 +141,8 @@ end
 
     keep = WindowSelectionPlan((ir, q, g) -> false)
     sample(; kw...) = cooperative_warmup_mcmc(Xoshiro(31), test_problem(keep); config..., kw...)
-    fixed = sample(; nonlinear_adapt=false)
+    mixed = mktempdir()
+    fixed = sample(; nonlinear_adapt=false, checkpoint_dir=mixed)
     kept = sample()
     empty_pool = cooperative_warmup_mcmc(Xoshiro(31), test_problem(scorer());
         config..., nonlinear_good_leaf_threshold=Inf)
@@ -155,6 +156,29 @@ end
             @test r.n_restarts == 0 && r.n_samples == 1
             @test r.posterior_position == ref.posterior_position
             @test r.total_evaluation_counter == ref.total_evaluation_counter
+        end
+    end
+
+    # Assemble a mixed checkpoint from the initial and final fixed-frame
+    # states. One slot already holds a draw, the other is still warming.
+    path = joinpath(mixed, "run_latest.jls")
+    initial = deserialize(path)
+    ready = deserialize(joinpath(mixed, "chain_1", "cp_latest.jls"))
+    warming = initial.chains[2]
+    @test ready.status === :done && warming.status === :warming
+    legacy(p) = merge(p, (; freeze=Base.structdiff(p.freeze,
+        (; centering_check=nothing, centering_divergences=nothing))))
+    for (convert_payload, n_draws) in ((legacy, 2), (identity, 1))
+        chains = map(convert_payload, [ready, warming])
+        serialize(path, merge(initial, (; chains, total_evaluations=ready.total_evaluation_counter)))
+        rm(joinpath(mixed, "run_summary.json"))
+        resumed = cooperative_warmup_mcmc(Xoshiro(1), test_problem(WindowSelectionPlan(move!));
+            config..., n_draws, checkpoint_dir=mixed, resume=true)
+        @test resumed.stop_reason === :n_draws
+        @test all(r -> r.accounting.centering_check === :unknown && r.n_restarts == 0, resumed.results)
+        @test resumed.results[1].posterior_position[:, 1] == fixed.results[1].posterior_position[:, 1]
+        for i in 1:2
+            @test deserialize(joinpath(mixed, "chain_$i", "cp_latest.jls")).reparam_sources == ready.reparam_sources
         end
     end
 end

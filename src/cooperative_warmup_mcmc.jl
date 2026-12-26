@@ -1290,9 +1290,6 @@ _restore_coop_chain(p, lpdf, cfg; progress, adapt_centering, geometry_current) =
     recording_lpdf = RecordingPosterior2(lpdf, p.halo_position, p.halo_gradient,
         p.posterior_position, p.posterior_gradient, NUTSLeaves(p.dimension), p.recorder, p.rng)
     freeze = _restore_freeze(p, cfg.stepsize_adaptation_limit)
-    if !hasproperty(get(p, :freeze, nothing), :centering_check) && p.status in (:sampling, :done, :probing)
-        freeze.centering_check = :unknown
-    end
     status = p.status in (:done, :sampling) ?
         (p.n_samples >= cfg.n_draws && length(freeze.pilot) >= freeze.pilot_quota ? :done : :sampling) : p.status
     # A legacy donor may already hold production draws while its pilot is incomplete.
@@ -1346,6 +1343,14 @@ _restore_coop_run(dir, lpdf, cfg, init, progress, description, adapt_centering) 
     chains = [_restore_coop_chain(p, deepcopy(_coop_target(lpdf, p.chain_index)), cfg; progress=node, adapt_centering,
                 geometry_current=get(p, :geometry_current, cfg.family || p.reparam_sources == controls))
               for (p, node) in zip(state.chains, nodes)]
+    # A legacy run, or one resumed with adaptation newly enabled, may have
+    # passed qualification without recording an outcome. Preserve
+    # those draws and their frame, even if a peer is still warming up.
+    if adapt_centering && any(c -> c.status in (:sampling, :done, :probing), chains)
+        for c in chains
+            c.freeze.centering_check === :pending && (c.freeze.centering_check = :unknown)
+        end
+    end
     master = adapt_centering ? restore_reparam_sources!(deepcopy(lpdf), controls) : nothing
     cold_init = ismissing(init) ? get(state, :replacement_init, missing) : init
     stop_reason = _slot_failure_ends_run(lpdf) && any(c -> c.status === :recovery_failed, chains) ?
@@ -1438,7 +1443,8 @@ and `abandoned` attempt summaries.
   The first check appears in `results[i].accounting.centering_check` as
   `:changed`, `:kept` (including a rejected transport), or `:insufficient`
   (too little evidence). It is `:pending` before the check, `:fixed` without
-  adaptation, and `:unknown` for older checkpoints past qualification.
+  adaptation, and `:unknown` if a checkpoint past qualification has no
+  record of a check, including when enabling adaptation on resume.
   `nonlinear_evidence=:linear_pool` uses their combined retained halos.
   A [`CandidateScoringPlan`](@ref) scores `:all_good_leaves` online even
   under that default. `:all_good_leaves` uses noninitial leaves above

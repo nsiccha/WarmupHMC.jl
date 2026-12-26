@@ -62,10 +62,17 @@
         seen!(y)
         (-sum(abs2, y) / 2, -collect(Float64, y))
     end
-    # Only the candidate c = 0.3 scores correlation -1, so the pooled refit
-    # moves every chain from the constructed c = 0 to it.
-    scorer() = CandidateScoringPlan((ir, q, g) -> q[2],
-        (x, number, index, pair, c) -> (0.0, x, c.c ≈ 0.3 ? -x : x))
+    # Keep the first fit so that the later joint batch restart actually
+    # drops production draws sampled under the constructed c = 0.
+    function scorer()
+        calls = Ref(0)
+        WindowSelectionPlan() do ir, q, g
+            calls[] += 1
+            calls[] == 2 || return false
+            W.restore_reparam_controls!(ir, [2 => PartiallyCentered(0.3)])
+            true
+        end
+    end
     first_coordinate(x) = x[1]
     gaussian() = ReparametrizedProblem(
         IndexedReparametrization([2 => Reparametrization(
@@ -176,12 +183,13 @@
     @testset "cooperative: the pooled refit runs before the restart drops the draws" begin
         empty!(SEEN)
         dir = mktempdir()
-        out = cooperative_warmup_mcmc(Xoshiro(21), gaussian(); n_chains=2, n_cores=1, n_evaluations=32,
-            n_draws=55, recording_target=19, max_tree_depth=3, restart_threshold=0.0,
+        out = cooperative_warmup_mcmc(Xoshiro(21), gaussian(); n_chains=2, n_cores=1, n_evaluations=128,
+            n_draws=200, recording_target=19, max_tree_depth=3, restart_threshold=0.0,
             stepsize_adaptation_limit=2, init=(; position=[0.1, -0.1], squared_scale=ones(2)),
             nonlinear_evidence=:linear_pool, nonlinear_trajectory_weighting=:stepsize,
             nonlinear_good_leaf_threshold=-2.0, checkpoint_dir=dir)
         @test out.stop_reason === :n_draws
+        @test all(r -> r.accounting.centering_check === :kept, out.results)
         constructed = W.reparam_sources(gaussian())
         refits = 0
         for chain in 1:2

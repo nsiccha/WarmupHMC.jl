@@ -54,7 +54,9 @@ function reference_path(target, rng)
     fit = WH._pathfinder_or_refit(problem; rng, init=q, recorder,
         callback=WH.pathfinder_callback(nothing), maxiters=100)
     start = WH.initialize_mcmc(problem, fit; recorder)
-    (; start, elbo=fit.fit_elbo_estimate.value)
+    path = (; start, elbo=fit.fit_elbo_estimate.value)
+    evaluations = WH.CountingPosterior(target)
+    (; path..., score=WH._pathfinder_score(evaluations, path; rng), scoring=evaluations.count[])
 end
 
 @testset "the first path strands, the best of four does not" begin
@@ -75,8 +77,10 @@ end
     @test single.position[4] < -100
 
     paths = [first_path, (reference_path(panel, reference) for _ in 2:4)...]
-    winner = argmax(p -> p.elbo, paths)
-    @test winner.elbo > first_path.elbo
+    winner = argmax(p -> p.score, paths)
+    @test winner.score > first_path.score
+    # The unrefined fit is the first round of the refinement: two gradients a pair.
+    @test all(p -> p.scoring == 2 * WH._SCORE_PAIRS * WH._SCORE_ROUNDS, paths)
     for init in (missing, 2.0, Uniform(-2.0, 2.0))
         rng = Xoshiro(seed)
         counted = WH.CountingPosterior(target)
@@ -94,6 +98,88 @@ end
     estimates = [(; value=3.0), (; value=1.0)]
     @test WH._pathfinder_estimate((; elbo_estimates=estimates, fit_iteration=2)) == estimates[2]
     @test WH._pathfinder_estimate((; fit_elbo_estimate=estimates[1])) == estimates[1]
+end
+
+# Three normal components far apart, given by center, scale and log mass.
+struct ThreeNormals
+    centers::Vector{Vector{Float64}}
+    scales::Vector{Float64}
+    masses::Vector{Float64}
+end
+LDP.dimension(t::ThreeNormals) = length(t.centers[1])
+LDP.capabilities(::Type{ThreeNormals}) = LDP.LogDensityOrder{1}()
+LDP.logdensity(t::ThreeNormals, x) = first(LDP.logdensity_and_gradient(t, x))
+function LDP.logdensity_and_gradient(t::ThreeNormals, x)
+    d = length(x)
+    each = [m - d * log(s) - d * log(2π) / 2 - sum(abs2, (x .- c) ./ s) / 2
+            for (c, s, m) in zip(t.centers, t.scales, t.masses)]
+    top = maximum(each)
+    w = exp.(each .- top)
+    lp = top + log(sum(w))
+    w ./= sum(w)
+    lp, sum(w[k] .* (t.centers[k] .- x) ./ t.scales[k]^2 for k in 1:3)
+end
+struct AnswerTarget{F}
+    d::Int
+    f::F
+end
+LDP.dimension(t::AnswerTarget) = t.d
+LDP.capabilities(::Type{<:AnswerTarget}) = LDP.LogDensityOrder{1}()
+LDP.logdensity(t::AnswerTarget, x) = first(t.f(x))
+LDP.logdensity_and_gradient(t::AnswerTarget, x) = t.f(x)
+fit_at(center, sds; elbo=0.0) = (; elbo, start=(; position=copy(center), center,
+    squared_scale=Diagonal(abs2.(sds))))
+plain_elbo(target, path) = WH._refined_elbo(target, path.start; rng=Xoshiro(5), rounds=1, pairs=50)
+
+@testset "the score follows mass, neither the density nor the width of the fit" begin
+    d = 100
+    centers = [zeros(d), fill(20.0, d), fill(-20.0, d)]
+    # The mass, a wide region with little of it, and a spike: at its center the
+    # spike's density is e^170 times that of the region with the mass.
+    target = ThreeNormals(centers, [1.0, 1.0, 0.1], [0.0, -50.0, -60.0])
+    @test LDP.logdensity(target, centers[3]) - LDP.logdensity(target, centers[1]) > 165
+    # Pathfinder's unfinished fit in the region with the mass is much too narrow, in
+    # some directions more than in others; the two others fit well.
+    unfinished = fit_at(fill(0.1, d), 0.05 .+ 0.3 .* rand(Xoshiro(2), d))
+    wide = fit_at(centers[2], ones(d))
+    spike = fit_at(centers[3], fill(0.1, d))
+    @test plain_elbo(target, unfinished) < plain_elbo(target, spike) < plain_elbo(target, wide)
+    refined = [WH._refined_elbo(target, p.start; rng=Xoshiro(6)) for p in (unfinished, wide, spike)]
+    # Each is about the log mass of its own region.
+    @test refined ≈ [0.0, -50.0, -60.0] atol=15
+    for seed in 1:20
+        score(p) = WH._pathfinder_score(target, p; rng=Xoshiro(seed))
+        @test argmax(score, (wide, unfinished, spike)) === unfinished
+    end
+end
+
+@testset "a fit of any width is refined to its log mass" begin
+    d = 300
+    normal = AnswerTarget(d, x -> (-sum(abs2, x) / 2 - d * log(2π) / 2, -x))
+    mixed = exp.(4 .* rand(Xoshiro(7), d) .- 2)
+    # Up to 100 times too narrow, as an unconverged L-BFGS fit is, or too wide.
+    for sds in (fill(0.01, d), fill(0.1, d), ones(d), fill(10.0, d), mixed), seed in 1:3
+        elbo = WH._refined_elbo(normal, fit_at(fill(0.1, d), sds).start; rng=Xoshiro(seed))
+        @test elbo ≈ 0 atol=5
+    end
+end
+
+@testset "scoring where the target has no finite value" begin
+    start = fit_at(zeros(3), ones(3)).start
+    for answer in (() -> (NaN, zeros(3)), () -> (-Inf, zeros(3)), () -> (0.0, fill(NaN, 3)), () -> error("no value"))
+        @test WH._refined_elbo(AnswerTarget(3, _ -> answer()), start; rng=Xoshiro(1)) == -Inf
+    end
+    # Pathfinder's own ELBO decides then, and a finite refined ELBO beats any of them.
+    nowhere = AnswerTarget(3, _ -> (NaN, zeros(3)))
+    rank(elbo) = WH._pathfinder_score(nowhere, (; start, elbo); rng=Xoshiro(1))
+    @test rank(-3.0) > rank(-4.0) > rank(NaN) == rank(Inf)
+    normal = AnswerTarget(3, x -> (-sum(abs2, x) / 2, -x))
+    @test WH._pathfinder_score(normal, (; start, elbo=-1e9); rng=Xoshiro(1)) > rank(1e9)
+    # A half space: the widths shrink until the fit's draws stay inside.
+    half = AnswerTarget(3, x -> x[1] < 0.2 ? (-sum(abs2, x) / 2, -x) : (-Inf, zeros(3)))
+    @test isfinite(WH._refined_elbo(half, start; rng=Xoshiro(1)))
+    @test_throws InterruptException WH._refined_elbo(
+        AnswerTarget(3, _ -> throw(InterruptException())), start; rng=Xoshiro(1))
 end
 
 # A draw can fail before the optimizer starts. Count actual draws to

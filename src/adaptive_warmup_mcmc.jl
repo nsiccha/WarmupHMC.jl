@@ -25,16 +25,18 @@ end
 initialize_mcmc(lpdf, ::Missing; kwargs...) = initialize_mcmc(lpdf, 2.; kwargs...)
 initialize_mcmc(lpdf, init::Real; kwargs...) = initialize_mcmc(lpdf, Uniform(-init,+init); kwargs...)
 
-# A locally plausible fit can still be far down a log-scale tail. Compare the
-# same ELBO Pathfinder maximizes within each path, retaining only the best
-# checked start. Keep the first on ties, including an all-nonfinite batch.
+# A locally plausible fit can still be far down a log-scale tail, or on the way
+# to the region with the mass. Compare the paths by the ELBO of their refined fits
+# (`_pathfinder_score`), retaining only the best checked start. Keep the first on
+# ties, including an all-nonfinite batch.
 _pathfinder_rank(elbo) = isfinite(elbo) ? elbo : -Inf
 
 function initialize_mcmc(lpdf, init::Distribution; rng, ntries=10,
         pathfinder_paths=_DEFAULT_PATHFINDER_PATHS, kwargs...)
     paths = _check_pathfinder_paths(pathfinder_paths)
+    target = _PathfinderTarget(lpdf)
     for attempt in 1:ntries
-        best = nothing
+        best, best_score = nothing, nothing
         for i in 1:paths
             candidate = try
                 q = rand(rng, init, LogDensityProblems.dimension(lpdf))
@@ -46,8 +48,10 @@ function initialize_mcmc(lpdf, init::Distribution; rng, ntries=10,
                 @warn "Skipping failed Pathfinder path" attempt path=i exception=err
                 continue
             end
-            if isnothing(best) || _pathfinder_rank(candidate.elbo) > _pathfinder_rank(best.elbo)
-                best = candidate
+            paths == 1 && return candidate.start
+            score = _pathfinder_score(target, candidate; rng)
+            if isnothing(best) || score > best_score
+                best, best_score = candidate, score
             end
         end
         isnothing(best) || return best.start
@@ -3394,12 +3398,15 @@ Requirements and limits:
 
 For `missing`, a `Real` or a `Distribution`, `pathfinder_paths` (positive integer,
 default 4) sets how many fresh optimizer starts each chain tries in sequence.
-Warm-up uses the checked position and metric of the path with the highest
-finite evidence lower bound (ELBO). Ties favor the first path, as does a
+Warm-up uses the checked position and metric of the path whose fit has the
+highest evidence lower bound (ELBO) once it is refined: 160 gradients per path
+adjust the mean and the widths of a copy of the fit, because an unfinished fit
+is often far too narrow and its own ELBO then ranks it too low. The start itself
+stays as Pathfinder left it. Ties favor the first path, as does a
 batch with no finite score. Failed paths are skipped. Only if every path
 fails does the chain try another batch, up to `ntries` batches (default 10).
-All paths consume the chain's random stream. Set `pathfinder_paths=1` to
-reproduce the previous single-path initialization. The count has no effect
+All paths consume the chain's random stream; their comparison does not. Set
+`pathfinder_paths=1` for a single path, which is not scored. The count has no effect
 on supplied vectors, Pathfinder results or named tuples.
 
 Pathfinder normally draws from the best Gaussian fit along an L-BFGS path.

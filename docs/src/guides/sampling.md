@@ -38,10 +38,10 @@ because every transition from that point would diverge whatever the step size.
 
 ## Initialization
 
-[`adaptive_warmup_mcmc`](@ref) tries four random Pathfinder starts per chain.
-Choosing the highest estimated evidence lower bound (ELBO) can avoid starting
-deep in a log-scale tail. Set `pathfinder_paths=1` for the previous random
-stream and lower initialization cost.
+[`adaptive_warmup_mcmc`](@ref) tries four random Pathfinder starts per chain. It
+keeps the one whose refined fit has the highest evidence lower bound (ELBO), to
+avoid log-scale tails and regions without mass. `pathfinder_paths=1` runs one path
+at lower cost.
 
 A vector `init` starts one optimization. A named tuple supplies the position
 and geometry directly. Its `scale` maps standard normal vectors to displacements.

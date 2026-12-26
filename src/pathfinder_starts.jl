@@ -36,6 +36,15 @@ reparametrization.
 
 Draws are in the order `position`, then `draws`, on each chain's own generator, so
 `n_draws` does not change `position`.
+
+Each entry is the best of its `pathfinder_paths` paths, chosen as for a chain. To
+compare paths yourself, for example for a quick approximation without sampling, pass
+one generator per path and `pathfinder_paths=1`, which returns every path:
+
+```julia
+paths = WarmupHMC.pathfinder_starts([Xoshiro(i) for i in 1:8], lpdf;
+    pathfinder_paths=1, n_draws=100, maxiters=1000)
+```
 """
 pathfinder_starts(rngs::AbstractVector, lpdf; kwargs...) =
     pathfinder_starts(rngs, map(_ -> deepcopy(lpdf), rngs); kwargs...)

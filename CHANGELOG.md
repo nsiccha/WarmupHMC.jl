@@ -67,11 +67,11 @@ refer to that version's tree.
 
 ## 0.3.58
 
-- `run_key="..."` in all three samplers names the model and data of a run. It is
-  saved with the checkpoints, and `resume=true` refuses a run saved under another
-  key, a finished completion run included. Without a key nothing changes: a
-  resume cannot see that the model or the data changed, and continues, or
-  returns, the old draws. A run saved without a key resumes with a warning.
+- `run_key="..."` in all three samplers names the model and data of a run.
+  If a key was saved, `resume=true` requires the same key, even for a finished
+  completion run. A run saved without a key stays unkeyed. The sampler cannot
+  check whether the model or data changed and warns only if you supply a key
+  on resume.
 - `keep_windows=n` in all three samplers keeps only the `n` newest numbered window
   checkpoints of each chain (at least 2). The default keeps all of them.
 - `init=[0.1, 0.2, ...]`, a vector of numbers, is now one starting position for

@@ -3631,9 +3631,9 @@ off, and with them off the run is byte-for-byte identical to the plain sampler.
 * **`run_key="..."`** names the model and data the run belongs to, for example a
   hash of the model source and the data. A checkpoint does not hold either, so
   without a key a resume after a change continues the old draws on the new
-  model. The key is saved with the checkpoint, and `resume=true` refuses another
-  key, or none. A checkpoint saved without a key still resumes, with a warning
-  that nothing could be compared.
+  model. If the checkpoint has a saved key, `resume=true` requires the same
+  key. If it has none, the run stays unkeyed and the sampler warns only if
+  you supply `run_key` on resume.
 * **`keep_windows=n`** (at least 2) keeps only the `n` newest `cp_window_<k>.jls`
   files of each chain. The default `nothing` keeps all of them. Without
   `checkpoint_dir`, `run_key` and `keep_windows` have no effect.

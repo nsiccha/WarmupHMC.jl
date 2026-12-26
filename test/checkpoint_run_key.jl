@@ -17,6 +17,15 @@
     # Before the first draw: a chain can reach its 100 draws in the first window.
     stop_early = (state, stage) -> stage === :init
 
+    # Older checkpoints lack the field. Newer ones store nothing when the caller omits it.
+    @testset "no saved key: $saved" for saved in ((;), (; run_key=nothing))
+        key = @test_logs WarmupHMC._check_run_key(saved, nothing, "checkpoint")
+        @test isnothing(key)
+        key = @test_logs (:warn, r"saved without a `run_key`") WarmupHMC._check_run_key(
+            saved, "b", "checkpoint")
+        @test isnothing(key)
+    end
+
     @testset "adaptive" begin
         mktempdir() do dir
             run(; kw...) = adaptive_warmup_mcmc(Xoshiro(1), target; init, checkpoint_dir=dir, kw...)
@@ -38,8 +47,7 @@
         mktempdir() do dir
             run(; kw...) = adaptive_warmup_mcmc(Xoshiro(1), target; init, checkpoint_dir=dir, kw...)
             run(; n_draws=100)
-            # A run without a key stays readable, with a warning, and gains no key:
-            # nothing says which model it belongs to.
+            # Supplying a key on resume warns and leaves the next checkpoint unkeyed.
             result = @test_logs (:warn, r"without a `run_key`") match_mode=:any run(; n_draws=200, resume=true, run_key="b")
             @test size(result.posterior_position, 2) >= 200
             @test isnothing(deserialize(joinpath(dir, "cp_latest.jls")).run_key)

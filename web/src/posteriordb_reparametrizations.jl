@@ -1,34 +1,63 @@
 # Model-specific reparametrization factories for PosteriorDB posteriors.
 # Migrated from LocalScalesHMC.jl/julia/reparametrizations.jl
 
-gp_log_scale(sdgp, lscale, i; slambda) = begin
-    @. .5 * (2*sdgp + .5 * log(2pi) + lscale -.5 * exp(2*lscale) * abs2(slambda[i]))
-end
-
-"""
-    _index_getter(i) -> (x -> x[i])
-
-Build a coordinate accessor **in its own function scope**.
-
-DO NOT inline this back into the `elseif` chain below, and do not write
-`x -> x[l]` there directly. `l`, `s` and `o` are assigned in several branches of
-that one long `if/elseif` scope, so Julia's closure conversion cannot prove
-single assignment and captures a `Core.Box` — a mutable heap cell read as `Any`
-— instead of an `Int`. As a function parameter, `i` is single-assignment and is
-captured by value.
-
-These closures run under AD on the gradient hot path (see the
-`ReparametrizedProblem` docstring), so a boxed index slows every gradient. The
-values stay correct, so only a benchmark or `@code_warntype` shows it.
-"""
+# Capture each coordinate as a function argument. Reassigning an index in
+# several branches of one scope can box it on the gradient path.
 _index_getter(i::Integer) = x -> x[i]
 
-# One `Reparametrization` per group coordinate `o+1 … o+n`, sharing a location
-# and a log-scale. Every index is a parameter here, so nothing boxes.
-_grouped_pairs(c, n, o, location, log_scale) = begin
-    r = Reparametrization(PartiallyCentered(c), PartiallyCentered(c),
-                          location, log_scale)
-    [(o + i) => r for i in 1:n]
+function _grouped_pairs(c, n, offset, location, log_scale)
+    r = Reparametrization(PartiallyCentered(c), PartiallyCentered(c), location, log_scale)
+    [(offset + i) => r for i in 1:n]
+end
+
+# The group effects are followed by their mean and log scale. Fixed effects
+# can precede the group or separate it from those two hyperparameters.
+function _normal_group(c, n; before=0, between=0)
+    mean_index = before + n + between + 1
+    _grouped_pairs(c, n, before, _index_getter(mean_index), _index_getter(mean_index+1))
+end
+
+_centered_pairs(::Val{:eight_schools}, c, data, dim) =
+    _normal_group(c, isnothing(data) ? _dimension(dim) - 2 : data["J"])
+_centered_pairs(::Val{:radon_partially_pooled}, c, data, dim) =
+    _normal_group(c, data["J"])
+_centered_pairs(::Val{:radon_variable_intercept}, c, data, dim) =
+    _normal_group(c, data["J"]; between=1)
+_centered_pairs(::Val{:radon_variable_slope}, c, data, dim) =
+    _normal_group(c, data["J"]; before=1)
+_centered_pairs(::Val{:radon_hierarchical_intercept}, c, data, dim) =
+    _normal_group(c, data["J"]; between=2)
+
+function _centered_pairs(::Val{:radon_variable_intercept_slope}, c, data, dim)
+    # Three scales, two groups of J effects, then their two means.
+    J = data["J"]
+    mapreduce(vcat, 1:2) do k
+        _grouped_pairs(c, J, 3 + (k-1)*J, _index_getter(3+2J+k), _index_getter(1+k))
+    end
+end
+
+function _centered_pairs(::Val{:seeds}, c, data, dim)
+    I = data["I"]
+    _grouped_pairs(c, I, 4, 0., _index_getter(I+5))
+end
+
+# Most PosteriorDB models have no map.
+_centered_pairs(::Val, c, data, dim) = Nothing[]
+
+# Each accel_gp block declares an intercept, log SD and log length scale,
+# then one coefficient per row of its frequency matrix. Stan's isotropic
+# spectral density uses the squared row norm, fixed for the entire fit.
+function _gp_pairs(offset, frequencies)
+    d = size(frequencies, 2)
+    map(axes(frequencies, 1)) do i
+        norm2 = sum(abs2, view(frequencies, i, :))
+        log_scale = function (x)
+            log_sd, log_length = x[offset+2], x[offset+3]
+            0.5 * (2log_sd + d * 0.5 * log(2pi) + d * log_length - 0.5 * exp(2log_length) * norm2)
+        end
+        (offset+3+i) => Reparametrization(PartiallyCentered(0.), PartiallyCentered(0.),
+                                         0., log_scale)
+    end
 end
 
 _dimension(dim::Integer) = dim
@@ -37,68 +66,22 @@ _dimension(dim) = dim()
 """
     reparametrization(posterior_name, dim, stan_jdata) -> IndexedReparametrization
 
-The reparametrization of a PosteriorDB posterior, empty for one that has none.
-
-`dim` is the dimension, or a function that computes it. It is called only where
-the posterior needs it (`funnel`), so asking whether a posterior has a
-reparametrization does not build its Stan model.
+Build the coordinate map from the posterior's Stan parameter layout and data.
+An unknown model gets an empty map. A lazy `dim` avoids compiling Stan when
+opening the dashboard. Only the synthetic funnel and a data-free schools
+example need the dimension.
 """
-reparametrization(posterior_name, dim, stan_jdata) = if startswith(posterior_name, "funnel")
-    c = 1.
-    2:_dimension(dim) .=> Ref(Reparametrization(
-        PartiallyCentered(c),
-        PartiallyCentered(c),
-        0.,
-        x->x[1]
-    ))
-
-elseif !isnothing(match(r"-eight_schools_(non|)centered", posterior_name))
-    c = endswith(posterior_name, "noncentered") ? 0. : 1.
-    1:8 .=> Ref(Reparametrization(
-        PartiallyCentered(c),
-        PartiallyCentered(c),
-        x->x[9],
-        x->x[10]
-    ))
-elseif !isnothing(match(r"-seeds_(non|)centered", posterior_name))
-    I = stan_jdata["I"]
-    c = endswith(posterior_name, "noncentered") ? 0. : 1.
-    _grouped_pairs(c, I, 4, 0., _index_getter(I+5))
-elseif !isnothing(match(r"-radon_partially_pooled_(non|)centered", posterior_name))
-    J = stan_jdata["J"]
-    c = endswith(posterior_name, "noncentered") ? 0. : 1.
-    _grouped_pairs(c, J, 0, _index_getter(J+1), _index_getter(J+2))
-elseif !isnothing(match(r"-radon_variable_intercept_(non|)centered", posterior_name))
-    J = stan_jdata["J"]
-    c = endswith(posterior_name, "noncentered") ? 0. : 1.
-    _grouped_pairs(c, J, 0, _index_getter(J+2), _index_getter(J+3))
-elseif !isnothing(match(r"-radon_variable_slope_(non|)centered", posterior_name))
-    J = stan_jdata["J"]
-    c = endswith(posterior_name, "noncentered") ? 0. : 1.
-    _grouped_pairs(c, J, 1, _index_getter(J+2), _index_getter(J+3))
-elseif !isnothing(match(r"-radon_hierarchical_intercept_(non|)centered", posterior_name))
-    J = stan_jdata["J"]
-    c = endswith(posterior_name, "noncentered") ? 0. : 1.
-    _grouped_pairs(c, J, 0, _index_getter(J+3), _index_getter(J+4))
-elseif !isnothing(match(r"-radon_variable_intercept_slope_(non|)centered", posterior_name))
-    J = stan_jdata["J"]
-    c = endswith(posterior_name, "noncentered") ? 0. : 1.
-    mapreduce(vcat, ((4+2*J, 2, 3), (5+2*J, 3, 3+J))) do (l, s, o)
-        _grouped_pairs(c, J, o, _index_getter(l), _index_getter(s))
+function reparametrization(posterior_name, dim, stan_jdata)
+    pairs = if startswith(posterior_name, "funnel")
+        _grouped_pairs(1., _dimension(dim)-1, 1, 0., _index_getter(1))
+    elseif endswith(posterior_name, "-accel_gp")
+        mean_pairs = _gp_pairs(0, stan_jdata["slambda_1"])
+        vcat(mean_pairs, _gp_pairs(3 + length(mean_pairs), stan_jdata["slambda_sigma_1"]))
+    else
+        m = match(r"-([^-]+)_(non)?centered(?:_model)?$", posterior_name)
+        isnothing(m) && return IndexedReparametrization(Nothing[])
+        model, non = m.captures
+        _centered_pairs(Val(Symbol(model)), isnothing(non) ? 1. : 0., stan_jdata, dim)
     end
-elseif !isnothing(match(r"-accel_gp", posterior_name))
-    mapreduce(vcat, [(40, 1, "slambda_1"), (20, 44, "slambda_sigma_1")]) do (n, o, slambda_name)
-        slambda = stan_jdata[slambda_name]
-        map(1:n) do i
-            idx = o+2+i
-            idx=>Reparametrization(
-                PartiallyCentered(0.),
-                PartiallyCentered(0.),
-                0.,
-                x->gp_log_scale(x[o+1], x[o+2], i; slambda)
-            )
-        end
-    end
-else
-    Nothing[]
-end |> IndexedReparametrization
+    IndexedReparametrization(pairs)
+end

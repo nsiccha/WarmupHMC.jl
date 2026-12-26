@@ -76,22 +76,22 @@ For fixed-metric calibration, see [step-size-only warm-up](../reference/sampling
 
 ## Independent chains
 
-The vector-of-RNGs overload runs independent adaptive chains and returns a vector
-of results. Give each chain its own RNG. A shared problem is copied where needed
-for adaptation; an explicitly supplied vector of problems remains the caller's
-responsibility to make independent. Mutable reparametrization state must not be
-shared between concurrently running chains.
+Pass one RNG per chain to run independent adaptive chains and receive a vector
+of results. WarmupHMC copies a shared problem as needed for adaptation. If
+you supply a vector of problems, give each its own mutable reparametrization
+state.
 
 [`cooperative_warmup_mcmc`](@ref) instead shares adaptation evidence across chains.
+On a shared reparametrized target it checks centering before keeping draws,
+even for a one-draw run. Read `results[i].accounting.centering_check` for the
+outcome. Set `nonlinear_adapt=false` to keep the supplied centering fixed.
+
 [`completion_warmup_mcmc`](@ref) adds a completion policy to independent chains.
-These are different sampling policies, not interchangeable ways to display a
-progress bar. In particular, an early completion rule can select chains by
-runtime; assess that selection when runtime depends on posterior location. The
-completion sampler warns, and records the caveat in
-`completion.selection_warning`, only when its returned chains are such a
-selection. Requiring every chain never selects. That is the default `min_completed`
-with one generator per chain; the form with a single generator (0.3.59) defaults to
-three quarters of the chains, so it can select.
+Early completion can favor faster chains. Check whether runtime depends on
+posterior location. The sampler warns and records `completion.selection_warning`
+only when runtime selects the returned chains. With one generator per chain,
+`min_completed` defaults to all chains, avoiding selection. With a single
+generator it defaults to three quarters.
 The completion sampler also leaves out chains that are stuck: a chain whose
 step size collapses far below its siblings' is stopped while it is still
 warming up, and a finished chain must pass its step-size, divergence and mass

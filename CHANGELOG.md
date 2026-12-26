@@ -5,6 +5,19 @@ Notable changes to WarmupHMC.jl. The public compatibility boundary is in
 Released entries describe the version that shipped; historical paths below
 refer to that version's tree.
 
+## 0.3.62
+
+- Random initialization compares its four Pathfinder paths by the evidence lower
+  bound (ELBO) of their fits after refining them, instead of the ELBO of the fits
+  as Pathfinder left them. An L-BFGS fit that has not converged is often far too
+  narrow, which put paths in the right region behind paths still on their way to
+  it. On two pharmacokinetic models with more than 300 coordinates the old choice
+  was right less often than chance in three of four settings. The refinement adjusts the mean and the widths
+  of a copy of each fit with 160 gradients. It costs 640 gradients per chain at
+  the default of four paths. The chosen start is still Pathfinder's own, the paths
+  themselves are the same as before, and a seeded run changes only where the choice
+  does. `pathfinder_paths=1` compares nothing and is unchanged.
+
 ## 0.3.61
 
 - `stepsize_adaptation_limit` 0 and 1, which adapt no step size, no longer sample with

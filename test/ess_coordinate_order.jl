@@ -79,7 +79,10 @@ try
 
     @testset "adaptive_warmup_mcmc: ReparametrizedProblem reports the model frame" begin
         cap = CaptureProgress()
-        fit = adaptive_warmup_mcmc(Xoshiro(3), funnel_rp(); n_draws=400,
+        # A check below needs the two frames' minima to print differently: 340 and 390
+        # here. The fixed start keeps that from hanging on how random starts are chosen.
+        fit = adaptive_warmup_mcmc(Xoshiro(12), funnel_rp(); n_draws=400,
+            init=(; position=zeros(2), squared_scale=ones(2)),
             nonlinear_adapt=false, monitor_ess=true, progress=_Treebars.ProgressNode(cap))
         y = fit.posterior_position
         n = size(y, 2)

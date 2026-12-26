@@ -15,7 +15,8 @@ ENV["WHMC_CACHE_DIR"] = mktempdir()
 
 using WarmupHMCWeb
 using WarmupHMCWeb: AppContext, WhmcAppData, clear_method!, remake, run_method!, value_status
-using HTMXObjects: dispatch
+using HTMXObjects: dispatch, OperationPolicy
+import HTMX
 import WarmupHMCWeb.LogDensityProblems as LDP
 
 const NAME = Symbol("eight_schools-eight_schools_centered")
@@ -97,11 +98,14 @@ check("one method's result", cleared.status == 200 &&
 check("everything in memory", clearing("/caches").status == 200)
 
 println("\nFailed runs and retries, as the page asks for them:")
-# Without a poller the row must still reach the page with the error.
+# Use the page's :auto policy. Give even a cold run time to fail before the
+# first poll. A blocking in-process dispatch has no page for send_ahead.
 request_run(method) = withenv("MAKE" => "/bin/false") do
     answer = dispatch(:POST, "/posteriors/$NAME/result/$method/run";
-                      headers=["HX-Request" => "true"], operation_policy=:blocking)
-    String(answer.body), get(Dict(answer.headers), "X-HTMXO-Error-Id", nothing)
+                      headers=["HX-Request" => "true"],
+                      operation_policy=OperationPolicy(:auto; grace_period=60))
+    # The error carries the row's HTML in an attribute.
+    HTMX.unescape(String(answer.body)), get(Dict(answer.headers), "X-HTMXO-Error-Id", nothing)
 end
 row_id = "id=\"row-$NAME\""
 for method in (:compile, :reparam)

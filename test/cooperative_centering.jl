@@ -27,7 +27,11 @@ funnel_rp(k) = ReparametrizedProblem(
 
 @testset "the pooled refit moves a funnel toward non-centered" begin
     dir = mktempdir()
-    out = cooperative_warmup_mcmc(Xoshiro(1), funnel_rp(4); n_chains=4, n_draws=1000, checkpoint_dir=dir)
+    # The centering is refitted when every chain restarts. A chain whose start is good
+    # enough never does and can finish centered (todo `0ndgke2`), so these start with
+    # widths 100 times too narrow, whatever a random start would have been.
+    init = (; position=zeros(5), squared_scale=fill(1e-4, 5))
+    out = cooperative_warmup_mcmc(Xoshiro(1), funnel_rp(4); n_chains=4, n_draws=1000, checkpoint_dir=dir, init)
     @test out.stop_reason === :n_draws
     sources = deserialize(joinpath(dir, "chain_1", "cp_latest.jls")).reparam_sources
     @test all(s -> last(s).c < 0.5, sources)

@@ -81,34 +81,29 @@
         end
     end
 
+    function run_completion(dir; kw...)
+        try
+            completion_warmup_mcmc([Xoshiro(1), Xoshiro(2)], target; n_draws=100, min_completed=2,
+                init, checkpoint_dir=dir, kw...)
+        catch err
+            err isa WarmupHMC.CompletionQuorumError || rethrow()
+            err.outcome
+        end
+    end
     @testset "completion, $kind" for (kind, stop) in ("unfinished" => stop_early, "finished" => nothing)
         mktempdir() do dir
-            run(; kw...) = try
-                completion_warmup_mcmc([Xoshiro(1), Xoshiro(2)], target; n_draws=100, min_completed=2,
-                    init, checkpoint_dir=dir, kw...)
-            catch err
-                err isa WarmupHMC.CompletionQuorumError || rethrow()
-                err.outcome
-            end
-            first_run = run(; run_key="a", callback=stop)
+            first_run = run_completion(dir; run_key="a", callback=stop)
             @test isfile(joinpath(dir, "completion_terminal.jls")) == isnothing(stop)
-            refused(() -> run(; resume=true, run_key="b"), dir, "\"a\"", "\"b\"")
-            refused(() -> run(; resume=true), dir, "\"a\"")
-            result = run(; resume=true, run_key="a")
+            refused(() -> run_completion(dir; resume=true, run_key="b"), dir, "\"a\"", "\"b\"")
+            refused(() -> run_completion(dir; resume=true), dir, "\"a\"")
+            result = run_completion(dir; resume=true, run_key="a")
             @test result.completion.quorum_met
             isnothing(stop) &&
                 @test result.results[1].posterior_position == first_run.results[1].posterior_position
         end
         mktempdir() do dir
-            run(; kw...) = try
-                completion_warmup_mcmc([Xoshiro(1), Xoshiro(2)], target; n_draws=100, min_completed=2,
-                    init, checkpoint_dir=dir, kw...)
-            catch err
-                err isa WarmupHMC.CompletionQuorumError || rethrow()
-                err.outcome
-            end
-            run(; callback=stop)
-            result = @test_logs (:warn, r"without a `run_key`") match_mode=:any run(; resume=true, run_key="b")
+            run_completion(dir; callback=stop)
+            result = @test_logs (:warn, r"without a `run_key`") match_mode=:any run_completion(dir; resume=true, run_key="b")
             @test result.completion.quorum_met
         end
     end

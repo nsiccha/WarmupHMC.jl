@@ -8,6 +8,12 @@ function dense_int(v)
     [code[x] for x in v]
 end
 
+const SLEEPSTUDY_URL = "https://vincentarelbundock.github.io/Rdatasets/csv/lme4/sleepstudy.csv"
+
+# Return fresh columns. Only the catalogue rescales the response.
+sleepstudy_data(df) = (; Reaction=Float64.(df.Reaction), Days=Float64.(df.Days),
+                        Subject=dense_int(df.Subject))
+
 function cached_download(filename, url; expected_sha256=nothing)
     mkpath(DATA_CACHE)
     path = joinpath(DATA_CACHE, filename)

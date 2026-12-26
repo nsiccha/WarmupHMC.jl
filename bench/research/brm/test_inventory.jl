@@ -86,6 +86,24 @@ end
           bytes2hex(open(sha256, joinpath(@__DIR__, "inventory.jl")))
 end
 
+@testset "Shared data and catalogue response scaling" begin
+    write(joinpath(DIR, "sleepstudy.csv"), "Reaction,Days,Subject\n250,0,b\n300,1,a\n270,0,b\n")
+    raw = Catalogue.rd("sleepstudy")
+    cards = filter(s -> s.dataset == "sleepstudy", Sampling.SPECS)
+    @test length(cards) == 2
+    _, scaled = only(s for s in Catalogue.SPECS if s.key == "sleepstudy").make()
+    @test scaled == (; Reaction=[2.5, 3.0, 2.7], Days=[0., 1., 0.], Subject=[2, 1, 2])
+    for spec in cards
+        data = spec.adapt(raw)
+        @test data.Reaction == raw.Reaction == [250, 300, 270]
+        @test data.Days == scaled.Days && data.Subject == scaled.Subject
+    end
+    write(joinpath(DIR, "radon.csv"), "log_radon,floor,county_code\n0.4,0,9\n0.6,1,7\n")
+    floor, slope = [last(s.make()) for s in Catalogue.SPECS if s.dataset == "radon"]
+    @test floor == slope == (; log_radon=[0.4, 0.6], floor=[0., 1.], county=[2, 1])
+    @test floor.county !== slope.county
+end
+
 @testset "Data cache and shared diagnostics" begin
     @test Catalogue.dense_int(["b", "a", "b"]) == [2, 1, 2]
     path = joinpath(DIR, "sample.csv")

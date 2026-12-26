@@ -43,7 +43,7 @@ const DATA_CACHE = get(ENV, "BRM_DATA_CACHE",
 # rerun that silently picked up different data is detectable. The data is NOT
 # vendored into this repository: it is third-party and belongs to its upstream.
 const SOURCES = Dict(
-    "sleepstudy" => "https://vincentarelbundock.github.io/Rdatasets/csv/lme4/sleepstudy.csv",
+    "sleepstudy" => SLEEPSTUDY_URL,
     "dyestuff"   => "https://vincentarelbundock.github.io/Rdatasets/csv/lme4/Dyestuff.csv",
     "pastes"     => "https://vincentarelbundock.github.io/Rdatasets/csv/lme4/Pastes.csv",
     "penicillin" => "https://vincentarelbundock.github.io/Rdatasets/csv/lme4/Penicillin.csv",
@@ -61,6 +61,12 @@ data_sha(name) = bytes2hex(open(sha256, dataset(name)))
 
 rd(name) = CSV.read(dataset(name), DataFrame)
 
+function radon_data()
+    df = rd("radon")
+    (; log_radon=Float64.(df.log_radon), floor=Float64.(df.floor),
+       county=dense_int(df.county_code))
+end
+
 struct Spec
     key::String
     dataset::String
@@ -77,9 +83,8 @@ Spec("sleepstudy", "sleepstudy", "mixed_models_jl",
      "Reaction ~ 1 + Days + (1 + Days | Subject)",
      "response divided by 100 to put it on an O(1) scale",
      [:Subject], function ()
-    df = rd("sleepstudy")
-    data = (; Reaction = Float64.(df.Reaction) ./ 100,
-              Days = Float64.(df.Days), Subject = dense_int(df.Subject))
+    data = sleepstudy_data(rd("sleepstudy"))
+    data.Reaction ./= 100
     b = @brm begin
         sigma ~ Exponential(1)
         mu ~ 1 + Days + (1 + Days | Subject)
@@ -156,9 +161,7 @@ Spec("radon-floor", "radon", "bambi",
      "919 rows / 85 counties. The catalogue carries five other radon cards; the " *
      "correlated-slope one is benchmarked separately as `radon-slope`.",
      [:county], function ()
-    df = rd("radon")
-    data = (; log_radon = Float64.(df.log_radon), floor = Float64.(df.floor),
-              county = dense_int(df.county_code))
+    data = radon_data()
     b = @brm begin
         sigma ~ Exponential(1)
         mu ~ 1 + floor + (1 | county)
@@ -171,9 +174,7 @@ Spec("radon-slope", "radon", "bambi",
      "log_radon ~ floor + (floor|county)",
      "implicit intercepts written explicitly; same data as the other radon rows",
      [:county], function ()
-    df = rd("radon")
-    data = (; log_radon = Float64.(df.log_radon), floor = Float64.(df.floor),
-              county = dense_int(df.county_code))
+    data = radon_data()
     b = @brm begin
         sigma ~ Exponential(1)
         mu ~ 1 + floor + (1 + floor | county)

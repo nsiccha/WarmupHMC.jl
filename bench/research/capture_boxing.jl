@@ -128,29 +128,29 @@ end
 # them. Those four are exactly the ones no timing here could ever have caught:
 # `radon_variable_slope` and `radon_hierarchical_intercept` were boxed and nothing
 # in this benchmark would have said so.
-const SYNTH_JDATA = Dict{String,Any}(
-    "I" => 21, "J" => 85,
-    "slambda_1" => collect(1.0:64.0), "slambda_sigma_1" => collect(1.0:64.0))
-
+const SYNTH_RADON = Dict("J" => 85)
+const SYNTH_GP = Dict("slambda_1" => collect(1.0:64.0),
+                      "slambda_sigma_1" => collect(1.0:30.0))
 const SPEC_SHAPES = [
-    ("funnel", 10),
-    ("eight_schools-eight_schools_centered", 10),
-    ("seeds_data-seeds_centered_model", 26),
-    ("radon_mn-radon_partially_pooled_centered", 88),
-    ("radon_mn-radon_variable_intercept_centered", 89),
-    ("radon_mn-radon_variable_slope_centered", 89),
-    ("radon_mn-radon_hierarchical_intercept_centered", 90),
-    ("radon_mn-radon_variable_intercept_slope_centered", 175),
-    ("accel_gp-accel_gp", 100),
+    ("funnel", 10, nothing),
+    ("eight_schools-eight_schools_centered", 10, Dict("J" => 8)),
+    ("seeds_data-seeds_centered_model", 26, Dict("I" => 21)),
+    ("radon_mn-radon_partially_pooled_centered", 88, SYNTH_RADON),
+    ("radon_mn-radon_variable_intercept_centered", 89, SYNTH_RADON),
+    ("radon_mn-radon_variable_slope_centered", 89, SYNTH_RADON),
+    ("radon_mn-radon_hierarchical_intercept_centered", 90, SYNTH_RADON),
+    ("radon_mn-radon_variable_intercept_slope_centered", 175, SYNTH_RADON),
+    ("accel_gp-accel_gp", 100, SYNTH_GP),
 ]
 
 println("\n(b) every branch of the spec table, synthetic data:\n")
 @printf("%-46s %-4s %-22s %s\n", "branch", "arg", "closure type", "captures")
 println(repeat("-", 100))
-for (name, dim) in SPEC_SHAPES
-    spec = reparametrization(name, dim, SYNTH_JDATA)
+for (name, dim, data) in SPEC_SHAPES
+    spec = reparametrization(name, dim, data)
     isempty(spec.pairs) && error("`$name` matched no branch of reparametrization() " *
                                  "-- the guard is not covering what it claims to.")
+    all(p -> 1 <= first(p) <= dim, spec.pairs) || error("coordinate outside 1:$dim for $name")
     scan!(name, dim, spec, "synthetic")
 end
 

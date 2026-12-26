@@ -128,12 +128,24 @@ function radon_adapter(srrs2)
        county=dense_int(strip.(String.(merged.county))))
 end
 
-const RADON_ADAPTER_NOTE =
-    "Pinned historical two-file loader: Minnesota rows from srrs2.dat; " *
-    "log_radon=log(activity+0.1); FIPS join to cty.dat; unique idnum; " *
-    "floor and stripped county densely recoded. Auxiliary cty.dat sha256=" *
-    RADON_CTY_SHA256
-const RADON_AUXILIARY = Dict("url" => RADON_CTY_URL, "sha256" => RADON_CTY_SHA256)
+# Cards sharing a dataset must agree on the receipt and the input coding.
+const SLEEPSTUDY_INPUT = (;
+    dataset="sleepstudy", url=SLEEPSTUDY_URL,
+    sha256="20922ddc87d538bf2344f73d49000eeb2d7e14934b6191a3e071fefc329942c4",
+    adapter_note="Reaction and Days copied as Float64 without response scaling; Subject " *
+        "deterministically recoded to dense integers",
+    adapt=sleepstudy_data,
+)
+
+const RADON_INPUT = (;
+    dataset="radon", url=RADON_SRRS2_URL, sha256=RADON_SRRS2_SHA256,
+    auxiliary=Dict("url" => RADON_CTY_URL, "sha256" => RADON_CTY_SHA256),
+    adapt=radon_adapter,
+    adapter_note="Pinned historical two-file loader: Minnesota rows from srrs2.dat; " *
+        "log_radon=log(activity+0.1); FIPS join to cty.dat; unique idnum; " *
+        "floor and stripped county densely recoded. Auxiliary cty.dat sha256=" *
+        RADON_CTY_SHA256,
+)
 
 # ---------------------------------------------------------------------------
 # Historical-gallery tranche adapters.
@@ -212,26 +224,14 @@ const SPECS = InventorySpec[
         adapter_note="Yield copied as Float64; Batch deterministically recoded to dense integers",
         adapt=df -> (; Yield=Float64.(df.Yield), Batch=dense_int(df.Batch)),
     ),
-    InventorySpec(
-        source="lme4", key="sleepstudy_slope", dataset="sleepstudy",
-        url="https://vincentarelbundock.github.io/Rdatasets/csv/lme4/sleepstudy.csv",
-        sha256="20922ddc87d538bf2344f73d49000eeb2d7e14934b6191a3e071fefc329942c4",
+    InventorySpec(; SLEEPSTUDY_INPUT...,
+        source="lme4", key="sleepstudy_slope",
         coverage="gaussian varying-slope hierarchy; the historical formula's " *
             "implicit random intercept is not generated, so the block is width one",
-        adapter_note="Reaction and Days copied as Float64 without response scaling; Subject " *
-            "deterministically recoded to dense integers",
-        adapt=df -> (; Reaction=Float64.(df.Reaction), Days=Float64.(df.Days),
-                     Subject=dense_int(df.Subject)),
     ),
-    InventorySpec(
-        source="bambi", key="sleepstudy", dataset="sleepstudy",
-        url="https://vincentarelbundock.github.io/Rdatasets/csv/lme4/sleepstudy.csv",
-        sha256="20922ddc87d538bf2344f73d49000eeb2d7e14934b6191a3e071fefc329942c4",
+    InventorySpec(; SLEEPSTUDY_INPUT...,
+        source="bambi", key="sleepstudy",
         coverage="duplicate-card control: a second source's transcription of the same model",
-        adapter_note="Reaction and Days copied as Float64 without response scaling; Subject " *
-            "deterministically recoded to dense integers",
-        adapt=df -> (; Reaction=Float64.(df.Reaction), Days=Float64.(df.Days),
-                     Subject=dense_int(df.Subject)),
     ),
     InventorySpec(
         source="mixed_models_jl", key="penicillin_crossed", dataset="penicillin",
@@ -244,26 +244,17 @@ const SPECS = InventorySpec[
                      plate=dense_int(String.(df.plate)),
                      sample=dense_int(String.(df.sample))),
     ),
-    InventorySpec(
-        source="bambi", key="radon_partial", dataset="radon",
-        url=RADON_SRRS2_URL, sha256=RADON_SRRS2_SHA256,
+    InventorySpec(; RADON_INPUT...,
+        source="bambi", key="radon_partial",
         coverage="gaussian partial pooling with a group-level covariate",
-        adapter_note=RADON_ADAPTER_NOTE, adapt=radon_adapter,
-        auxiliary=RADON_AUXILIARY,
     ),
-    InventorySpec(
-        source="bambi", key="radon_floor", dataset="radon",
-        url=RADON_SRRS2_URL, sha256=RADON_SRRS2_SHA256,
+    InventorySpec(; RADON_INPUT...,
+        source="bambi", key="radon_floor",
         coverage="gaussian varying intercept with a binary fixed effect",
-        adapter_note=RADON_ADAPTER_NOTE, adapt=radon_adapter,
-        auxiliary=RADON_AUXILIARY,
     ),
-    InventorySpec(
-        source="bambi", key="radon_slopes", dataset="radon",
-        url=RADON_SRRS2_URL, sha256=RADON_SRRS2_SHA256,
+    InventorySpec(; RADON_INPUT...,
+        source="bambi", key="radon_slopes",
         coverage="gaussian varying slopes over many small groups",
-        adapter_note=RADON_ADAPTER_NOTE, adapt=radon_adapter,
-        auxiliary=RADON_AUXILIARY,
     ),
     InventorySpec(
         source="bambi", key="dietox", dataset="dietox",

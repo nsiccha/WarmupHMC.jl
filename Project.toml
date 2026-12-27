@@ -1,7 +1,7 @@
 name = "WarmupHMC"
 uuid = "60658175-6863-4866-a322-ab51a11c0cfe"
 authors = ["Nikolas Siccha and contributors"]
-version = "0.3.63"
+version = "0.3.64"
 
 [deps]
 CRC32c = "8bf52ea8-c179-5cab-976a-9e18b702a9bc"
@@ -66,7 +66,7 @@ ReactiveKernelsPPL = "0.2"
 RecipesBase = "1.4"
 ReparametrizableDistributions = "0.3, 0.4"
 SciMLBase = "3.60"
-SciMLOperators = "1.30.4"
+SciMLOperators = "1.30.5"
 SparseConnectivityTracer = "1.2.5"
 Statistics = "1"
 StatsBase = "0.34"
@@ -115,12 +115,13 @@ rev = "27d626b6ee13fc89bac5a318dba45071931c311f"
 subdir = "RecipesBase"
 
 # These packages already belong to the runtime closure through Pathfinder.
-# The maintained Optimization bounds and current upstream operator/tracer
-# bounds permit DocStringExtensions 0.10 besides 0.9; registered SciMLBase does
-# from 3.60. WarmupHMC itself never loads DocStringExtensions, so it declares no
-# bound on it: Pkg then takes the newest release, and 0.9 only beside a package
-# that still needs it (test/compat.jl). Keep Optimization's two subpackages at
-# the same maintained revision, preserving its existing fixes.
+# The maintained Optimization bounds and the upstream tracer bounds permit
+# DocStringExtensions 0.10 besides 0.9; registered SciMLBase does from 3.60 and
+# registered SciMLOperators from 1.30.5. WarmupHMC itself never loads
+# DocStringExtensions, so it declares no bound on it: Pkg then takes the newest
+# release, and 0.9 only beside a package that still needs it (test/compat.jl).
+# Keep Optimization's two subpackages at the same maintained revision,
+# preserving its existing fixes.
 [sources.OptimizationBase]
 url = "https://github.com/nsiccha/Optimization.jl"
 rev = "13c4f3c5aa70b88e212f9960a7d50a0f474fe2a2"
@@ -130,10 +131,6 @@ subdir = "lib/OptimizationBase"
 url = "https://github.com/nsiccha/Optimization.jl"
 rev = "13c4f3c5aa70b88e212f9960a7d50a0f474fe2a2"
 subdir = "lib/OptimizationOptimJL"
-
-[sources.SciMLOperators]
-url = "https://github.com/SciML/SciMLOperators.jl"
-rev = "1059c2d049d0270c8ca8283b3375fd01ec0a64c3"
 
 [sources.SparseConnectivityTracer]
 url = "https://github.com/JuliaDiff/SparseConnectivityTracer.jl"

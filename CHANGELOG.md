@@ -5,6 +5,14 @@ Notable changes to WarmupHMC.jl. The public compatibility boundary is in
 Released entries describe the version that shipped; historical paths below
 refer to that version's tree.
 
+## 0.3.64
+
+- SciMLOperators comes from the General registry again, with `[compat]` 1.30.5.
+  That release allows DocStringExtensions 0.10, so WarmupHMC no longer needs its
+  own SciMLOperators source, which held environments that inherit it at 1.30.4.
+  An environment that still pins commit `1059c2d0` (version 1.30.4) must drop
+  that pin. Sampling is unchanged.
+
 ## 0.3.63
 
 - `cooperative_warmup_mcmc` checks pooled centering before retaining draws

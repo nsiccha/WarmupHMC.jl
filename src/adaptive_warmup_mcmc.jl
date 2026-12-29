@@ -1288,6 +1288,7 @@ Base.@kwdef mutable struct AWMState{L,K,A,DA,P,R,RL,NR,SO,EO,VP,VG,TA,POS,PG,SS,
     position_and_gradient::PG
     stepsize::Float64
     stepsize_state::SS
+    legacy_stepsize::Bool = false
     n_evaluations::Int
     total_evaluation_counter::Int = 0
     # Gradient evaluations for the RETAINED posterior epoch only: accumulated
@@ -1998,7 +1999,7 @@ init_state(
     # Every counter starts at its field's default. Pathfinder, the initial
     # step-size search and the initial `evaluate_ℓ` run before this and are
     # counted by neither evaluation counter.
-    stepsize_state = DynamicHMC.initial_adaptation_state(stepsize_adaptation, stepsize)
+    stepsize_state = _initial_stepsize_state(stepsize)
     state = AWMState(;
         lpdf=_callback_target(lpdf), n_draws, stepsize_adaptation_limit, variance_cond_target,
         max_divergent_fraction, divergence_tolerance, max_log_density_rise,
@@ -2062,12 +2063,6 @@ _final_chain_progress!(progress, state, ess, n) = begin
         "divergent: $(short_string(100 * state.n_divergent_samples / state.n_samples))%")
 end
 
-# The step size the adaptation so far has settled on: the average of its iterates.
-# A dual averaging state starts at `m = 1` with an average of 1, whatever step size
-# it was started from, so before its first update the step size in use stays.
-_settled_stepsize(state) = state.stepsize_state.m == 1 ? state.stepsize :
-    DynamicHMC.final_ϵ(state.stepsize_state)
-
 # One warm-up/sampling window ("big iteration"): the inner transition loop plus
 # the end-of-window step-size freeze, variance-condition check, and (on restart)
 # reparametrization + transformation reselection. Mutates `state` in place;
@@ -2126,7 +2121,8 @@ run_outer_iteration!(state::AWMState, control=nothing) = begin
         if state.current_transition_counter < state.stepsize_adaptation_limit
             # The current warm-up window has seen fewer MCMC transitions than our step size adaptation limit.
             # Continue adapting the step size.
-            state.stepsize_state = DynamicHMC.adapt_stepsize(stepsize_adaptation, state.stepsize_state, stats.acceptance_rate)
+            state.stepsize_state = _adapt_stepsize(stepsize_adaptation,
+                state.stepsize_state, stats.acceptance_rate, state.legacy_stepsize)
             state.stepsize = DynamicHMC.current_ϵ(state.stepsize_state)
             _update_centering!(state, recording_lpdf.leaves, trajectory_stepsize)
         elseif state.current_transition_counter == state.stepsize_adaptation_limit
@@ -2218,9 +2214,7 @@ _finish_outer_iteration!(state::AWMState) = begin
     state.acceptance_pending = false
     state.target_acceptance == state.stepsize_adaptation.δ ||
         (state.stepsize_adaptation = DynamicHMC.DualAveraging(δ=state.target_acceptance))
-    state.stepsize = _settled_stepsize(state)
-    state.stepsize_state = DynamicHMC.initial_adaptation_state(state.stepsize_adaptation, state.stepsize)
-    state.stepsize = DynamicHMC.current_ϵ(state.stepsize_state)
+    _restart_stepsize!(state, _settled_stepsize(state))
     # Reset the so far recorded intermediate and MCMC positions and gradients
     state.current_transition_counter = 0
     _reset_chain_progress!(progress, state, "warm-up restarted")
@@ -2271,10 +2265,9 @@ end
 # window belongs to that window's metric. Halvings stay in force.
 _restart_unadapted_stepsize!(state::AWMState) = begin
     _adapts_stepsize(state.stepsize_adaptation_limit) && return state
-    state.stepsize = _unadapted_stepsize(state.rng, state.kinetic_energy,
+    step = _unadapted_stepsize(state.rng, state.kinetic_energy,
         parent(state.recording_lpdf), state.position_and_gradient) / 2^state.stepsize_halvings
-    state.stepsize_state = DynamicHMC.initial_adaptation_state(state.stepsize_adaptation, state.stepsize)
-    state
+    _restart_stepsize!(state, step)
 end
 
 # Back-transform the posterior draws into the original parametrization, write
@@ -2440,7 +2433,8 @@ reparam_sources(lpdf) = reparam_controls(reparametrizer(lpdf))
 checkpoint_payload(state::AWMState) = (;
     # Old readers may ignore additive keys at a completed boundary, but must
     # NEVER mistake an unfinished window for the beginning of the next one.
-    schema_version=state.adaptation === :stepsize ? 6 :
+    schema_version=state.stepsize_state.m > 1 && !state.legacy_stepsize ? _NEW_AVERAGE_SCHEMA :
+                   state.adaptation === :stepsize ? 6 :
                    _continuous_schedule(state.recording_lpdf.leaves) ? 5 :
                    !_window_centering(state.recording_lpdf.leaves) ? 4 :
                    state.window_in_progress ? 3 : checkpoint_schema_version(),
@@ -3021,6 +3015,7 @@ restore_state(p, lpdf, progress;
     kwargs...
 ) = begin
     _check_checkpoint(p, :adaptive, (:adaptive,))
+    legacy_stepsize = _legacy_stepsize(p)
     adaptation, nonlinear_adapt = _resolve_adaptation(adaptation, nonlinear_adapt, centering_schedule; saved=p)
     _check_candidate_scoring_compatible(p, lpdf)
     saved_continuous = get(p, :continuous_centering, nothing)
@@ -3095,7 +3090,7 @@ restore_state(p, lpdf, progress;
         transformed_position_memory=zeros(p.dimension), transformed_adaptation,
         p.dimension, p.rng, p.position, p.scale_options, p.active_transformation,
         p.variance_memory, p.variance_position, p.variance_gradient, p.variance_cond,
-        p.scale_changes, p.position_and_gradient, p.stepsize, p.stepsize_state,
+        p.scale_changes, p.position_and_gradient, p.stepsize, p.stepsize_state, legacy_stepsize,
         p.n_evaluations, p.total_evaluation_counter, p.outer_counter,
         p.current_transition_counter, p.total_transition_counter, p.ess, p.steps_per_draw,
         p.n_divergent, p.n_divergent_samples, p.restart, p.n_samples,
@@ -3473,7 +3468,9 @@ independent adaptation, or `fill(lpdf, n)` to deliberately share one object.
   positions/gradients to keep.
 * `stepsize_adaptation_limit=50` — per-window cap on step-size
   adaptation transitions. The last of them only fixes the step size, so 0 and 1
-  adapt nothing. Each window then samples with the step size of a short search at
+  adapt nothing. With a larger limit, the first update gives the proposed
+  log step weight one. Subsequent updates average the proposals. With no
+  updates, sampling uses the actual step from a short search at
   its first point: the largest, in factors of 2 from 0.1, that one leapfrog step
   accepts with a probability above 0.8.
 * `target_acceptance_rate=0.8`, `max_tree_depth=10` — standard NUTS knobs.
@@ -3651,8 +3648,10 @@ off, and with them off the run is byte-for-byte identical to the plain sampler.
   be thread-safe; they must not mutate sampler state.
   An unfinished window resumes its remaining budget and adaptation state.
   Exact continuation requires the same target, sampler configuration, and
-  Julia/dependency/thread settings. Such checkpoints use schema v3 (0.2.14+);
-  completed boundaries retain v2 compatibility. Predicates, intervals, and
+  Julia/dependency/thread settings. Unfinished windows require at least
+  schema v3. A step-size average with the new weights requires v7 even at
+  a completed boundary. Older averages keep their original weights until
+  adaptation restarts. Predicates, intervals, and
   clocks are call-owned configuration and are never serialized.
 * **[`resume_warmup_mcmc`](@ref)`(lpdf, cp_path; ...)`** re-supplies `lpdf` and
   continues from a checkpoint, returning the same result as an uninterrupted

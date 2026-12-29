@@ -5,6 +5,17 @@ Notable changes to WarmupHMC.jl. The public compatibility boundary is in
 Released entries describe the version that shipped; historical paths below
 refer to that version's tree.
 
+## 0.3.65
+
+- Adaptive warm-up uses the shared dual averaging rule from ReactiveKernelMethods.
+  The first proposed log step now gets weight one. With the same seed, the
+  second transition and later draws, restarts and costs may change.
+- An existing average in an older adaptive checkpoint keeps its original
+  weights until the next reset. Checkpoints with any updates under the new
+  rule require an adaptive schema 7 reader, even after the step size freezes.
+  Empty histories and histories using the old weights retain their earlier
+  formats. The cooperative sampler is unchanged.
+
 ## 0.3.64
 
 - SciMLOperators comes from the General registry again, with `[compat]` 1.30.5.

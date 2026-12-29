@@ -79,6 +79,10 @@ one. With the same seed, the next transition and subsequent draws may differ
 across releases. For exact replay, use the same release, environment, model
 and settings as the original run.
 
+The default `stepsize_adaptation_limit=50` allows 49 updates before the
+step freezes. A limit of 2 freezes the first proposal, which can be too
+large for the model. Limits of 0 and 1 skip updates.
+
 An older checkpoint with step-size updates keeps the original weights when
 you resume it. Pausing, saving again or continuing into another window
 preserves that history. Restarting adaptation or installing a new online

@@ -66,11 +66,35 @@ capacity. Supplying a different capacity is rejected.
 an explicit different mode is rejected before new checkpoint or attempt writes.
 With `:stepsize`, the saved factor and nonlinear controls stay fixed even if a
 health gate restarts calibration. Older checkpoints without this field mean
-`:all`. Fixed-policy adaptive checkpoints use schema 6 so earlier readers
-refuse them. Completion stores the policy in its run manifest (including for
+`:all`. Fixed-policy adaptive checkpoints require at least schema 6.
+Completion stores the policy in its run manifest (including for
 slots with no checkpoint yet) and its terminal outcome; both unfinished and
 finished resumes enforce it. Fixed-policy completion manifests and terminal
 outcomes use schema 3.
+
+### Step-size history
+
+Starting in 0.3.65, adaptive warm-up gives the first proposed log step weight
+one. With the same seed, the next transition and subsequent draws may differ
+across releases. For exact replay, use the same release, environment, model
+and settings as the original run.
+
+The default `stepsize_adaptation_limit=50` allows 49 updates before the
+step freezes. A limit of 2 freezes the first proposal, which can be too
+large for the model. Limits of 0 and 1 skip updates.
+
+An older checkpoint with step-size updates keeps the original weights when
+you resume it. Pausing, saving again or continuing into another window
+preserves that history. Restarting adaptation or installing a new online
+centering starts a fresh average. Continuous changes of coordinates retain
+the history. With no updates, the sampler keeps the actual step, including
+any halving.
+
+After the first update with the new weights, adaptive checkpoints use
+**schema 7**. Even a frozen average needs the marker because the resume call
+supplies the tuning limit. Older readers reject those files and ask you to
+upgrade. Empty histories and averages still using the old weights retain
+the earlier schema for their schedule and window phase.
 
 Use `resume_warmup_mcmc` when a specific checkpoint path is already available.
 The primary entry point's `resume=true` form is useful when the caller manages a

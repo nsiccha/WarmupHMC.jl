@@ -63,10 +63,9 @@
         end
 
         @testset "the keys are ADDITIVE — schema version does not move" begin
-            # A downstream consumer errors when a payload's
-            # `schema_version` exceeds its own constant, so an additive key must not
-            # bump it. Consumers read the new keys with `get(payload, key, default)`.
-            @test all(p -> p.schema_version == checkpoint_schema_version(), payloads)
+            # Only a nonempty new step-size history requires v7. Dropped
+            # draws are additive, including on an empty restart boundary.
+            @test all(p -> p.schema_version == (p.stepsize_state.m > 1 ? 7 : 2), payloads)
             @test checkpoint_schema_version() == 2
         end
 

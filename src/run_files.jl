@@ -124,7 +124,9 @@ readable version. Adaptive v3 describes an unfinished window. Adaptive v4 resume
 centering schedule and its frame-specific score history. Adaptive v5 stores continuous
 centering parameters, information and diagonal metric moments. Adaptive v6
 fixes the metric and coordinate controls while calibrating step size, including
-on recovery: older readers must not resume it with adaptive geometry. Cooperative v3
+on recovery: older readers must not resume it with adaptive geometry. Adaptive v7
+marks a nonempty step-size history whose first update has weight one. Earlier
+histories keep their old weights until the next reset. Cooperative v3
 covers target families, structured metrics, pending or extended first-draw
 checks, recovery, and shared streaming or historical-frame evidence. Cooperative v4 also records unfinished pilot comparisons and independent same-target probes.
 Writers retain earlier versions at compatible boundaries.
@@ -141,8 +143,7 @@ Policy (the contract, not just the number):
 """
 checkpoint_schema_version() = 2
 
-# Maximum readable version per sampler. Adaptive window-schedule checkpoints
-# still use v2 at completed boundaries and v3 inside windows.
+# Maximum readable version per sampler.
 checkpoint_schema_version(::Val) = checkpoint_schema_version()
-checkpoint_schema_version(::Val{:adaptive}) = 6
+checkpoint_schema_version(::Val{:adaptive}) = _NEW_AVERAGE_SCHEMA
 checkpoint_schema_version(::Val{:cooperative}) = 4

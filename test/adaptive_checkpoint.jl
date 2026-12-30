@@ -30,7 +30,7 @@
             full = joinpath(root, "full")
             reference = run_case(full)
             p = latest(full)
-            for stop_at in (3, 20)
+            for stop_at in (2, 3, 8, 9, 10, 20)
                 dir = joinpath(root, "stop_$stop_at")
                 stages = Symbol[]
                 partial = run_case(dir; stop_at,
@@ -38,19 +38,20 @@
                 saved = latest(dir)
                 @test stages == [:init]
                 @test saved.window_in_progress
-                @test saved.schema_version == 3
+                @test saved.schema_version == 7
+                @test saved.stepsize_state.m == min(stop_at, CONFIG.stepsize_adaptation_limit)
                 @test 0 < saved.current_evaluation_counter < saved.n_evaluations
                 @test saved.outer_counter == 1
                 @test readdir(dir) == ["cp_init.jls", "cp_latest.jls"]
                 @test size(partial.posterior_position, 2) == saved.n_samples
-                @test (saved.n_samples == 0) == (stop_at == 3)
+                @test (saved.n_samples == 0) == (stop_at <= CONFIG.stepsize_adaptation_limit + 1)
                 @test_throws ArgumentError WH._check_schema_version(merge(saved, (; schema_version=WH.checkpoint_schema_version(Val(:adaptive)) + 1)))
                 resumed = run_case(dir; resume=true)
                 @test resumed.posterior_position == reference.posterior_position
                 @test resumed.posterior_gradient == reference.posterior_gradient
                 @test same(comparable(latest(dir)), comparable(p))
                 @test rand(deepcopy(latest(dir).rng), 8) == rand(deepcopy(p.rng), 8)
-                @test latest(dir).schema_version == 2
+                @test latest(dir).schema_version == 7
                 @test !latest(dir).window_in_progress
             end
         end

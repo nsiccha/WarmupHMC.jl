@@ -105,7 +105,7 @@ end
         @test_throws W.CompletionQuorumError completion_warmup_mcmc([Xoshiro(124)], p2;
             cfg..., centering_schedule=:online, checkpoint_dir=sliced, stop_requested=stop_after(4))
         partial = latest(joinpath(sliced, "chain_1"))
-        @test partial.window_in_progress && partial.schema_version == 4
+        @test partial.window_in_progress && partial.schema_version == 7
         @test maximum(partial.online_centering.streaks) > 0
         @test isempty(partial.online_centering.installations)
         resumed = completion_warmup_mcmc([Xoshiro(999)], p2; cfg..., checkpoint_dir=sliced, resume=true)

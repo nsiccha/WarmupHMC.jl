@@ -43,7 +43,7 @@
                 @test !hasproperty(p, k)
             end
             @test p.sampler === :adaptive
-            @test p.schema_version == 2
+            @test p.schema_version == 7
             @test hasproperty(p, :position_and_gradient)   # state still there
             @test hasproperty(p, :linear_recorder)
 

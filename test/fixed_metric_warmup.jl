@@ -59,7 +59,8 @@
             result = adaptive_warmup_mcmc(Xoshiro(123), Banana(); config..., init=initial,
                 adaptation=:stepsize, checkpoint_dir=sliced, stop_requested=stop_after(3))
             @test latest(sliced).window_in_progress
-            @test latest(sliced).schema_version == 6
+            @test deserialize(joinpath(sliced, "cp_init.jls")).schema_version == 6
+            @test latest(sliced).schema_version == 7
             before = read(joinpath(sliced, "cp_latest.jls"))
             @test_throws ArgumentError adaptive_warmup_mcmc(Xoshiro(1), Banana(); config...,
                 checkpoint_dir=sliced, resume=true, adaptation=:all)

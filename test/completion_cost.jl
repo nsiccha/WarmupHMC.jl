@@ -19,8 +19,32 @@
         LogDensityProblems.logdensity(p, x), -x
     end
     init = (; position=[0.5, 0.0], squared_scale=ones(2))
-    settings = (; n_draws=8, stepsize_adaptation_limit=2, n_evaluations=1000,
+    # Admission needs a calibrated chain. With just one update, the full
+    # first proposal can be too large for any of the eight draws to pass.
+    settings = (; n_draws=8, n_evaluations=1000,
         nonlinear_adapt=false, variance_cond_target=Inf, init)
+    @testset "cost through the first retained draw at limit $limit" for limit in (0, 1, 2, 5, 50)
+        p = CountedSlot(1)
+        calls_at_init = Ref(0)
+        live = Ref{Any}()
+        function observe(s, stage)
+            if stage === :init
+                calls_at_init[] = p.calls[]
+                live[] = s
+            end
+            false
+        end
+        result = adaptive_warmup_mcmc(Xoshiro(1), p; settings..., callback=observe,
+            stepsize_adaptation_limit=limit, stop_requested=() -> live[].n_samples == 1)
+        state = live[]
+        @test state.total_transition_counter == limit + 1
+        @test state.stepsize_state.m == 1 + max(0, limit - 1)
+        @test p.calls[] - calls_at_init[] == result.total_evaluation_counter
+        @test 0 < result.sampling_evaluation_counter <= result.total_evaluation_counter
+        if limit == 2
+            @test result.stepsize == exp(state.stepsize_state.logϵ)
+        end
+    end
     function unmet(f)
         try
             f()

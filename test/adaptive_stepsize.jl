@@ -7,7 +7,7 @@
         bytes = read(joinpath(pkgdir(W), "src", "texts", "dual_averaging.jl"))
         header, body = split(String(copy(bytes)), "\n\n"; limit=2)
         @test occursin("# Body SHA-256: " * bytes2hex(sha256(body)), header)
-        @test bytes2hex(sha256(bytes)) == "6da274b6763938ba63683c6477e698124278add5e0ed88cf9c6f8d303721f1a4"
+        @test bytes2hex(sha256(bytes)) == "5ce5e3db72f05d96a1255431b742891be6026eb65453a25595bdfa6a36d8d3bb"
     end
 
     settings = DynamicHMC.DualAveraging()

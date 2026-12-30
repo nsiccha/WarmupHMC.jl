@@ -1,6 +1,6 @@
 # Dual averaging of log step size (Hoffman and Gelman, 2014, Algorithm 6).
 # Source: ReactiveKernelMethods.jl/src/dual_averaging.jl
-# Last body-change release: provisional (unassigned)
+# Last body-change release: 0.1.103
 # Requires: Julia Base 1.10 or later
 # Body SHA-256: cdb455b03852d4fbaf2bb20927f9d8621fe77b03cfdbba9f78db85988417046c
 

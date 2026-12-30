@@ -58,7 +58,7 @@ requested count as a floor, and inspect the actual matrix shape. Set
 compute ESS without a progress display. The random number generator is explicit,
 which allows independent seeds and avoids reliance on the process-global RNG.
 
-With [`stepsize_adaptation_limit=2`](checkpoints.md#step-size-history),
+With [`stepsize_adaptation_limit=2`](checkpoints.md#Step-size-history),
 adaptive warm-up freezes the first proposal, which can make every draw divergent.
 
 Adaptive and completion chains display tuning steps per transition, then

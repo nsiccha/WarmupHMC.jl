@@ -3466,13 +3466,15 @@ independent adaptation, or `fill(lpdf, n)` to deliberately share one object.
   window; doubled each subsequent window.
 * `recording_target=1000` — maximum number of acceptance-weighted NUTS leaf
   positions/gradients to keep.
-* `stepsize_adaptation_limit=50` — per-window cap on step-size
-  adaptation transitions. The last of them only fixes the step size, so 0 and 1
-  adapt nothing. With a larger limit, the first update gives the proposed
-  log step weight one. Subsequent updates average the proposals. With no
-  updates, sampling uses the actual step from a short search at
-  its first point: the largest, in factors of 2 from 0.1, that one leapfrog step
-  accepts with a probability above 0.8.
+* `stepsize_adaptation_limit=50` — number of transitions before recording
+  starts, counted from initialization or the last warm-up restart. The
+  count continues across ordinary window boundaries. The default allows
+  49 updates and freezes the step on transition 50. A fresh average gives
+  the first proposed log step weight one. A limit of 2 freezes that single
+  proposal, which can make every draw divergent. Limits 0 and 1 skip updates.
+  In that case the sampler doubles or halves the step from 0.1 until a
+  single leapfrog step crosses the acceptance threshold of 0.8. It keeps
+  the step on the passing side and honors any divergence-driven halvings.
 * `target_acceptance_rate=0.8`, `max_tree_depth=10` — standard NUTS knobs.
 * `max_reflections=$(_DEFAULT_MAX_REFLECTIONS)` — the most Householder reflections each window's
   `:adaptive` metric fit may add, including its collective position reflection.

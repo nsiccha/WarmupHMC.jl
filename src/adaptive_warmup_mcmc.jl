@@ -2063,15 +2063,13 @@ _final_chain_progress!(progress, state, ess, n) = begin
         "divergent: $(short_string(100 * state.n_divergent_samples / state.n_samples))%")
 end
 
-# One warm-up/sampling window ("big iteration"): the inner transition loop plus
-# the end-of-window step-size freeze, variance-condition check, and (on restart)
-# reparametrization + transformation reselection. Mutates `state` in place;
-# returns after one window (CP-N), or with its phase intact after a checkpointed
-# in-window stop.
+# A window has a gradient evaluation budget. The transition count for step-size
+# tuning carries across windows until warm-up restarts.
 _window_has_transitions(state::AWMState) =
     size(state.recording_lpdf.posterior_position, 2) < state.n_draws &&
     state.current_evaluation_counter < state.n_evaluations
 
+# An in-window stop leaves the phase and remaining budget intact for resume.
 run_outer_iteration!(state::AWMState, control=nothing) = begin
     (; progress, recording_lpdf, algorithm, stepsize_adaptation) = state
     lpdf = parent(recording_lpdf)
@@ -2082,10 +2080,6 @@ run_outer_iteration!(state::AWMState, control=nothing) = begin
         state.current_evaluation_counter = 0
         state.window_in_progress = true
     end
-    # We run the current warm-up/sampling window until
-    #   a) we have collected enough samples and can break out of the outer loop as well or
-    #   b) we have reached the current targeted number of gradient evaluations AND we estimate that
-    #       restarting (adding a new warm-up window) is better than finishing sampling with the current adaptation
     while _window_has_transitions(state)
         state.current_transition_counter += 1
         state.total_transition_counter += 1
@@ -2119,18 +2113,13 @@ run_outer_iteration!(state::AWMState, control=nothing) = begin
             )
         end
         if state.current_transition_counter < state.stepsize_adaptation_limit
-            # The current warm-up window has seen fewer MCMC transitions than our step size adaptation limit.
-            # Continue adapting the step size.
             state.stepsize_state = _adapt_stepsize(stepsize_adaptation,
                 state.stepsize_state, stats.acceptance_rate, state.legacy_stepsize)
             state.stepsize = DynamicHMC.current_ϵ(state.stepsize_state)
             _update_centering!(state, recording_lpdf.leaves, trajectory_stepsize)
         elseif state.current_transition_counter == state.stepsize_adaptation_limit
-            # The current warm-up window hits the step size adaptation limit.
-            # Finalize the stepsize.
             state.stepsize = _settled_stepsize(state)
         else
-            # The current warm-up window has been sampling with the same linear transformation and step size.
             # Record posterior positions, gradients and whether the current transition diverged
             append!(recording_lpdf.posterior_position, state.position_and_gradient.q)
             append!(recording_lpdf.posterior_gradient, state.position_and_gradient.∇ℓq)
@@ -3170,9 +3159,9 @@ and [nutpie](https://github.com/pymc-devs/nutpie)'s warm-up procedures, but diff
   This includes individually well-fitted coordinates in a collective ridge.
   The projected direction must pass the same check, and this alternative must
   improve the ordinary fit's mean score by a factor above 1.1 to replace it.
-* Adapts step size for only the first `stepsize_adaptation_limit`
-  transitions per window (default 50), then freezes the step size and
-  treats subsequent transitions as posterior samples.
+* Counts transitions toward `stepsize_adaptation_limit` across windows.
+  A warm-up restart resets the count. Once the step size freezes, the
+  sampler records subsequent transitions as posterior draws.
 * Stops warm-up adaptively: if the marginal-scale condition number drops
   below `variance_cond_target` (default `2.0`), no new window starts, unless
   the candidates refit on the window's halo select a metric of another shape
@@ -3724,7 +3713,6 @@ _adaptive_warmup_mcmc(
     # `nothing` means "unset": 1000 for a fresh run, and on `resume=true` it
     # inherits the checkpoint's value (which cannot be changed — see `restore_state`).
     recording_target=nothing,
-    # The maximum number of transitions (per window) for which the stepsize gets adapted
     stepsize_adaptation_limit=50,
     target_acceptance_rate=.8,
     max_tree_depth=10,
